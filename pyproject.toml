@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linkmining"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "beautifulsoup4>=4.13,<5",
+  "httpx>=0.28,<1",
+  "openpyxl>=3.1,<4",
+]
+
+[project.scripts]
+linkmining = "linkmining.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

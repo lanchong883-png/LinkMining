@@ -1,0 +1,259 @@
+type Scalar = string | number | null;
+type Statement = { bind(...args: Scalar[]): Statement; first<T>(): Promise<T | null>; all<T>(): Promise<{ results: T[] }>; run(): Promise<unknown> };
+type Env = {
+  DB: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown> };
+  RAW: { put(key: string, content: ArrayBuffer): Promise<unknown>; head(key: string): Promise<{ size: number } | null>; get(key: string): Promise<{ body: ReadableStream } | null> };
+  LINKMINING_TOKEN?: string;
+  LINKMINING_READ_TOKEN?: string;
+};
+
+class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string) { super(code); }
+}
+
+const maxAsset = 8 * 1024 * 1024;
+const hashPattern = /^[a-f0-9]{64}$/;
+const idPattern = /^[a-f0-9-]{36}$/;
+const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
+async function digest(content: ArrayBuffer) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", content)))
+    .map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function bytes(request: Request, limit: number) {
+  if (Number(request.headers.get("content-length")) > limit) throw new ApiError(413, "body_too_large");
+  const reader = request.body?.getReader();
+  const result = new Uint8Array(limit);
+  let offset = 0;
+  if (reader) {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (offset + value.length > limit) {
+        await reader.cancel();
+        throw new ApiError(413, "body_too_large");
+      }
+      result.set(value, offset);
+      offset += value.length;
+    }
+  }
+  return result.buffer.slice(0, offset);
+}
+
+async function json(request: Request) {
+  const buffer = await bytes(request, 2 * 1024 * 1024);
+  try { return { body: JSON.parse(new TextDecoder().decode(buffer)), fingerprint: await digest(buffer) }; }
+  catch { throw new ApiError(400, "invalid_json"); }
+}
+
+const writes = {
+  source: ["INSERT INTO sources VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata", 4],
+  discovery: ["INSERT OR IGNORE INTO discoveries (run_id,source_id,query,position,title,snippet) VALUES (?, ?, ?, ?, ?, ?)", 6],
+  blob: ["INSERT OR IGNORE INTO blobs VALUES (?, ?)", 2],
+  asset: ["INSERT OR IGNORE INTO assets VALUES (?, ?, ?, ?, ?, ?, ?, ?)", 8],
+  observation: ["INSERT INTO asset_observations (run_id,asset_id,commit_sha) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", 3],
+  validators: [`INSERT INTO asset_validators VALUES (?, ?, ?, ?, ?) ON CONFLICT(source_id,identity)
+    DO UPDATE SET asset_id=excluded.asset_id, etag=excluded.etag, last_modified=excluded.last_modified`, 5],
+  record: ["INSERT OR IGNORE INTO records VALUES (?, ?, ?, ?, ?, ?)", 6],
+  domain: ["INSERT OR IGNORE INTO domains VALUES (?, ?)", 2],
+  resource: ["INSERT OR IGNORE INTO resources (id,hostname,category,website_url,submission_url,source_page_url,target_url) VALUES (?, ?, ?, ?, ?, ?, ?)", 7],
+  relation: ["INSERT OR IGNORE INTO resource_sources VALUES (?, ?, ?)", 3],
+} as const;
+
+const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+const validHash = (value: unknown) => typeof value === "string" && hashPattern.test(value);
+
+type Job = { id: string; kind: string; payload: object };
+
+function enqueue(env: Env, run: string, jobs: Job[]) {
+  const statements = [];
+  for (let offset = 0; offset < jobs.length; offset += 24) {
+    const chunk = jobs.slice(offset, offset + 24);
+    const bindings = chunk.flatMap((job) => {
+      if (!job || !validHash(job.id) || !["search", "repo", "asset", "import"].includes(job.kind)
+          || !job.payload || typeof job.payload !== "object") throw new ApiError(400, "invalid_job");
+      return [run, job.id, job.kind, JSON.stringify(job.payload)];
+    });
+    statements.push(env.DB.prepare(`INSERT OR IGNORE INTO jobs (run_id,id,kind,payload)
+      VALUES ${chunk.map(() => "(?, ?, ?, ?)").join(", ")}`).bind(...bindings));
+  }
+  return statements;
+}
+
+async function applyBatch(env: Env, run: string, request: Request) {
+  const { body, fingerprint } = await json(request);
+  if (!body || !validHash(body.job_id) || !validHash(body.batch_id) || !validCount(body.cursor)
+      || !validCount(body.attempts) || !validCount(body.next_cursor) || !validCount(body.retry_at)
+      || (body.next_payload != null && typeof body.next_payload !== "object")
+      || body.next_cursor < body.cursor || !["pending", "retry", "failed", "done"].includes(body.state)
+      || (body.error != null && (typeof body.error !== "string" || body.error.length > 240))
+      || !Array.isArray(body.writes) || body.writes.length > 40
+      || !Array.isArray(body.jobs) || body.jobs.length > 24) throw new ApiError(400, "invalid_batch");
+  const previous = () => env.DB.prepare("SELECT fingerprint FROM applied_batches WHERE run_id=? AND job_id=? AND batch_id=?")
+    .bind(run, body.job_id, body.batch_id).first<{ fingerprint: string }>();
+  const existing = await previous();
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) throw new ApiError(409, "batch_conflict");
+    return response({ applied: true });
+  }
+  const statements = [env.DB.prepare("INSERT INTO applied_batches VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(run, body.job_id, body.batch_id, fingerprint, body.cursor, body.attempts)];
+  for (const write of body.writes) {
+    if (!Array.isArray(write) || !Object.hasOwn(writes, write[0])) throw new ApiError(400, "invalid_write");
+    const [name, ...fields] = write;
+    const [sql, count] = writes[name as keyof typeof writes];
+    if (fields.length !== count || fields.some((v) => v !== null && typeof v !== "string" && typeof v !== "number")
+        || (["discovery", "observation"].includes(name) && fields[0] !== run)) throw new ApiError(400, "invalid_fields");
+    if (name === "blob") {
+      if (!validHash(fields[0]) || !validCount(fields[1])) throw new ApiError(400, "invalid_blob");
+      const object = await env.RAW.head(fields[0]);
+      if (object?.size !== fields[1]) throw new ApiError(409, "missing_blob");
+    }
+    statements.push(env.DB.prepare(sql).bind(...fields));
+  }
+  statements.push(...enqueue(env, run, body.jobs));
+  statements.push(env.DB.prepare("UPDATE jobs SET state=?, cursor=?, attempts=?, retry_at=?, error=?, payload=COALESCE(?,payload) WHERE run_id=? AND id=?")
+    .bind(body.state, body.next_cursor, body.attempts + Number(["retry", "failed"].includes(body.state)),
+      body.retry_at, body.error ?? null, body.next_payload ? JSON.stringify(body.next_payload) : null, run, body.job_id));
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    const committed = await previous();
+    if (committed?.fingerprint === fingerprint) return response({ applied: true });
+    if (committed || String(error).includes("job checkpoint changed")) throw new ApiError(409, "batch_conflict");
+    throw error;
+  }
+  return response({ applied: true });
+}
+
+async function resources(env: Env, params: URLSearchParams) {
+  const conditions = ["r.id > ?"];
+  const values: Scalar[] = [params.get("after") || ""];
+  for (const [name, column] of [["domain", "hostname"], ["category", "category"], ["status", "status"]]) {
+    const value = params.get(name);
+    if (value) { conditions.push(`r.${column} = ?`); values.push(value); }
+  }
+  const source = params.get("source");
+  if (source) {
+    conditions.push(`EXISTS (SELECT 1 FROM resource_sources f JOIN records fr ON fr.id=f.record_id
+      JOIN assets fa ON fa.id=fr.asset_id JOIN sources fs ON fs.id=fa.source_id
+      WHERE f.resource_id=r.id AND (fs.id=? OR fs.channel=?))`);
+    values.push(source, source);
+  }
+  const { results } = await env.DB.prepare(`SELECT r.*,
+    (SELECT json_group_array(json_object('source_id', s.id, 'source_url', s.url, 'asset_url', a.final_url,
+        'asset_hash', a.blob_hash, 'locator', rec.locator, 'parser_version', rec.version,
+        'claims', json(rs.claims)))
+      FROM resource_sources rs JOIN records rec ON rec.id=rs.record_id
+      JOIN assets a ON a.id=rec.asset_id JOIN sources s ON s.id=a.source_id
+      WHERE rs.resource_id=r.id) AS sources
+    FROM resources r WHERE ${conditions.join(" AND ")} ORDER BY r.id LIMIT 50`)
+    .bind(...values).all<{ id: string; sources: string }>();
+  return response({ items: results.map((row) => ({ ...row, sources: JSON.parse(row.sources) })),
+    after: results.length === 50 ? results[49].id : null });
+}
+
+async function dispatch(request: Request, env: Env) {
+  const url = new URL(request.url);
+  const path = url.pathname.split("/").slice(1);
+  const method = request.method;
+  if (!env.LINKMINING_TOKEN) throw new ApiError(503, "token_unconfigured");
+  const token = request.headers.get("authorization");
+  const encoder = new TextEncoder();
+  const provided = await digest(encoder.encode(token ?? "").buffer);
+  const expected = await digest(encoder.encode(`Bearer ${env.LINKMINING_TOKEN}`).buffer);
+  if (provided !== expected) {
+    const reader = method === "GET" && env.LINKMINING_READ_TOKEN
+      ? await digest(encoder.encode(`Bearer ${env.LINKMINING_READ_TOKEN}`).buffer) : null;
+    if (provided !== reader) throw new ApiError(401, "unauthorized");
+  }
+
+  if (path.join("/") === "v1/health" && method === "GET") {
+    await env.DB.prepare("SELECT id FROM runs LIMIT 1").first();
+    return response({ ok: true });
+  }
+  if (path.length === 3 && path[0] === "v1" && path[1] === "assets" && method === "PUT") {
+    const key = path[2];
+    if (!validHash(key)) throw new ApiError(400, "invalid_hash");
+    const data = await bytes(request, maxAsset);
+    if (await digest(data) !== key) throw new ApiError(400, "hash_mismatch");
+    if (!await env.RAW.head(key)) await env.RAW.put(key, data);
+    return response({ key, size: data.byteLength });
+  }
+  if (path.length === 3 && path[0] === "v1" && path[1] === "assets" && method === "GET") {
+    if (!validHash(path[2])) throw new ApiError(400, "invalid_hash");
+    const object = await env.RAW.get(path[2]);
+    if (!object) throw new ApiError(404, "asset_not_found");
+    return new Response(object.body, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" } });
+  }
+  if (path.join("/") === "v1/asset-validators" && method === "GET") {
+    const source = url.searchParams.get("source");
+    const identity = url.searchParams.get("identity");
+    if (!validHash(source) || !identity) throw new ApiError(400, "invalid_asset_lookup");
+    const row = await env.DB.prepare(`SELECT av.asset_id, av.etag, av.last_modified, a.final_url, a.format, a.blob_hash
+      FROM asset_validators av JOIN assets a ON a.id=av.asset_id WHERE av.source_id=? AND av.identity=?`)
+      .bind(source, identity).first();
+    return response({ asset: row });
+  }
+  if (path.join("/") === "v1/resources" && method === "GET") return resources(env, url.searchParams);
+  if (path[0] === "v1" && path[1] === "runs") {
+    if (path.length === 2 && method === "POST") {
+      const { body } = await json(request);
+      if (!body || typeof body.id !== "string" || !idPattern.test(body.id)
+          || !["google", "github", "all", "import"].includes(body.source)
+          || !body.config || typeof body.config !== "object"
+          || !Array.isArray(body.jobs) || body.jobs.length > 80) throw new ApiError(400, "invalid_run");
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR IGNORE INTO runs(id,source,config) VALUES (?, ?, ?)").bind(body.id, body.source, JSON.stringify(body.config)),
+        ...enqueue(env, body.id, body.jobs),
+      ]);
+      return response({ id: body.id }, 201);
+    }
+    const id = path[2] || "";
+    if (!idPattern.test(id)) throw new ApiError(404, "not_found");
+    if (path.length === 4 && path[3] === "batches" && method === "POST") return applyBatch(env, id, request);
+    if (path.length === 5 && path[3] === "jobs" && method === "GET" && validHash(path[4])) {
+      const job = await env.DB.prepare("SELECT * FROM jobs WHERE run_id=? AND id=?").bind(id, path[4]).first<{ payload: string }>();
+      if (!job) throw new ApiError(404, "job_not_found");
+      return response({ ...job, payload: JSON.parse(job.payload) });
+    }
+    if (path.length === 4 && path[3] === "jobs" && method === "GET") {
+      const job = await env.DB.prepare(`SELECT * FROM jobs WHERE run_id=? AND state IN ('pending','retry') AND retry_at<=unixepoch()
+        ORDER BY retry_at, kind, id LIMIT 1`).bind(id).first<{ payload: string }>();
+      return response({ job: job && { ...job, payload: JSON.parse(job.payload) } });
+    }
+    if (path.length === 3 && method === "GET") {
+      const run = await env.DB.prepare("SELECT * FROM runs WHERE id=?").bind(id).first<{ config: string }>();
+      if (!run) throw new ApiError(404, "run_not_found");
+      const { results: jobs } = await env.DB.prepare("SELECT kind,state,count(*) AS count FROM jobs WHERE run_id=? GROUP BY kind,state").bind(id).all<{ kind: string; state: string; count: number }>();
+      const { results: errors } = await env.DB.prepare("SELECT id,kind,state,attempts,retry_at,error FROM jobs WHERE run_id=? AND error IS NOT NULL ORDER BY id LIMIT 100").bind(id).all();
+      const metrics = await env.DB.prepare(`SELECT
+        (SELECT count(*) FROM discoveries WHERE run_id=?1) AS discoveries,
+        (SELECT count(*) FROM asset_observations WHERE run_id=?1) AS assets,
+        (SELECT count(*) FROM records r JOIN asset_observations o ON o.asset_id=r.asset_id WHERE o.run_id=?1) AS records,
+        (SELECT count(*) FROM records r JOIN asset_observations o ON o.asset_id=r.asset_id WHERE o.run_id=?1 AND r.issue IS NOT NULL) AS isolated,
+        (SELECT count(DISTINCT rs.resource_id) FROM resource_sources rs JOIN records r ON r.id=rs.record_id
+          JOIN asset_observations o ON o.asset_id=r.asset_id WHERE o.run_id=?1) AS resources,
+        (SELECT count(*) FROM resource_sources rs JOIN records r ON r.id=rs.record_id
+          JOIN asset_observations o ON o.asset_id=r.asset_id WHERE o.run_id=?1) AS resource_observations`).bind(id).first();
+      const active = jobs.some((job) => ["retry", "pending"].includes(job.state));
+      const failed = jobs.some((job) => job.state === "failed");
+      const done = jobs.some((job) => job.state === "done");
+      const status = active ? "in_progress" : failed ? (done ? "partial" : "failed") : "complete";
+      return response({ ...run, status, config: JSON.parse(run.config), jobs, errors, metrics });
+    }
+  }
+  throw new ApiError(404, "not_found");
+}
+
+export default {
+  async fetch(request: Request, env: Env) {
+    try { return await dispatch(request, env); }
+    catch (error) {
+      if (error instanceof ApiError) return response({ error: error.code }, error.status);
+      console.error("LinkMining storage operation failed", error instanceof Error ? error.name : "unknown");
+      return response({ error: "storage_failure" }, 503);
+    }
+  },
+};

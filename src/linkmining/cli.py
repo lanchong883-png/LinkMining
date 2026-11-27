@@ -1,0 +1,411 @@
+import argparse
+import csv
+import hashlib
+import json
+import os
+import sys
+import time
+import tomllib
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+from openpyxl import Workbook
+
+from .collectors import SearchProviders
+from .downloads import CollectionError, fetch, format_for, sheet_export
+from .parsers import ALIASES, VERSION, map_record, normalize_url, pack, parse, stable
+
+
+class WorkerError(Exception):
+    pass
+
+
+class Worker:
+    def __init__(self, client, url, token):
+        self.client = client
+        parsed = urlsplit(url)
+        if (parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"})) or parsed.username or parsed.query or parsed.fragment:
+            raise ValueError("Worker 地址须为 HTTPS 或本地 HTTP 地址")
+        if not token:
+            raise ValueError("请设置 LINKMINING_TOKEN")
+        self.url = url.rstrip("/") + "/v1"
+        self.headers = {"Authorization": f"Bearer {token}"}
+
+    def request(self, method, path, *, raw=False, **kwargs):
+        for attempt in range(3):
+            try:
+                result = self.client.request(method, self.url + path, headers=self.headers, **kwargs)
+            except httpx.RequestError:
+                if attempt == 2:
+                    raise WorkerError("worker_transport_failure") from None
+            else:
+                if result.is_success:
+                    return result.content if raw else result.json()
+                if result.status_code not in {429, 502, 503, 504} or attempt == 2:
+                    try:
+                        code = result.json().get("error", "unknown")
+                    except (ValueError, AttributeError):
+                        code = "unknown"
+                    raise WorkerError(f"worker_http_{result.status_code}: {code}")
+            time.sleep(2 ** attempt)
+        raise AssertionError("unreachable")
+
+
+def job(kind, payload, *identity):
+    return {"id": stable(kind, *(identity or (payload,))), "kind": kind, "payload": payload}
+
+
+def batch(worker, run, current, *, writes=(), jobs=(), advance=0, state="done", retry_at=0, error=None, payload=None):
+    body = {
+        "job_id": current["id"], "cursor": current["cursor"], "attempts": current["attempts"],
+        "next_cursor": current["cursor"] + advance, "state": state,
+        "retry_at": retry_at, "error": error, "writes": list(writes), "jobs": list(jobs),
+        "next_payload": payload,
+    }
+    body["batch_id"] = stable(body)
+    worker.request("POST", f"/runs/{run}/batches", json=body)
+
+
+def source_result(run, channel, query, position, entry):
+    if channel == "github" and entry.get("link"):
+        url = normalize_url(entry.get("source_url"))
+        asset_url = normalize_url(entry["link"])
+        if not url or urlsplit(url).hostname != "github.com" or not asset_url:
+            return None
+        sid = stable(channel, url)
+        title, snippet = entry.get("title"), entry.get("snippet")
+        metadata = {"method": "public_search_import"}
+        next_job = job("asset", {"source": sid, "url": asset_url, "identity": asset_url, "depth": 0}, sid, asset_url)
+    elif channel == "github":
+        url = normalize_url(entry.get("html_url"))
+        if not url or not entry.get("id") or not entry.get("full_name"):
+            return None
+        sid = stable(channel, entry["id"])
+        metadata = {key: entry.get(key) for key in ("full_name", "fork", "default_branch", "stargazers_count", "updated_at")}
+        title, snippet = entry.get("full_name"), entry.get("description")
+        next_job = job("repo", {"source": sid, "url": url, "repo": metadata}, sid)
+    else:
+        url = normalize_url(entry.get("link"))
+        if not url:
+            return None
+        sid = stable(channel, url)
+        title, snippet = entry.get("title"), entry.get("snippet")
+        metadata = {}
+        asset_url, hint = sheet_export(url)
+        next_job = job("asset", {"source": sid, "url": asset_url, "identity": url, "hint": hint, "depth": 0}, sid, asset_url)
+    return [
+        ["source", sid, channel, url, pack(metadata)],
+        ["discovery", run, sid, query, position, title, snippet],
+    ], next_job
+
+
+def search(worker, providers, run, current, config):
+    data = current["payload"]
+    channel = data["channel"]
+    page = current["cursor"]
+    if current["kind"] == "import":
+        entries, has_next = data["results"], False
+    else:
+        entries, has_next = getattr(providers, channel)(data["query"], page, config)
+    writes, jobs = [], []
+    invalid = 0
+    for index, entry in enumerate(entries, 1):
+        position = entry.get("position", page * config["results_per_page"] + index)
+        if type(position) is not int:
+            position = page * config["results_per_page"] + index
+        found = source_result(run, channel, data["query"], position, entry)
+        if found:
+            rows, child = found
+            writes.extend(rows)
+            jobs.append(child)
+        else:
+            invalid += 1
+    state = "pending" if has_next and page + 1 < config["pages"] else "done"
+    batch(worker, run, current, writes=writes, jobs=jobs, advance=1, state=state,
+          error=f"invalid_search_results:{invalid}" if invalid else None)
+
+
+def repository(worker, providers, run, current, config):
+    payload = current["payload"]
+    metadata, files = providers.repository(payload["repo"], config["files_per_repo"])
+    sid = payload["source"]
+    jobs = [job("asset", {"source": sid, "depth": 0, **item}, sid, item["url"]) for item in files]
+    batch(worker, run, current, writes=[["source", sid, "github", payload["url"], pack(metadata)]], jobs=jobs)
+
+
+def asset(worker, run, current, config):
+    payload = current["payload"]
+    snapshot = payload.get("snapshot")
+    if snapshot is None:
+        cached = worker.request("GET", "/asset-validators", params={
+            "source": payload["source"], "identity": payload["identity"],
+        })["asset"]
+        downloaded = fetch(payload["url"], cached)
+        if downloaded.unchanged:
+            if not cached or cached["final_url"] != downloaded.url:
+                raise CollectionError("unexpected_not_modified")
+            digest, aid, kind = cached["blob_hash"], cached["asset_id"], cached["format"]
+            raw = worker.request("GET", f"/assets/{digest}", raw=True)
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise CollectionError("snapshot_hash_mismatch")
+            writes = []
+        else:
+            raw = downloaded.body
+            digest = hashlib.sha256(raw).hexdigest()
+            kind = format_for(payload["url"], downloaded, payload.get("hint", ""))
+            aid = stable(payload["source"], payload["identity"], digest)
+            worker.request("PUT", f"/assets/{digest}", content=raw)
+            writes = [
+                ["blob", digest, len(raw)],
+                ["asset", aid, payload["source"], digest, payload["identity"], payload["url"], downloaded.url,
+                 kind, payload.get("license")],
+                ["validators", payload["source"], payload["identity"], aid, downloaded.etag, downloaded.last_modified],
+            ]
+        snapshot = {"hash": digest, "id": aid, "format": kind, "url": downloaded.url}
+        writes.append(["observation", run, aid, payload.get("sha")])
+        batch(worker, run, current, writes=writes, advance=1, state="pending", payload={**payload, "snapshot": snapshot})
+        current = {**current, "cursor": 1, "payload": {**payload, "snapshot": snapshot}}
+    else:
+        raw = worker.request("GET", f"/assets/{snapshot['hash']}", raw=True)
+        if hashlib.sha256(raw).hexdigest() != snapshot["hash"]:
+            raise CollectionError("snapshot_hash_mismatch")
+    json_path = config.get("json_record_path")
+    field_paths = config.get("field_paths")
+    version = f"{VERSION}:{stable(json_path, field_paths)[:12]}" if json_path or field_paths else VERSION
+    records, related = parse(raw, snapshot["format"], snapshot["url"], json_path)
+    offset = current["cursor"] - 1
+    while offset < len(records):
+        end = min(len(records), offset + 10)
+        writes = []
+        for locator, original in records[offset:end]:
+            rid = stable(snapshot["id"], version, locator)
+            row, issue = map_record(original, snapshot["url"], field_paths=field_paths)
+            serialized = pack(original)
+            if len(serialized.encode()) > 40_000:
+                issue, row = "record_too_large_see_original_asset", None
+                serialized = pack({"locator": locator, "asset": snapshot["id"]})
+            writes.append(["record", rid, snapshot["id"], version, locator, serialized, issue])
+            if row:
+                identifier, host, category, website, submission, source_page, target, claims = row
+                writes.extend([
+                    ["domain", host, website],
+                    ["resource", identifier, host, category, website, submission, source_page, target],
+                    ["relation", identifier, rid, pack(claims)],
+                ])
+        batch(worker, run, current, writes=writes, advance=end - offset, state="pending")
+        current = {**current, "cursor": end + 1}
+        offset = end
+    children = []
+    if payload["depth"] < config["asset_depth"]:
+        for derived in related[:config["linked_assets"]]:
+            url, hint = sheet_export(derived)
+            children.append(job("asset", {"source": payload["source"], "url": url, "identity": derived,
+                                          "hint": hint, "depth": payload["depth"] + 1}, payload["source"], url))
+    batch(worker, run, current, jobs=children, error="no_records_extracted" if not records and not children else None)
+
+
+def work(worker, providers, run):
+    report = worker.request("GET", f"/runs/{run}")
+    config = report["config"]
+    while current := worker.request("GET", f"/runs/{run}/jobs")["job"]:
+        try:
+            match current["kind"]:
+                case "search" | "import":
+                    search(worker, providers, run, current, config)
+                case "repo":
+                    repository(worker, providers, run, current, config)
+                case "asset":
+                    try:
+                        asset(worker, run, current, config)
+                    except CollectionError:
+                        current = worker.request("GET", f"/runs/{run}/jobs/{current['id']}")
+                        raise
+        except CollectionError as error:
+            retry = error.retry and current["attempts"] < 3
+            wait = max(error.delay, 2 ** current["attempts"] * 10)
+            batch(worker, run, current, state="retry" if retry else "failed", error=error.code,
+                  retry_at=int(time.time()) + wait if retry else 0)
+    return worker.request("GET", f"/runs/{run}")
+
+
+def configuration(path):
+    with path.open("rb") as stream:
+        settings = tomllib.load(stream)
+    defaults = {"pages": (1, 10), "results_per_page": (10, 10), "files_per_repo": (12, 24),
+                "asset_depth": (1, 3), "linked_assets": (4, 12)}
+    options = {}
+    for key, (default, maximum) in defaults.items():
+        value = settings.get(key, default)
+        if type(value) is not int or not 1 <= value <= maximum:
+            raise ValueError(f"配置 {key} 应在 1 到 {maximum} 之间")
+        options[key] = value
+    for key, default in (("country", "us"), ("language", "en")):
+        value = settings.get(key, default)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"配置 {key} 无效")
+        options[key] = value
+    json_path = settings.get("json_record_path")
+    field_paths = settings.get("field_paths", {})
+    if json_path is not None and (not isinstance(json_path, str) or not json_path.strip()):
+        raise ValueError("json_record_path 须为非空字符串")
+    if not isinstance(field_paths, dict) or any(
+        key not in ALIASES or not isinstance(value, str) or not value.strip()
+        for key, value in field_paths.items()
+    ):
+        raise ValueError("field_paths 须将标准字段映射到非空点号路径")
+    if json_path:
+        options["json_record_path"] = json_path
+    if field_paths:
+        options["field_paths"] = field_paths
+    return settings, options
+
+
+def start(worker, source, config, jobs):
+    run = str(uuid.uuid4())
+    worker.request("POST", "/runs", json={"id": run, "source": source, "config": config, "jobs": jobs})
+    print(f"运行 ID {run}", file=sys.stderr, flush=True)
+    return run
+
+
+def imported(path, channel="google"):
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+    else:
+        rows = json.loads(path.read_text(encoding="utf-8-sig"))
+        if isinstance(rows, dict):
+            rows = rows.get("organic_results")
+    if not isinstance(rows, list) or not rows or len(rows) > 800:
+        raise ValueError("搜索导入需要 1–800 条 CSV 或 JSON 结果")
+    grouped = {}
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            row = {}
+        query = str(row.get("query") or "imported search")
+        position = str(row.get("position", ""))
+        grouped.setdefault(query, []).append({
+            "link": row.get("link") or row.get("url"), "source_url": row.get("source_url"), "title": row.get("title"), "snippet": row.get("snippet"),
+            "position": int(position) if position.isdecimal() else index,
+        })
+    jobs = []
+    for query, entries in grouped.items():
+        for offset in range(0, len(entries), 10):
+            jobs.append(job("import", {"channel": channel, "query": query, "results": entries[offset:offset + 10]},
+                            query, offset))
+    if len(jobs) > 80:
+        raise ValueError("导入分组超过 80 批，请拆分文件")
+    return jobs
+
+
+def rows(worker, filters):
+    after = None
+    while True:
+        result = worker.request("GET", "/resources", params={**filters, **({"after": after} if after else {})})
+        yield from result["items"]
+        after = result["after"]
+        if not after:
+            break
+
+
+def safe_cell(value):
+    if not isinstance(value, str):
+        return value
+    if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
+
+
+def export(worker, filters, output, kind):
+    columns = ("id", "hostname", "category", "website_url", "submission_url", "source_page_url", "target_url", "status", "sources")
+    records = (
+        [safe_cell(pack(row[column]) if column == "sources" else row[column]) for column in columns]
+        for row in rows(worker, filters)
+    )
+    if kind == "csv":
+        with output.open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(columns)
+            writer.writerows(records)
+    else:
+        workbook = Workbook(write_only=True)
+        sheet = workbook.create_sheet("resources")
+        sheet.append(columns)
+        for record in records:
+            source_text = record[-1]
+            if len(source_text) > 32_767:
+                raise ValueError("单条来源证据超出 Excel 单元格限制，请导出 CSV")
+            sheet.append(record)
+        workbook.save(output)
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="linkmining")
+    root.add_argument("--worker-url", default=os.environ.get("LINKMINING_WORKER_URL", "http://127.0.0.1:8787"))
+    sub = root.add_subparsers(dest="command", required=True)
+    sub.add_parser("init")
+    collect = sub.add_parser("collect")
+    collect.add_argument("--source", choices=["google", "github", "all"], required=True)
+    collect.add_argument("--config", type=Path, default=Path("config/queries.toml"))
+    collect.add_argument("--query-limit", type=int, help="每渠道最多运行的查询数")
+    importer = sub.add_parser("import-search-results")
+    importer.add_argument("--source", choices=["google", "github"], default="google")
+    importer.add_argument("--file", type=Path, required=True)
+    importer.add_argument("--config", type=Path, default=Path("config/queries.toml"))
+    for name in ("resume", "status", "report"):
+        sub.add_parser(name).add_argument("--run-id", required=True)
+    sub.add_parser("query")
+    exporting = sub.add_parser("export")
+    exporting.add_argument("--format", choices=["csv", "xlsx"], required=True)
+    exporting.add_argument("--output", type=Path, required=True)
+    for name in ("query", "export"):
+        for field in ("source", "category", "domain", "status"):
+            sub.choices[name].add_argument(f"--{field}")
+    return root
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        with httpx.Client(timeout=30) as client:
+            worker = Worker(client, args.worker_url, os.environ.get("LINKMINING_TOKEN"))
+            providers = SearchProviders(client)
+            if args.command == "init":
+                response = worker.request("GET", "/health")
+            elif args.command in {"collect", "import-search-results"}:
+                settings, config = configuration(args.config)
+                if args.command == "collect":
+                    channels = ("google", "github") if args.source == "all" else (args.source,)
+                    if args.query_limit is not None and args.query_limit < 1:
+                        raise ValueError("query-limit 必须为正整数")
+                    jobs = [
+                        job("search", {"channel": channel, "query": query})
+                        for channel in channels for query in settings[channel][:args.query_limit]
+                    ]
+                    if not jobs or len(jobs) > 80 or any(not isinstance(j["payload"]["query"], str) or not j["payload"]["query"].strip() for j in jobs):
+                        raise ValueError("采集批次需要 1–80 个有效查询")
+                    run = start(worker, args.source, config, jobs)
+                else:
+                    run = start(worker, "import", config, imported(args.file, args.source))
+                response = work(worker, providers, run)
+            elif args.command == "resume":
+                response = work(worker, providers, args.run_id)
+            elif args.command in {"status", "report"}:
+                response = worker.request("GET", f"/runs/{args.run_id}")
+            else:
+                filters = {name: getattr(args, name) for name in ("source", "category", "domain", "status") if getattr(args, name)}
+                if args.command == "export":
+                    export(worker, filters, args.output, args.format)
+                    response = {"file": str(args.output)}
+                else:
+                    for row in rows(worker, filters):
+                        print(pack(row))
+                    return 0
+            print(json.dumps(response, ensure_ascii=False, indent=2))
+            if args.command in {"collect", "resume", "import-search-results"}:
+                return 2 if any(item["state"] != "done" for item in response["jobs"]) else 0
+            return 0
+    except (WorkerError, ValueError, OSError, KeyError) as error:
+        print(f"LinkMining: {error}", file=sys.stderr)
+        return 1

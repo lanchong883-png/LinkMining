@@ -1,0 +1,32 @@
+pages = 1
+results_per_page = 10
+files_per_repo = 12
+country = "us"
+language = "en"
+
+google = [
+  "free backlink sites list", "public backlink database", "free backlink website list filetype:csv",
+  "SEO backlink resources filetype:xlsx", "backlink directory list filetype:json",
+  "link building resources site:docs.google.com/spreadsheets", "SEO directory submission list",
+  "free website submission directory list", "startup directories list", "startup launch sites list",
+  "SaaS directories list free", "AI tools submission directories list", "product submission directory list",
+  "software listing directories list", "business listing sites list", "blog commenting sites list",
+  "niche blog commenting websites list", "guest post sites list", "write for us website list",
+  "guest post sites filetype:csv", "guest post opportunities filetype:xlsx",
+  "forum posting sites list", "niche community sites list SEO", "profile creation sites list",
+  "resource page link building list", "website directories dataset filetype:csv",
+  "free web directories filetype:xlsx", "startup launch directories site:docs.google.com/spreadsheets",
+  "guest posting resources site:docs.google.com/spreadsheets", "curated link building directory resources",
+]
+github = [
+  "backlink sites in:name,description,readme", "free backlink database in:name,description,readme",
+  "seo backlink lists in:name,description,readme", "directory submission sites in:name,description,readme",
+  "free web directories in:name,description,readme", "startup directories in:name,description,readme",
+  "startup submission in:name,description,readme", "saas directories in:name,description,readme",
+  "ai tool directories in:name,description,readme", "product launch directories in:name,description,readme",
+  "product submission sites in:name,description,readme", "business listing sites in:name,description,readme",
+  "guest post sites in:name,description,readme", "guest posting list in:name,description,readme",
+  "write for us sites in:name,description,readme", "blog commenting sites in:name,description,readme",
+  "forum posting sites in:name,description,readme", "profile creation sites in:name,description,readme",
+  "resource page link building in:name,description,readme", "seo link building resources in:name,description,readme",
+]
