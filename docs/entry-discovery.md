@@ -65,6 +65,10 @@
 "有没有入口"不是一个布尔值。站点支持的具体动作不同，入口路径和判定依据也不同，所以按
 **能力**记录，一个站可以同时具备多种能力。
 
+需求里点名的六种：**发表评论 `comment`、发布产品 `product`、发表文章 `article`、
+新建博客 `blog`、新建网页 `page`、新建宣传材料 `promo`**。实现上另有三种从清单页场景
+必然要带上的：`forum`（论坛发帖）、`directory`（提交目录条目）、`profile`（建个人资料）。
+
 | 能力 | 含义 | 判定依据 | 入口路径 |
 | --- | --- | --- | --- |
 | `article` | 发表文章 | 路径 + 锚文本 | `/write-for-us`、`/contribute`、`/guest-post` |
@@ -75,16 +79,24 @@
 | `promo` | 新建宣传材料 | **只看锚文本** | "create a design"、"make a poster" |
 | `forum` | 论坛发帖 | 必须先确认是论坛 | `ucp.php?mode=register`、Discourse `/signup` |
 | `directory` | 提交目录条目 | 路径 + 锚文本 | `/submit`、`/add-listing`、`/get-listed` |
-| `profile` | 建个人资料 | 路径 + 锚文本 | `/register`、`/create-account` |
+| `profile` | 建个人资料 | **锚文本点名 profile/membership**（目录站可放宽） | `/register`、`/create-account` |
 
 ### 为什么分两类判定
 
-**投稿类**（article / directory / product / forum / profile）看路径，因为入口路径很有特征，
+**投稿类**（article / directory / product / forum）看路径，因为入口路径很有特征，
 `/write-for-us` 几乎不可能是别的东西。
 
 **自建类**（blog / page / promo）必须看锚文本，因为它们的入口路径就是 `/signup`——而
 `/signup` 是每个 SaaS 都有的。`buffer.com/signup` 只是开个账号，不能因此断定它能建博客。
 只有出现 "start your blog"、"create a free website" 这类锚文本，才能确认能力。
+
+**profile 也归到自建类**，这条是踩坑后改的。60 条样本里 profile 只出现 3 次看不出问题，
+跑到 400 条时暴露了：`huggingface.co/join`、`jsonbin.io/create-account`、
+`ipgeolocation.io/signup`、`sproutsocial.com/signup`、`ads.google.com/signup` 全被判成
+"有资料入口"。它们确实能注册，但那是产品开户，不是能挂外链的资料页。现在 profile 必须
+锚文本点名 "create your profile"、"member directory"、"join the directory" 才算；
+**唯一例外**是站点本身是分类广告/目录站（首页写着 "post an ad"、"add a listing"）——
+这种站注册就是在挂条目，路径命中即可。
 
 **forum** 还多一道前置条件：必须先通过引擎指纹确认这站是论坛。否则任何带注册的站都会被
 判成论坛。
@@ -92,17 +104,23 @@
 **comment** 无法从首页判定：评论区在具体文章页上。首页只能通过 `wp-comments`、`disqus`、
 `comment-form` 这类特征确认"这站有评论系统"，标记能力但不算找到入口。
 
-## 3. 判定顺序：先找入口，再定性质
+## 3. 判定顺序：先判性质，再定能力，再找入口
 
-反过来做会两头落空：先判性质，边界站点（企业站带博客、平台带社区）会判错，进而找错入口。
+顺序错了会两头落空：直接按路径找入口，会把文章标题、营销页、通用注册页当入口；先判性质
+再找入口，边界站点（企业站带博客、平台带社区）又会判错。最终顺序是：
 
 ```
-1. 论坛指纹？ → 是则只找注册入口
-2. 按 guest_post → directory_listing → profile_link 顺序找入口
-3. 找到 → 据入口反推性质（editorial / directory / forum / profile_site）
-4. 没找到 → 判是否 docs / corporate / platform（这些本来就没有机会）
-5. 都不像 → unknown
+1. 是 docs 域名？（developers./docs./api. 前缀）→ 直接判 docs，注册是产品开户，不是机会
+2. 是论坛？meta generator / DOM 标记 / 路径指纹 → 只尝试 forum 能力
+3. 是平台？（/profiles、/designers、/experts 大量出现）→ 查已知平台能力表
+4. 逐个能力找入口，按「路径命中 + 锚文本命中」打分，≥2 分算找到
+5. 找到 → 取分最高者作为 opportunity，并用它反推站点性质
+6. 没找到 → 按标题、/blog 占比、about/services 占比判 editorial / corporate
+7. 都不像 → unknown
 ```
+
+第 1 步必须在第 2 步之前：`docs.appgoat.ai` 的注册指向 `dash.appgoat.ai`，锚文本是
+"Create a free account"，先判论坛/注册就会把它当成外链机会。
 
 ## 4. 必须避开的误判（都踩过）
 
@@ -114,16 +132,24 @@
 | 服务页当文章 | `a1caresolutions.com` → editorial | `/medical-billing/` 也是长 slug | 文章必须落在 `/blog`、`/news`、`/insights` 等内容栏目下 |
 | 营销注册当入口 | SEJ 的 webinar "Register Now" | 锚文本含 register | 排除 webinar/newsletter/event/podcast |
 | "Get Started" 当注册 | `99designs.com/web/get-started` | 锚文本太泛 | 从 profile 规则里去掉 |
+| SaaS 开户当资料入口 | `huggingface.co/join`、`jsonbin.io/create-account`、`ads.google.com/signup` | profile 只看路径，而 `/signup` 谁都有 | profile 改成必须锚文本点名 profile/membership |
+| 跨站链接当入口 | `ahrefs.com` → `signin.letaido.com/sign-up` | 锚文本 "Sign Up" + 路径 `/sign-up` 双命中，但目标不在本站 | 入口必须与页面同站（含子域） |
+| 登录地址当注册地址 | `wattes.nl/forum/member.php?action=login` | 论坛的登录/注册是同一个文件，只差查询参数 | 查询参数 `action=login` 直接判 0 分 |
+| CMS 开账号当建网页 | `flagstaff.az.gov/MyAccount/ProfileCreate`，锚文本 "Create a Website Account" | 政府站 CMS 模板固定文案，`create a website` 命中 | 锚文本含 "account" 一律排除 |
+| 模板页当发布入口 | `shareglint.com/en/templates/launch-day` | 路径规则 `/(launch)` 匹配了 `launch-day` | `launch`、`submit` 后面必须跟 `/?#.` 或结尾 |
+| 帮助文档当提交页 | `baileyprintinginc.com/help-center/submitting-your-files/` | `/(submit)` 匹配了 `submitting` 的前缀 | 同上，卡住词边界 |
 
 ## 5. 实现与验证
 
 `src/linkmining/entries.py`：
 
-- `discover(html, base_url, category)` → `(site_kind, opportunity, entry_url, score)`
-- 入口打分：路径命中 2 分、锚文本命中 1 分、两者都中 3 分；≥2 分才算找到
-- 9 个离线单测覆盖上述全部误判场景
+- `discover(html, base_url, category)` → `(site_kind, capability, entry_url, score, capabilities)`
+- 入口打分：路径命中 2 分、锚文本命中 1 分、两者都中 3 分；自建类只有锚文本命中得 2 分；≥2 分才算找到
+- `analyze(html, base_url, category)` → 落库字段（含 `entry_status`）
+- `blocked(reason)` → 抓取失败时的结论，保留待重试
+- 26 个离线单测覆盖上述全部误判场景
 
-实测（26 个成功抓取的站点）：
+实测（26 个成功抓取的站点，早期单能力版本）：
 
 | 指标 | 结果 |
 | --- | --- |
@@ -134,7 +160,7 @@
 ## 5.1 什么情况下才允许放弃一个站
 
 用户要求"把没有入口的标出来，这个站就放弃"，但**放弃必须有依据**。所以入口分析状态分成
-四种，只有一种能放弃：
+五种，只有一种能放弃：
 
 | entry_status | 含义 | status | 是否放弃 |
 | --- | --- | --- | --- |
@@ -156,29 +182,46 @@
 "没有入口"处理，会直接误杀 20% 的样本。Worker 端也做了硬约束：`status=dropped` 必须
 同时 `entry_status=no_entry`，否则拒绝写入。
 
-## 5.2 接入流程后的实测（60 条真实资源）
+## 5.2 接入流程后的实测（460 条真实资源）
 
-`linkmining analyze-entries --limit 60 --workers 6`，约 2 分钟：
+`linkmining analyze-entries --limit 460 --workers 6`，一次跑完约 15 分钟（6 并发、2 秒/站）：
 
-| entry_status | 数量 | status | 说明 |
-| --- | --- | --- | --- |
-| `found` | 8 | `active` | 入口 URL 全部可用 |
-| `no_entry` | 17 | `dropped` | corporate 4 + docs 13，全部是结构性无机会 |
-| `not_found` | 20 | `initial` | 保留待深挖 |
-| `blocked` | 15 | `initial` | 403 / transport_failure / redirect_limit，保留待重试 |
+| entry_status | 数量 | 占比 | status | 说明 |
+| --- | --- | --- | --- | --- |
+| `found` | 33 | 7.2% | `active` | 首页有可直达的入口 URL |
+| `no_entry` | 86 | 18.7% | `dropped` | corporate / docs / platform，结构性无机会 |
+| `not_found` | 237 | 51.5% | `initial` | 保留待深挖 footer / 子页 |
+| `blocked` | 104 | 22.6% | `initial` | 403 / transport_failure，保留待重试 |
 
-找到的入口样例（全部人工核对为真实入口）：
+能力分布：article 16、forum 8、product 7、directory 2。
 
-| 站点 | 性质 | 能力 | 入口 |
-| --- | --- | --- | --- |
-| `everydaypower.com` | editorial | article | `/write-for-us/` |
-| `amraandelma.com` | editorial | article | `/guest-blog-post-form/` |
-| `saashub.com` | directory | product, directory | `/services/submit` |
-| `brownbook.net` | directory | directory | `/add-business` |
-| `airsoftsniperforum.com` | forum | forum, profile | `/register/` |
+### 精度核验
 
-**25% 的 `blocked` 是本地网络环境问题**（代理对部分站点返回 403、部分站点重定向死循环），
-不是站点没有入口。这批数据要等网络稳定后 `--retry-blocked` 重跑。
+对 33 条 `found` 逐条人工判读，并把入口 URL 全部再抓一遍：
+
+| 指标 | 结果 |
+| --- | --- |
+| 入口当场可打开 | 28 / 33 |
+| 抓取失败 | 5（transport_failure / 403，**没有一条 404**） |
+| 人工判定为真入口 | 29 / 33（88%） |
+| 明确误判 | 2（`rankingchamps.com`、`linkdr.com` 是"卖 guest post"的服务页，不是收稿入口） |
+| 边界情况 | 3（`lazarus.day`、`themexpert.com`、`mipsregistry` 是提交数据/报告，不是投稿） |
+
+对照第一版规则（同一批 460 条，`found` 71 条）：人工判读只有约 35 条是真入口（**49%**），
+其中 33 条来自 `profile` 误判。修正后 `found` 从 71 降到 33，精度从 49% 升到 88%，
+代价是 6 条可能成立的 profile 入口退回 `not_found`（仍在库里，只是不再标成"已找到"）。
+
+### 修正的 4 类误判
+
+| 现象 | 根因 | 处理 |
+| --- | --- | --- |
+| `huggingface.co/join`、`jsonbin.io/create-account`、`ads.google.com/signup` 等 33 条被判成"有资料入口" | `profile` 只看路径，而 `/register`、`/signup` 每个 SaaS 都有 | `profile` 改成必须锚文本点名 profile / member directory |
+| `steubenrec.com`、`washingtonelectric.coop`、`asahq.org` 判成资料入口 | 锚文本 "Become a member" 被当成 profile | 会员是客户身份，从 profile 锚文本里去掉 |
+| `aitoolsaver.com/tools/hostinger-...`、`brightlocal.com/reputation-manager/` 判成"能建网页" | 测评页写着 "Create a free website"，指向联盟链接 | 自建类（blog/page/promo）只对已知平台站成立 |
+| `ahrefs.com` → `signin.letaido.com/sign-up` | 跨站链接，锚文本和路径双命中 | 入口必须与页面同站 |
+
+**22.6% 的 `blocked` 是本地网络环境问题**（代理对部分站点返回 403、部分站点重定向死循环），
+不是站点没有入口。这批要等网络稳定后 `--retry-blocked` 重跑。
 
 吞吐：6 并发下约 2 秒/站。全量 7801 条约 4.3 小时，需分批执行。
 

@@ -4,8 +4,9 @@
 被找到，但它是个医疗企业站，首页只有 /about/、/medical-billing/、/contact-us/，根本
 没有投稿入口。真正决定入口在哪的是**站点本身是什么**。
 
-判定顺序是"先找入口，再定性质"，而不是反过来：性质的用途就是定位入口，先判性质再找
-入口会在边界站点上两头落空。
+判定顺序是"先判性质（作为提示），再按能力找入口，再用命中的能力反推性质"。只按路径找
+入口会把文章标题、营销页、通用注册页当成入口；先判性质再找入口，又会在边界站点（企业站
+带博客、平台带社区）上判错。
 
 ## 两类机会，判定逻辑不同
 
@@ -14,12 +15,15 @@
     directory  提交目录条目  /submit、/add-listing、/get-listed
     product    发布产品      /submit-product、/launch
     forum      论坛发帖      ucp.php?mode=register、/signup
-    profile    建个人资料    /register、/create-account
 
 **自建类**（在平台上创建自己的内容）必须看锚文本，因为 `/signup` 是所有站都有的：
     blog       新建博客      "start your blog"、"create a blog"
     page       新建网页      "create a page"、"build a website"
     promo      新建宣传材料  "create a design"、"make a poster"
+    profile    建个人资料    "create your profile"、"member directory"
+
+**自建类还要求这站真是平台**（`PLATFORM_CAPABILITIES`）：测评页和联盟页到处写着
+"Create a free website"，那是广告文案，不是这个站提供的能力。
 
 **comment**（发表评论）无法从首页判定：评论区在具体文章页上。首页只能确认"这站有博客
 系统"，所以标记能力但不算找到入口。
@@ -67,7 +71,8 @@ ENTRY_RULES = {
     },
     "directory": {
         "path": re.compile(
-            r"/(submit|add-listing|add-site|add-a-site|submit-site|submit-a-site|submit-your-site|"
+            r"/(submit(?=[/?#.]|$)|add-listing|add-site|add-a-site|submit-site|submit-a-site|"
+            r"submit-your-site|"
             r"suggest|add-your-(business|site|listing|company|startup|product|tool)|"
             r"new-listing|list-your|list-your-business|get-listed|get-listing|"
             r"add-(business|company|startup|product))",
@@ -76,15 +81,19 @@ ENTRY_RULES = {
         "anchor": re.compile(
             r"(submit|add|list)\s+(a\s+|your\s+)?(site|website|listing|business|company|"
             r"startup|product|tool|url|resource|app|service)"
-            r"|get (listed|a listing)",
+            r"|get (listed|a listing)"
+            r"|(post|place)\s+(an?\s+)?ad"
+            r"|add\s+a\s+listing",
             re.I,
         ),
         "self_serve": False,
     },
     "product": {
+        # `launch`、`submit` 必须卡边界：`/launch-day` 是模板页，
+        # `/submitting-your-files/` 是帮助文档，都不是发布入口。
         "path": re.compile(
-            r"/(submit-(a-)?(product|startup|app|tool)|launch|launchpad|new-product|"
-            r"submit|add-product)",
+            r"/(submit-(a-)?(product|startup|app|tool)|launch(?=[/?#.]|$)|launchpad(?=[/?#.]|$)|"
+            r"new-product|submit(?=[/?#.]|$)|add-product)",
             re.I,
         ),
         "anchor": re.compile(
@@ -109,8 +118,18 @@ ENTRY_RULES = {
             r"members/register|user/register|users/sign_up)",
             re.I,
         ),
-        "anchor": re.compile(r"(register|sign ?up|create (an )?account|join)", re.I),
-        "self_serve": False,
+        # 资料类入口必须靠锚文本：`/register`、`/signup` 每个 SaaS 都有。
+        # huggingface.co/join、jsonbin.io/create-account、sproutsocial.com/signup 全是
+        # 产品开户，不是外链机会。只有锚文本点名"资料/会员目录"才算数。
+        # 注意"become a member"不算：电力合作社、行业协会的会员是客户身份，不是挂资料的页面。
+        "anchor": re.compile(
+            r"(create|make|set up|build)\s+(your\s+|a\s+|an\s+)?(free\s+)?(member\s+)?profile"
+            r"|add\s+your\s+(profile|business|listing)"
+            r"|(member|business|vendor|company)\s+directory"
+            r"|join\s+(our|the)\s+(community|directory|network)",
+            re.I,
+        ),
+        "self_serve": True,
     },
     "blog": {
         "path": re.compile(r"/(signup|sign-up|register|new|create|start|get-started)", re.I),
@@ -181,6 +200,8 @@ PLATFORM_CAPABILITIES = {
 NOISE_ANCHOR = re.compile(
     r"(webinar|newsletter|subscribe|event|conference|podcast|demo|free trial|"
     r"download|whitepaper|ebook|course|log ?in|sign ?in|"
+    # 政府站 CMS 模板的固定文案："Create a Website Account" 是开后台账号
+    r"create (a |an |your )?(website |free )?account|"
     # 文章标题常伪装成提交入口："How to Submit Your Website to ChatGPT"
     r"how to|guide to|tutorial|tips|ways to|steps to|what is)",
     re.I,
@@ -189,6 +210,9 @@ NOISE_PATH = re.compile(
     r"/(newsletter|webinars?|events?|podcast|subscribe|log-?in|sign-?in|checkout|cart)",
     re.I,
 )
+# 论坛/门户的登录地址常常和注册地址同一个文件，只差查询参数：
+# `/forum/member.php?action=login` 不能算注册入口。
+LOGIN_QUERY = re.compile(r"(?:^|&)(?:action|do|mode|view)=(?:login|signin|sign_in)(?:&|$)", re.I)
 
 # 入口页应该短：文章页靠长 slug 或数字 ID 区分。
 LONG_ID = re.compile(r"^\d{4,}$")
@@ -222,6 +246,10 @@ CAPABILITY_ORDER = ("article", "product", "directory", "forum", "profile", "blog
 
 # 内容投放类能力：文档站/企业站即使有注册入口，也只可能通过这些方式产生外链。
 CONTENT_CAPABILITIES = {"article", "directory", "product"}
+
+# 自建类能力：只有平台站才真的提供。营销页、测评页、联盟页到处写着
+# "Create a free website"，那是广告文案，不是这个站的能力。
+SELF_SERVE_CAPABILITIES = {"blog", "page", "promo"}
 
 
 def _entry_shaped(path):
@@ -273,8 +301,8 @@ def _is_forum(paths, soup):
     return False
 
 
-def _score(anchor_text, path, rule):
-    if NOISE_PATH.search(path) or NOISE_ANCHOR.search(anchor_text):
+def _score(anchor_text, path, rule, query=""):
+    if NOISE_PATH.search(path) or NOISE_ANCHOR.search(anchor_text) or LOGIN_QUERY.search(query):
         return 0
     if not _entry_shaped(path):
         return 0
@@ -294,19 +322,40 @@ def _score(anchor_text, path, rule):
     return 0
 
 
-def find_entry(html, base_url, capability, soup=None):
+def _same_site(target_host, page_host):
+    """入口必须在本站。
+
+    `ahrefs.com` 首页有个链接指向 `signin.letaido.com/sign-up`（广告/联盟跳转），锚文本
+    "Sign Up"，路径 `/sign-up`——两条规则都命中，会被当成 ahrefs 的注册入口。但它根本不在
+    这个站上，投过去也没有意义。
+    """
+    if not target_host or not page_host:
+        return False
+    return (
+        target_host == page_host
+        or target_host.endswith("." + page_host)
+        or page_host.endswith("." + target_host)
+    )
+
+
+def find_entry(html, base_url, capability, soup=None, rule=None):
     """在页面链接里找指定能力的入口，返回 (url, score)。"""
-    rule = ENTRY_RULES.get(capability)
+    rule = rule or ENTRY_RULES.get(capability)
     if not rule:
         return None, 0
     soup = soup or BeautifulSoup(html, "html.parser")
+    page_host = (urlsplit(base_url).hostname or "").removeprefix("www.")
     best, best_score = None, 0
     for anchor in soup.find_all("a", href=True):
         text = anchor.get_text(" ", strip=True)[:120]
         target = normalize_url(urljoin(base_url, anchor["href"].strip()))
         if not target:
             continue
-        score = _score(text, urlsplit(target).path or "/", rule)
+        target_host = (urlsplit(target).hostname or "").removeprefix("www.")
+        if not _same_site(target_host, page_host):
+            continue
+        parsed = urlsplit(target)
+        score = _score(text, parsed.path or "/", rule, parsed.query)
         if score > best_score:
             best, best_score = target, score
     return best, best_score
@@ -392,12 +441,21 @@ def discover(html, base_url, category=""):
     kind_hint = _classify_without_entry(paths, lowered, soup, category, hostname)
 
     found = {}
+    # 分类广告/目录站：注册就是在挂条目，锚文本不必再点名 profile。
+    listing_site = _has_listing_signals(paths, lowered)
     for capability in ENTRY_RULES:
         # 论坛发帖的前提是"这站是论坛"。`/signup` 是通用注册路径，不能凭它给 forum 能力，
         # 否则每个 SaaS 都会被判成论坛。
         if capability == "forum" and not _is_forum(paths, soup):
             continue
-        entry, score = find_entry(html, base_url, capability, soup=soup)
+        # 自建类只在已知平台上确认：aitoolsaver.com 的测评页写着 "Create a free website"
+        # 指向 Hostinger 联盟链接，那不是 aitoolsaver 提供的能力。
+        if capability in SELF_SERVE_CAPABILITIES and hostname not in PLATFORM_CAPABILITIES:
+            continue
+        rule = ENTRY_RULES[capability]
+        if capability == "profile" and listing_site:
+            rule = {**rule, "self_serve": False}
+        entry, score = find_entry(html, base_url, capability, soup=soup, rule=rule)
         if entry and score >= 2:
             found[capability] = (entry, score)
 

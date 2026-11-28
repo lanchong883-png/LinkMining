@@ -262,12 +262,11 @@ class ParsingTest(unittest.TestCase):
 class EntryDiscoveryTest(unittest.TestCase):
     """站点性质判定与按能力发现入口。
 
-    判定顺序是"先找入口，再定性质"。性质不能来自发现它的查询：从 "guest post sites list"
-    里找到的医疗企业站并不接受投稿。
+    性质不能来自发现它的查询：从 "guest post sites list" 里找到的医疗企业站并不接受投稿。
 
     能力分两类，判定逻辑不同：
-    - 投稿类（article/directory/product/forum/profile）看路径
-    - 自建类（blog/page/promo）必须看锚文本，因为 `/signup` 每个 SaaS 都有
+    - 投稿类（article/directory/product/forum）看路径，路径本身就点名了动作
+    - 自建类（blog/page/promo）和 profile 必须看锚文本，因为 `/signup` 每个 SaaS 都有
     """
 
     def test_directory_entry_is_found(self):
@@ -340,23 +339,35 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/signup">Start your blog</a>
         </body></html>
         """
-        kind, capability, entry, _, capabilities = entries.discover(blog_anchor, "https://blog-host.example.net/")
+        kind, capability, entry, _, capabilities = entries.discover(blog_anchor, "https://medium.com/")
         self.assertEqual(capability, "blog")
         self.assertIn("blog", capabilities)
         self.assertEqual(kind, "platform")
+
+    def test_self_serve_capability_needs_a_real_platform(self):
+        """测评页、联盟页上的 "Create a free website" 是广告文案，不是这个站的能力。"""
+        html = """
+        <html><body>
+          <a href="/tools/hostinger-ai-website-builder">Create a free website</a>
+        </body></html>
+        """
+        _, capability, entry, _, capabilities = entries.discover(html, "https://aitoolsaver.com/")
+        self.assertEqual(capability, "none")
+        self.assertIsNone(entry)
+        self.assertNotIn("page", capabilities)
 
     def test_page_and_promo_capabilities(self):
         page_html = """
         <html><body><a href="/new">Create a free website</a></body></html>
         """
-        _, capability, entry, _, _ = entries.discover(page_html, "https://page-host.example.net/")
+        _, capability, entry, _, _ = entries.discover(page_html, "https://wix.com/")
         self.assertEqual(capability, "page")
-        self.assertEqual(entry, "https://page-host.example.net/new")
+        self.assertEqual(entry, "https://wix.com/new")
 
         promo_html = """
         <html><body><a href="/create">Create a design</a></body></html>
         """
-        _, capability, _, _, _ = entries.discover(promo_html, "https://design-host.example.net/")
+        _, capability, _, _, _ = entries.discover(promo_html, "https://canva.com/")
         self.assertEqual(capability, "promo")
 
     def test_comment_capability_requires_comment_system(self):
@@ -443,6 +454,101 @@ class EntryDiscoveryTest(unittest.TestCase):
         self.assertEqual(kind, "profile_site")
         self.assertEqual(capability, "profile")
         self.assertEqual(entry, "https://freeadstime.org/register")
+
+    def test_saas_signup_is_not_a_profile_opportunity(self):
+        """`/join`、`/signup` 是产品开户，不是"能挂资料"。"""
+        html = """
+        <html><body>
+          <a href="/join">Join</a>
+          <a href="/login">Log in</a>
+          <a href="/pricing">Pricing</a>
+          <a href="/models/bert">BERT</a>
+          <a href="/models/gpt2">GPT-2</a>
+        </body></html>
+        """
+        kind, capability, entry, _, capabilities = entries.discover(html, "https://huggingface.co/")
+        self.assertEqual(capability, "none")
+        self.assertIsNone(entry)
+        self.assertNotIn("profile", capabilities)
+        self.assertNotEqual(kind, "profile_site")
+
+    def test_member_directory_signup_is_a_profile_opportunity(self):
+        html = """
+        <html><body>
+          <a href="/register">Create your free profile</a>
+          <a href="/members">Member directory</a>
+        </body></html>
+        """
+        kind, capability, entry, _, _ = entries.discover(html, "https://weddingvendors.com/")
+        self.assertEqual(capability, "profile")
+        self.assertEqual(kind, "profile_site")
+        self.assertEqual(entry, "https://weddingvendors.com/register")
+
+    def test_entry_must_live_on_the_same_site(self):
+        """锚文本和路径都像注册入口，但指向别的域名——不是这个站的入口。"""
+        html = """
+        <html><body>
+          <a href="https://signin.other-site.com/sign-up">Sign Up</a>
+          <a href="/pricing">Pricing</a>
+          <a href="/features/keyword-explorer">Keyword Explorer</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://ahrefs.com/")
+        self.assertIsNone(entry)
+        self.assertEqual(capability, "none")
+
+    def test_login_endpoint_is_not_a_register_entry(self):
+        """论坛的登录和注册常是同一个文件，只差查询参数。"""
+        html = """
+        <html><body>
+          <a href="/forum/member.php?action=login">Register</a>
+          <a href="/forum/member.php?action=register">Register</a>
+          <a href="/forum/forumdisplay.php?fid=1">Forum</a>
+          <a href="/forum/showthread.php?tid=2">Thread</a>
+          <a href="/forum/memberlist.php">Members</a>
+          <a href="/forum/viewforum.php?fid=3">View forum</a>
+        </body></html>
+        """
+        kind, capability, entry, _, _ = entries.discover(html, "https://wattes.nl/")
+        self.assertEqual(kind, "forum")
+        self.assertEqual(capability, "forum")
+        self.assertEqual(entry, "https://wattes.nl/forum/member.php?action=register")
+
+    def test_cms_account_creation_is_not_a_page_entry(self):
+        """政府站 CMS 模板的 "Create a Website Account" 是开后台账号。"""
+        html = """
+        <html><body>
+          <a href="/MyAccount/ProfileCreate">Create a Website Account</a>
+          <a href="/government/departments">Departments</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://flagstaff.az.gov/")
+        self.assertIsNone(entry)
+        self.assertEqual(capability, "none")
+
+    def test_launch_day_template_is_not_a_product_entry(self):
+        """`/launch-day` 是模板名，不是发布入口。"""
+        html = """
+        <html><body>
+          <a href="/en/templates/launch-day">Launch Day</a>
+          <a href="/en/templates/product-hunt">Product Hunt</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://shareglint.com/")
+        self.assertIsNone(entry)
+        self.assertEqual(capability, "none")
+
+    def test_submitting_files_help_page_is_not_an_entry(self):
+        """`/submitting-your-files/` 是帮助文档，`/submit` 只是它的前缀。"""
+        html = """
+        <html><body>
+          <a href="/help-center/submitting-your-files/">Submitting Your Files</a>
+          <a href="/products/banners">Banners</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://baileyprintinginc.com/")
+        self.assertIsNone(entry)
+        self.assertEqual(capability, "none")
 
     def test_corporate_site_has_no_opportunity(self):
         html = """

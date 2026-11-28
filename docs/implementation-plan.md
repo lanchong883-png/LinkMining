@@ -65,7 +65,7 @@
 | Phase 6 · 评分和持续运营 | 可用的前序验证记录及质量基线 | 自动重评分、失效降级、历史对比与筛选可用。最终库达到基于实测设定的精度门槛。 |
 
 - [ ] **Phase 2** 接入 DNS、HTTP、内容及垃圾特征检测；建立复检规则与可重复的有效性评估集（R2-01、R2-02）。
-- [ ] **Phase 3** 实现各类入口识别器、多入口关联与证据保存；建立按类型的评估样本（R3-01）。
+- [~] **Phase 3** 首页单页入口识别已落地：8 类站点性质、9 种能力、五态结论、`analyze-entries` 批量命令与迁移 0003（见 [entry-discovery.md](entry-discovery.md)）。**未完成**：多入口独立存储（当前一站只存一个 `submission_url`）、证据链持久化、按类型的 Precision/Recall 评估样本（R3-01）。
 - [ ] **Phase 4** 实现注册、表单、收费及互链观测；测试同一入口多条件及条件变化（R4-01）。
 - [ ] **Phase 5** 实现存在性、rel 属性、重定向和索引信号观测；保存证据并验证链接变更复检（R5-01）。
 - [ ] **Phase 6** 校准评分和置信度；配置增量发现、定期复检与最终筛选；上线管理界面并按数据收益接入更多来源（R6-01、R6-02）。
@@ -88,10 +88,10 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 
 | 项 | 命令 / 方式 | 结果 |
 | --- | --- | --- |
-| 离线用例 | `python -m unittest discover -s tests -v` | 19 项通过 |
-| 集成用例 | `npm --prefix worker run dev:test` + `LINKMINING_TEST_URL` | 3 项通过，合计 22 项 |
+| 离线用例 | `python -m unittest discover -s tests -v` | 44 项通过 |
+| 集成用例 | `npm --prefix worker run dev:test` + `LINKMINING_TEST_URL` | 3 项通过，合计 47 项 |
 | 静态检查 | `ruff check src tests` / `npm --prefix worker run typecheck` | 均通过 |
-| D1 迁移 | `npm --prefix worker run migrate:local` | 0001、0002 应用成功，可重复执行 |
+| D1 迁移 | `npm --prefix worker run migrate:local` | 0001–0003 应用成功，可重复执行 |
 | Google 真实链路 | 浏览器采集 10 组查询共 89 条 → `import-search-results` | 80 份资料、6009 条记录、3647 个资源 |
 | GitHub 真实链路 | `collect --source github --query-limit 3`（纯网页） | 117 份资料、7963 条记录、4504 个资源 |
 | 导出 | `export --format csv/xlsx` | 7801 行，两份文件与查询结果一致 |
