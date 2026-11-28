@@ -82,7 +82,8 @@ linkmining export --format xlsx --output resources.xlsx
 python -m unittest discover -s tests -v
 
 # 含本地 Wrangler 的集成用例（幂等、断点恢复、版本、重试、导出）
-npm --prefix worker run dev            # 另开终端
+npm --prefix worker run migrate:test   # 迁移到 tmp/test-state
+npm --prefix worker run dev:test       # 另开终端；用隔离状态，不污染开发库
 LINKMINING_TEST_URL=http://127.0.0.1:8787 LINKMINING_TOKEN=<token> \
   python -m unittest discover -s tests -v
 
@@ -107,4 +108,4 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 
 ## 当前状态
 
-Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，10 组 Google 查询 + 3 组 GitHub 查询实测得到 **8144 个资源、0 条未知分类**；远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md)。
+Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，10 组 Google 查询 + 3 组 GitHub 查询实测得到 **7801 个资源、7 个分类、0 条未知分类**；入库质量已全量核验（分类枚举、URL 去重、噪声路径、隔离泄漏）。**63.3% 的资源只到域名根、`submission_url` 为空**——提交入口识别属 Phase 2。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md)。

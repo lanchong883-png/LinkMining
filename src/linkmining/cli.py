@@ -362,6 +362,37 @@ def safe_cell(value):
     return value
 
 
+def compact_sources(source_text, limit=32_767, keep=5):
+    """Keep an XLSX cell inside Excel's limit without emitting broken JSON.
+
+    A popular site can be listed by a hundred source files; the full evidence chain only fits in
+    CSV, so the sheet keeps the count plus the first few entries.
+    """
+    if len(source_text) <= limit:
+        return source_text
+    try:
+        entries = json.loads(source_text)
+    except ValueError:
+        return source_text[: limit - 60] + " …(truncated, export CSV)"
+    if not isinstance(entries, list):
+        return source_text[: limit - 60] + " …(truncated, export CSV)"
+    kept, budget = [], limit - 400
+    for entry in entries[:keep]:
+        packed = pack(entry)
+        if len(packed) > budget:
+            break
+        kept.append(entry)
+        budget -= len(packed)
+    return pack(
+        {
+            "total": len(entries),
+            "shown": len(kept),
+            "entries": kept,
+            "note": "truncated for Excel; export CSV for the full evidence chain",
+        }
+    )
+
+
 def export(worker, filters, output, kind):
     columns = ("id", "hostname", "category", "website_url", "submission_url", "source_page_url", "target_url", "status", "sources")
     records = (
@@ -378,9 +409,7 @@ def export(worker, filters, output, kind):
         sheet = workbook.create_sheet("resources")
         sheet.append(columns)
         for record in records:
-            source_text = record[-1]
-            if len(source_text) > 32_767:
-                raise ValueError("单条来源证据超出 Excel 单元格限制，请导出 CSV")
+            record[-1] = compact_sources(record[-1])
             sheet.append(record)
         workbook.save(output)
 
@@ -412,9 +441,12 @@ def parser():
 
 def main():
     args = parser().parse_args()
+    # Upstream search/download traffic honours HTTP_PROXY, but the Worker is our own endpoint
+    # (usually 127.0.0.1) and must never be routed through a proxy.
+    worker_client = httpx.Client(timeout=30, trust_env=False)
     try:
         with httpx.Client(timeout=30) as client:
-            worker = Worker(client, args.worker_url, os.environ.get("LINKMINING_TOKEN"))
+            worker = Worker(worker_client, args.worker_url, os.environ.get("LINKMINING_TOKEN"))
             providers = SearchProviders(client)
             if args.command == "init":
                 response = worker.request("GET", "/health")
@@ -463,6 +495,8 @@ def main():
     except (WorkerError, ValueError, OSError, KeyError) as error:
         print(f"LinkMining: {error}", file=sys.stderr)
         return 1
+    finally:
+        worker_client.close()
 
 
 if __name__ == "__main__":

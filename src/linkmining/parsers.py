@@ -33,8 +33,54 @@ ALIASES = {
     "as": {"as", "authority score"},
 }
 TRACKING = {"fbclid", "gclid", "msclkid"}
-SOCIAL_HOSTS = {"facebook.com", "x.com", "twitter.com", "linkedin.com", "instagram.com", "youtube.com"}
+SOCIAL_HOSTS = {
+    "facebook.com",
+    "x.com",
+    "twitter.com",
+    "linkedin.com",
+    "instagram.com",
+    "youtube.com",
+    # Telegram channels and bots are not link opportunities: posts there carry no SEO value.
+    "t.me",
+    "telegram.me",
+    "telegram.dog",
+}
 ASSET_HOSTS = {"github.com", "raw.githubusercontent.com", "docs.google.com"}
+
+# Source spreadsheets ship with template rows (`example2.com`, `listing.example`). They look like
+# real hosts, so they have to be rejected explicitly or they land in the library as resources.
+PLACEHOLDER_TLDS = {"example", "test", "invalid", "localhost"}
+PLACEHOLDER_HOSTS = {"example.com", "example.net", "example.org", "example.edu"}
+PLACEHOLDER_HOST = re.compile(r"^example\d*\.(?:com|net|org)$", re.IGNORECASE)
+
+# `examples.md` inside a README parses as a host because `.md` is a real ccTLD. Rejecting these
+# suffixes costs a handful of Moldovan sites and stops every documentation link becoming a resource.
+FILE_LIKE_TLD = {
+    "md", "txt", "json", "csv", "tsv", "html", "htm", "pdf", "xlsx", "xls",
+    "xml", "yml", "yaml", "log", "png", "jpg", "gif", "svg", "zip",
+}
+
+# Blog archive pages (`/blog/category/link-building/`) list articles about a topic; they are not
+# places where a link can be placed.
+ARCHIVE_PATH = re.compile(r"/(?:category|tag|author)/[^/]+/?$", re.IGNORECASE)
+# Share widgets (`/submit?url=...`, `/share?url=...`) exist to post a link elsewhere.
+SHARE_PATH = re.compile(r"/(?:share|sharer|intent|submit)/?$", re.IGNORECASE)
+# A platform home page is not an opportunity; its communities and sub-forums are.
+PLATFORM_ROOT_HOSTS = {
+    "reddit.com", "medium.com", "dev.to", "quora.com", "producthunt.com",
+    "crunchbase.com", "hashnode.com", "theverge.com", "deviantart.com",
+}
+
+
+def is_placeholder_host(hostname):
+    host = (hostname or "").removeprefix("www.")
+    if not host:
+        return False
+    return (
+        host.rsplit(".", 1)[-1] in PLACEHOLDER_TLDS
+        or host in PLACEHOLDER_HOSTS
+        or bool(PLACEHOLDER_HOST.match(host))
+    )
 
 # 查询与 URL 特征到候选分类的映射，按具体到宽泛排序，先命中者优先。
 CATEGORY_RULES = (
@@ -280,6 +326,8 @@ def normalize_url(value, base=None):
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
             return None
         host = parsed.hostname.rstrip(".").encode("idna").decode().lower()
+        # `www.example.com` and `example.com` are the same site, so they must share one identity.
+        host = host.removeprefix("www.")
         if "." not in host or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z0-9-]+", host) or host.rsplit(".", 1)[-1].isdigit():
             return None
         port = parsed.port
@@ -296,6 +344,7 @@ def normalize_url(value, base=None):
 
 
 def map_record(original, asset_url, category="unknown", field_paths=None):
+    hint = category
     mapped = {}
     for name, value in original.items():
         normalized = slug(name)
@@ -310,7 +359,7 @@ def map_record(original, asset_url, category="unknown", field_paths=None):
     submission = normalize_url(mapped.get("submission_url"), website or asset_url)
     source_page = normalize_url(mapped.get("source_page_url"), asset_url)
     target = normalize_url(mapped.get("target_url"))
-    asset_host = urlsplit(asset_url).hostname
+    asset_host = (urlsplit(asset_url).hostname or "").removeprefix("www.")
     # A relative path resolves onto the source site, so it is a page of that site, not a resource.
     self_link = bool(website) and urlsplit(website).hostname == asset_host
     if self_link:
@@ -332,12 +381,28 @@ def map_record(original, asset_url, category="unknown", field_paths=None):
     website = website or submission or source_page
     parsed = urlsplit(website)
     hostname = parsed.hostname
-    if hostname.removeprefix("www.") in SOCIAL_HOSTS | ASSET_HOSTS or hostname == urlsplit(asset_url).hostname:
+    if is_placeholder_host(hostname):
+        return None, "placeholder_host"
+    if hostname.rsplit(".", 1)[-1].lower() in FILE_LIKE_TLD:
+        return None, "url_missing_or_invalid"
+    if ARCHIVE_PATH.search(parsed.path):
+        return None, "url_missing_or_invalid"
+    if SHARE_PATH.search(parsed.path) and "url=" in (parsed.query or ""):
+        return None, "source_or_platform_link"
+    if hostname in PLATFORM_ROOT_HOSTS and parsed.path in ("", "/"):
+        return None, "url_missing_or_invalid"
+    if hostname.removeprefix("www.") in SOCIAL_HOSTS | ASSET_HOSTS or hostname == asset_host:
         return None, "source_or_platform_link"
     site = urlunsplit((parsed.scheme, parsed.netloc, "/", "", ""))
-    category = slug(mapped.get("category", category))[:100] or "unknown"
+    # A source `category`/`type`/`niche` column holds free text (often a whole tagline), so it is
+    # only an inference input. Keeping it verbatim produced 147 "categories" including sentences.
+    category = infer_category(mapped.get("category"), asset_url)
+    if category == "unknown":
+        category = hint
     if website != site and not submission and not source_page:
         site = website
     claims = {field: mapped[field] for field in ("pricing", "link_type", "reciprocal", "dr", "da", "as") if field in mapped}
-    identifier = stable(hostname, category, submission or site, source_page, target)
+    # Category is a property of a resource, not part of its identity: the same site reached
+    # through two queries is one opportunity, not one per query.
+    identifier = stable(hostname, submission or site, source_page, target)
     return (identifier, hostname, category, site, submission, source_page, target, claims), None

@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 import tempfile
 import time
@@ -31,7 +32,7 @@ def workbook():
     book = Workbook()
     for sheet in (book.active, book.create_sheet("Second")):
         sheet.append(["Website", "Category"])
-        sheet.append(["https://listing.example", "directory"])
+        sheet.append(["https://listing-site.com", "directory"])
     book.save(buffer)
     return buffer.getvalue()
 
@@ -39,10 +40,10 @@ def workbook():
 class ParsingTest(unittest.TestCase):
     def test_formats_and_locators(self):
         cases = {
-            "csv": (b"Website,Category\nhttps://listing.example,directory\n", "2", 1),
-            "json": (b'{"nested":[{"website":"https://listing.example","category":"directory"}]}', '$["nested"][0]', 1),
-            "markdown": (b"| website | category |\n| --- | --- |\n| [Listing](https://listing.example) | directory |\n", "3", 1),
-            "html": (b'<main><ul><li><a href="https://listing.example">Listing</a></li></ul></main>', "list:0", 1),
+            "csv": (b"Website,Category\nhttps://listing-site.com,directory\n", "2", 1),
+            "json": (b'{"nested":[{"website":"https://listing-site.com","category":"directory"}]}', '$["nested"][0]', 1),
+            "markdown": (b"| website | category |\n| --- | --- |\n| [Listing](https://listing-site.com) | directory |\n", "3", 1),
+            "html": (b'<main><ul><li><a href="https://listing-site.com">Listing</a></li></ul></main>', "list:0", 1),
             "xlsx": (workbook(), "Sheet!2", 2),
         }
         for kind, (contents, locator, count) in cases.items():
@@ -52,17 +53,17 @@ class ParsingTest(unittest.TestCase):
                 self.assertEqual(records[0][0], locator)
                 record, issue = map_record(records[0][1], "https://source.example/file")
                 self.assertIsNone(issue)
-                self.assertEqual(record[1], "listing.example")
+                self.assertEqual(record[1], "listing-site.com")
 
     def test_configurable_json_mapping_preserves_original(self):
-        contents = b'{"data":{"entries":[{"links":{"site":"https://nested.example"},"fee":"free"}]}}'
+        contents = b'{"data":{"entries":[{"links":{"site":"https://nested-site.com"},"fee":"free"}]}}'
         records, _ = parse(contents, "json", "https://source.example/file", "data.entries")
         self.assertEqual(records[0][0], "data.entries[0]")
-        self.assertEqual(records[0][1]["links"]["site"], "https://nested.example")
+        self.assertEqual(records[0][1]["links"]["site"], "https://nested-site.com")
         resource, issue = map_record(records[0][1], "https://source.example/file",
                                      field_paths={"website_url": "links.site"})
         self.assertIsNone(issue)
-        self.assertEqual(resource[1], "nested.example")
+        self.assertEqual(resource[1], "nested-site.com")
 
     def test_filtering(self):
         self.assertEqual(normalize_url("https://EXAMPLE.com:443/a?utm_source=test&item=1#submit"),
@@ -113,6 +114,70 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(infer_category(""), "unknown")
         self.assertEqual(infer_category("", "https://source.example/guest-posting-sites"), "guest_post")
 
+    def test_source_category_text_is_normalized(self):
+        """A source `category` column holds free text; it must never become the category verbatim."""
+        record, issue = map_record(
+            {"Website": "https://marketing-tools.com", "Category": "ai tool directory"},
+            "https://source.example/list.csv",
+        )
+        self.assertIsNone(issue)
+        self.assertEqual(record[2], "directory")
+
+        record, issue = map_record(
+            {
+                "Website": "https://agency-blog.com",
+                "Category": "marketing seo branding digital marketing content strategy",
+            },
+            "https://source.example/list.csv",
+        )
+        self.assertIsNone(issue)
+        # No rule matches a pure domain description, so it degrades to unknown instead of a sentence.
+        self.assertEqual(record[2], "unknown")
+        self.assertLessEqual(len(record[2].split()), 2)
+
+    def test_resource_identity_ignores_category(self):
+        """One site found through two queries is one opportunity, not one per query."""
+        forum, _ = map_record(
+            {"Website": "https://dev-community.com"}, "https://source.example/a.csv", category="forum"
+        )
+        profile, _ = map_record(
+            {"Website": "https://dev-community.com"}, "https://source.example/b.csv", category="profile"
+        )
+        self.assertEqual(forum[0], profile[0])
+
+    def test_www_and_bare_hosts_share_one_identity(self):
+        with_www, _ = map_record({"Website": "https://www.site-name.com"}, "https://source.example/a.csv")
+        bare, _ = map_record({"Website": "https://site-name.com"}, "https://source.example/b.csv")
+        self.assertEqual(with_www[0], bare[0])
+        self.assertEqual(with_www[1], "site-name.com")
+
+    def test_placeholder_and_telegram_hosts_are_rejected(self):
+        """Template rows and Telegram channels are not link opportunities."""
+        for host in ("https://example2.com", "https://listing.example", "https://t.me/somebot"):
+            with self.subTest(host=host):
+                record, issue = map_record({"Website": host}, "https://source.example/list.csv")
+                self.assertIsNone(record)
+                self.assertIn(issue, {"placeholder_host", "source_or_platform_link"})
+
+    def test_xlsx_sources_are_compacted_within_excel_limit(self):
+        """A site listed by hundreds of sources still has to produce a valid XLSX cell."""
+        entries = [
+            {"locator": f"source-file-{index}/row-{index}", "claims": {"pricing": "free", "dr": 50}}
+            for index in range(600)
+        ]
+        raw = json.dumps(entries)
+        self.assertGreater(len(raw), 32_767)
+
+        compacted = cli.compact_sources(raw)
+        self.assertLessEqual(len(compacted), 32_767)
+        parsed = json.loads(compacted)
+        self.assertEqual(parsed["total"], 600)
+        self.assertLessEqual(parsed["shown"], 5)
+        self.assertTrue(parsed["entries"])
+
+        small = json.dumps(entries[:2])
+        self.assertEqual(cli.compact_sources(small), small)
+
     def test_robots_rules(self):
         rules = parse_robots("User-agent: *\nDisallow: /private\nAllow: /private/ok\n")
         downloads._ROBOTS["https://robots.example"] = rules
@@ -157,10 +222,10 @@ class ParsingTest(unittest.TestCase):
         record, issue = map_record({"Website": "/directories/example"}, "https://source.example/list")
         self.assertIsNone(record)
         self.assertEqual(issue, "source_or_platform_link")
-        record, issue = map_record({"Website": "https://other.example", "Submit URL": "/apply"},
+        record, issue = map_record({"Website": "https://other-site.com", "Submit URL": "/apply"},
                                    "https://source.example/list")
         self.assertIsNone(issue)
-        self.assertEqual(record[4], "https://other.example/apply")
+        self.assertEqual(record[4], "https://other-site.com/apply")
 
     def test_xlsx_sheets_without_url_column_are_skipped(self):
         buffer = io.BytesIO()
@@ -181,28 +246,28 @@ class ParsingTest(unittest.TestCase):
         sheet = book.active
         sheet.title = "List"
         sheet.append(["Home Page", "Note"])
-        sheet.append(["https://kept.example", "ok"])
+        sheet.append(["https://kept-site.com", "ok"])
         book.save(buffer)
         records, _ = parse(buffer.getvalue(), "xlsx", "https://source.example/list.xlsx")
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0][0], "List!2")
 
     def test_markdown_links_to_data_files_are_followed(self):
-        body = b"# List\n\n- [Sites](https://example.com/sites.csv)\n- [Site](https://example.com)\n"
+        body = b"# List\n\n- [Sites](https://files-site.com/sites.csv)\n- [Site](https://example.com)\n"
         _, related = parse(body, "markdown", "https://source.example/README.md")
-        self.assertEqual(related, ["https://example.com/sites.csv"])
+        self.assertEqual(related, ["https://files-site.com/sites.csv"])
 
 
 @unittest.skipUnless(os.environ.get("LINKMINING_TEST_URL"), "requires local Wrangler")
 class CloudIntegrationTest(unittest.TestCase):
     def test_both_channels_recovery_provenance_and_exports(self):
-        with httpx.Client(timeout=15) as client:
+        with httpx.Client(timeout=15, trust_env=False) as client:
             worker = cli.Worker(client, os.environ["LINKMINING_TEST_URL"], os.environ["LINKMINING_TOKEN"])
             self.assertTrue(worker.request("GET", "/health")["ok"])
             self.assertEqual(client.get(worker.url + "/health").status_code, 401)
             _, config = cli.configuration(Path("config/queries.toml"))
             config = {**config, "github_api": True}
-            fixture_csv = b"Website,Category,Submit URL,Pricing,Dofollow\nhttps://listing.example,directory,/submit,free,yes\nhttps://listing.example,directory,/other,,\ninvalid,directory,,,\n"
+            fixture_csv = b"Website,Category,Submit URL,Pricing,Dofollow\nhttps://listing-site.com,directory,/submit,free,yes\nhttps://listing-site.com,directory,/other,,\ninvalid,directory,,,\n"
             fixtures = {
                 "https://index.example/list.csv": fixture_csv,
                 "https://raw.githubusercontent.com/example/demo/commit/data.csv": fixture_csv,
@@ -253,10 +318,10 @@ class CloudIntegrationTest(unittest.TestCase):
             self.assertEqual(report["metrics"], rerun["metrics"])
             self.assertEqual(report["metrics"], {"discoveries": 3, "assets": 3, "records": 6, "isolated": 2, "resources": 2, "resource_observations": 4})
             self.assertIn("invalid_asset", {entry["error"] for entry in report["errors"]})
-            resources = list(cli.rows(worker, {"domain": "listing.example", "source": "github"}))
+            resources = list(cli.rows(worker, {"domain": "listing-site.com", "source": "github"}))
             self.assertEqual(len(resources), 2)
             self.assertTrue(all(len(item["sources"]) == 2 for item in resources))
-            expected_entries = {"https://listing.example/submit", "https://listing.example/other"}
+            expected_entries = {"https://listing-site.com/submit", "https://listing-site.com/other"}
             self.assertEqual({item["submission_url"] for item in resources}, expected_entries)
             covered = sum(len({entry["source_id"] for entry in item["sources"]}) for item in resources)
             self.assertEqual(covered, len(expected_entries) * 2)
@@ -267,7 +332,7 @@ class CloudIntegrationTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 for kind in ("csv", "xlsx"):
                     output = Path(tmp) / f"resources.{kind}"
-                    cli.export(worker, {"domain": "listing.example"}, output, kind)
+                    cli.export(worker, {"domain": "listing-site.com"}, output, kind)
                     if kind == "csv":
                         self.assertEqual(len(output.read_text().splitlines()), 3)
                     else:
@@ -276,11 +341,11 @@ class CloudIntegrationTest(unittest.TestCase):
                         book.close()
 
     def test_upload_before_registration_and_new_asset_version(self):
-        with httpx.Client(timeout=15) as client:
+        with httpx.Client(timeout=15, trust_env=False) as client:
             worker = cli.Worker(client, os.environ["LINKMINING_TEST_URL"], os.environ["LINKMINING_TOKEN"])
             _, config = cli.configuration(Path("config/queries.toml"))
             unique = uuid.uuid4().hex
-            host = f"{unique}.example"
+            host = f"{unique}.com"
             url = f"https://index.example/{unique}.csv"
             v1 = f"Website,Price\nhttps://{host},free\n".encode()
             v2 = f"Website,Price\nhttps://{host},paid\n".encode()
@@ -311,7 +376,7 @@ class CloudIntegrationTest(unittest.TestCase):
             self.assertEqual({entry["claims"]["pricing"] for entry in resource["sources"]}, {"free", "paid"})
 
     def test_retry_state(self):
-        with httpx.Client(timeout=15) as client:
+        with httpx.Client(timeout=15, trust_env=False) as client:
             worker = cli.Worker(client, os.environ["LINKMINING_TEST_URL"], os.environ["LINKMINING_TOKEN"])
             _, config = cli.configuration(Path("config/queries.toml"))
             run = cli.start(worker, "github", config, [cli.job("search", {"channel": "github", "query": "quota"})])

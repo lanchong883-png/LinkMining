@@ -3,7 +3,9 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
+    "dev:test": "wrangler dev --persist-to ../tmp/test-state",
     "migrate:local": "wrangler d1 migrations apply DB --local",
+    "migrate:test": "wrangler d1 migrations apply DB --local --persist-to ../tmp/test-state",
     "typecheck": "tsc --noEmit",
     "check": "wrangler deploy --dry-run --outdir .wrangler/build"
   },

@@ -15,7 +15,7 @@
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
-**当前最大风险**：远端 Cloudflare 部署（A9）完全没做；另外真实数据下的抽取精度依赖 `min_page_hosts` 阈值，需要更多样本校准，不能只看一轮数字。
+**当前最大风险**：远端 Cloudflare 部署（A9）完全没做；其次是"能投稿但不知道投到哪"——`submission_url` 全空，63.3% 资源停在域名根，这是 Phase 2 的入口识别要解决的，不要误当成 Phase 1 的解析缺陷。
 
 ## 2. 代码地图
 
@@ -34,12 +34,19 @@
 ### 自动化测试
 
 ```bash
-python -m unittest discover -s tests -v                 # 14 项离线
+python -m unittest discover -s tests -v                 # 19 项离线
 LINKMINING_TEST_URL=http://127.0.0.1:8787 \
-  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 17 项
+  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 22 项
 ```
 
-17 项全通过。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+22 项全通过，其中 3 项集成用例第一次真正跑通。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+
+**集成测试必须用隔离实例**，否则测试数据会写进本地开发库（本轮核验时发现库里混入了 `example` 查询产生的假资源，已清理）：
+
+```bash
+npm --prefix worker run migrate:test    # 迁移到 tmp/test-state
+npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开发库
+```
 
 ### 双渠道真实回归（无任何 API 凭证）
 
@@ -49,9 +56,38 @@ LINKMINING_TEST_URL=http://127.0.0.1:8787 \
 | --- | --- | --- | --- | --- | --- |
 | Google（10 组查询导入） | 89 | 80 | 6009 | 1677 | 3647 |
 | GitHub（3 组查询网页采集） | 23 | 117 | 7963 | 3275 | 4504 |
-| **合计** | **112** | **197** | **13972** | **4952** | **8144** |
+| **合计** | **112** | **197** | **13972** | **5083** | **7801** |
 
-分类分布：backlink list 4570、guest post 1718、profile 489、forum 469、comment 216、resource page 173、marketing 39、construction 36，**unknown 为 0**。隔离分布：`source_or_platform_link` 2520、`url_missing_or_invalid` 2189、`low_host_diversity_page` 243，占记录 35%。
+分类分布（7 类，**unknown 为 0**）：backlink list 4268、guest post 1818、directory 501、profile 423、forum 418、comment 210、resource page 163。隔离分布：`source_or_platform_link` 2566、`url_missing_or_invalid` 2292、`low_host_diversity_page` 224、`placeholder_host` 1，占记录 36.4%。
+
+### 入库质量核验（2026-11-27，全量 7801 条）
+
+核验口径：字段完整性、分类枚举、URL 去重、噪声路径、隔离泄漏。发现并修复 4 个缺陷：
+
+| 缺陷 | 表现 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| 分类膨胀 | 147 个"分类"，43 条是整句（`b2b lead generation demand generation...`） | `map_record` 把源表 `category`/`type`/`niche` 列原值直接当分类 | 源值只作 `infer_category` 的推断输入，未命中落 `unknown` |
+| 同站重复 | `https://dev.to` 出现 5 次（forum/comment/communities/profile/backlink list） | 资源身份 `stable(hostname, category, ...)` 含分类，同一站被不同查询拆成多条 | 身份去掉分类，分类降为属性 |
+| www 不归一 | `www.dev.to` 与 `dev.to` 算两个站 | `normalize_url` 保留 `www.` 前缀 | 统一去掉 `www.` |
+| 非机会入库 | `t.me/xxxBot` 38 条、`example2.com` 模板行、`examples.md` 文件名 | 社交渠道与文档扩展名未排除；`.md` 是真实 ccTLD | 加社交/Telegram 主机、占位域名、文件扩展名三类拦截 |
+
+修复前后对比：
+
+| 指标 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 分类数 | 147 | 7 |
+| 长句分类 | 43 | 0 |
+| 同 URL 多条 | 116 组 / 250 条 | 28 组 |
+| 平台/占位域名 | 87 | 12 |
+| 测试数据污染 | 4 条 | 0 |
+| 资源数 | 8147 | 7801 |
+
+**仍然存在的精度差距**（不是解析错误，是范围未做）：
+
+- **63.3% 的资源只有域名根路径**，`submission_url` 为空 100%。设计里"提交入口识别"是独立阶段，Phase 1 没有实现，所以现在知道"哪个站能投稿"，不知道"投到哪个页面"。
+- **28 组同站多资源**：同一站点在不同证据下仍会拆条（如 `neilpatel.com/blog` 两条），差异来自 `source_page_url`/`target_url` 不同，属"同站不同入口"，是否合并取决于 Phase 2 的入口识别结果。
+- **38 条可疑路径**是核验脚本的粗正则误报（`/api/search`、`cartviral` 含 `cart`），人工抽查后确认多为合法的 API 文档或社区页，未做进一步过滤。
+- **`openaddict.com` 有 104 条来源**，XLSX 单元格放不下，导出时压成"总数 + 前 5 条"，完整证据链只在 CSV。
 
 ### 阈值校准（同一批 89 条 Google 结果，加工作表门槛前后）
 
@@ -80,27 +116,34 @@ LINKMINING_TEST_URL=http://127.0.0.1:8787 \
 2. **先传 R2 再登记 D1**：对象键就是 SHA-256，上传成功但 D1 登记失败时，恢复任务复用同一键补写。**不要改成先登记后上传。**
 3. **SSRF 防护**：DNS 解析后 pin 住 IP 直连（`PublicConnection`），校验所有解析结果为全局地址，每次重定向重新校验；代理路径必须显式白名单（`LINKMINING_PROXY_DOWNLOAD_HOSTS`）。**不要为了省事换回普通 `httpx.get`。**
 4. **页面相关性**：HTML 与 Markdown 只有在「外部域名数 ≥ `min_page_hosts`」且「域名数 / 链接数 ≥ `min_page_host_ratio`」时才当作名单页；否则记录保留但标记 `low_host_diversity_page` 隔离。文章页、社交帖子、短 README 的外部域名很少，靠这一条挡在库外。CSV/JSON/XLSX 豁免（结构化数据文件通常是刻意整理的名单）。
-5. **分类来源**：`infer_category(查询, URL)`，查询优先、URL 兜底。分类是"发现时的候选分类"，不是实测结论。
-6. **相对 URL 与自链**：`website_url` 会相对资料地址解析；解析后若落在资料自身域名上，判为 `self_link`，不作为资源，但仍让兜底扫描继续找其它列里的真实 URL（否则会把整行误隔离）。
-7. **网页抓取注意**：请求 GitHub 页面必须带 `Accept: text/html`。带 `Accept: application/json` 时 GitHub 返回的页面里没有文件链接，会静默抓不到任何文件。
-8. **表格工作表门槛**：XLSX 逐表处理，表头有 URL 列才全量读；表头不规范时先抽样 20 行，行里出现过 URL 也继续读；两者都没有就跳过整表，只留一条 `{sheet, headers}` 记录作为证据。没有这一层，`filetype:xlsx` 查到的政府招标表、商品编码表会一次灌进上万条无 URL 记录。
+5. **分类来源**：`infer_category(查询, URL)`，查询优先、URL 兜底。**源表的 `category`/`type`/`niche` 列只作推断输入，绝不直接当分类**——那些列里常是整句业务描述，直接采信会产出上百个"分类"。分类是"发现时的候选分类"，不是实测结论。
+6. **资源身份不含分类**：`stable(hostname, 提交入口或站点, 来源页, 目标页)`。分类是资源属性，一旦进身份，同一站被两个查询发现就会变成两条资源。`www.` 前缀在 `normalize_url` 里统一去掉，`asset_url` 比较时也要对齐，否则同源自链判断会失效。
+7. **非机会拦截**：社交/Telegram 主机（`SOCIAL_HOSTS`）、占位域名（`example2.com`、`*.example`）、文档扩展名 TLD（`.md`、`.csv` 等）、博客归档页（`/category/`、`/tag/`）、分享按钮（`/submit?url=`）、平台根域名（`reddit.com/`）六类不进库。新增规则时要跑 `tmp/audit_quality.py` 看噪声比例，别只看单测。
+8. **相对 URL 与自链**：`website_url` 会相对资料地址解析；解析后若落在资料自身域名上，判为 `self_link`，不作为资源，但仍让兜底扫描继续找其它列里的真实 URL（否则会把整行误隔离）。
+9. **网页抓取注意**：请求 GitHub 页面必须带 `Accept: text/html`。带 `Accept: application/json` 时 GitHub 返回的页面里没有文件链接，会静默抓不到任何文件。
+10. **表格工作表门槛**：XLSX 逐表处理，表头有 URL 列才全量读；表头不规范时先抽样 20 行，行里出现过 URL 也继续读；两者都没有就跳过整表，只留一条 `{sheet, headers}` 记录作为证据。没有这一层，`filetype:xlsx` 查到的政府招标表、商品编码表会一次灌进上万条无 URL 记录。
+11. **Worker 调用不走代理**：`cli.py` 用两个 client——外部抓取用默认 client（遵守 `HTTP_PROXY`），Worker 调用用 `trust_env=False` 的 client。本地 `127.0.0.1` 请求一旦被送进代理就会 `worker_transport_failure`。
 
 ## 6. 已知技术债
 
+- **提交入口未识别**：`submission_url` 100% 为空，63.3% 的资源只到域名根。这是 Phase 1 与 Phase 2 之间最大的功能缺口，不是解析 bug。
 - **设计文档与实现仍有轻微漂移**：`system-design.md` 已加"实现对照"说明，但 `runs` 的统计列、`domains` 的首次/最近出现时间仍未落地。
 - **声明粒度偏粗**：`resource_sources.claims` 是一整块 JSON，冲突声明的时间只能通过 `assets.observed_at` 间接推导，不能直接按声明查询。
 - **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 6 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
 - **GitHub 网页路径只扫仓库根目录**：`repository_web` 只看仓库首页列出的文件，不递归子目录。深层 `data/xxx.csv` 依赖 README 里的链接被 markdown 链接规则带到。
+- **`examples.md` 这类值会被 `.md` TLD 规则拦掉**：代价是真实的摩尔多瓦 `.md` 站点也会被拒。外链场景里可忽略，但如果以后要支持，得改成"仅当值不带 scheme 且形如文件名时才拦"。
 - **静态检查覆盖有限**：已加 ruff（E/F/W/I/UP）与 `tsc --noEmit`，CI 会跑 lint、类型检查、构建校验和集成测试；但没有 mypy，也没有 eslint（暂无前端代码）。
 - **测试集中在一个文件**：`tests/test_phase1.py`，HTML 分页、编码识别、Worker 参数校验的错误分支覆盖不足。
+- **本地数据迁移脚本在 `tmp/`**：`tmp/rebuild_resources.py` 是这次修复用的重放脚本，未进仓库。云端如需重建，应走 `/v1/runs/{id}/batches` 重放而不是直接改 D1。
 
 ## 7. 下一步优先级
 
 1. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——目前唯一未验收的里程碑。
-2. **继续扩大真实样本**：换 20 组以上查询跑两轮，重点看 `backlink list` 这类大类的精度，必要时分渠道调阈值。
-3. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
-4. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
-5. **加 mypy**，把类型检查补到 Python 侧。
+2. **提交入口识别（Phase 2 起点）**：把 63.3% 的根域名资源补上具体提交页，这是当前数据可用性的最大瓶颈。
+3. **继续扩大真实样本**：换 20 组以上查询跑两轮，重点看 `backlink list`（占 54.7%）这类大类的精度，必要时分渠道调阈值。
+4. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
+5. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
+6. **加 mypy**，把类型检查补到 Python 侧。
 
 ## 8. 踩过的坑
 
@@ -109,4 +152,8 @@ LINKMINING_TEST_URL=http://127.0.0.1:8787 \
 - `repository_web` 要排除 `package.json` / `package-lock.json`，否则会把 `registry.npmjs.org` 当成资源入库。
 - `filetype:xlsx` 这类查询会命中政府招标目录、商品编码表等超大无关表格（见过单表 11711 行、全部无 URL）。解析器的工作表门槛就是为这个加的，别去掉。
 - 本地 D1 状态在 `worker/.wrangler/state`，做对比实验前删掉它再 `migrate:local`，否则旧数据会污染统计。
+- **跑集成测试必须用 `dev:test`（`--persist-to ../tmp/test-state`）**。用 `npm run dev` 跑测试会把 `example` 查询和假资源写进开发库，本轮就是这么混进去 4 条 `example2.com` / `listing.example` 的。
+- **环境有 `HTTP_PROXY` 时，httpx 会把 `127.0.0.1` 也发给代理**，表现为集成测试 `worker_transport_failure`。Worker 调用要单独用 `trust_env=False` 的 client，外部抓取才走代理。
+- **`.example` 不能当测试里的"真实站点"**：加了占位域名拦截后，所有用 `*.example` 当 website 的用例全部失败。测试数据要用 `listing-site.com` 这类非保留域名。
+- **改 `map_record` 的返回结构会连带改资源身份**：`identifier` 一改，旧库里的资源全部对不上，必须重放。重放时 `low_host_diversity_page` 这类"解析阶段判定"的 issue 无法从 `records.original` 重算，要沿用原值，否则会把 224 条页面相关性隔离静默放行。
 - `npm --prefix worker run dev` 的输出被管道缓冲，别等日志，直接探 `http://127.0.0.1:8787/v1/health`（无 token 返 401 即为就绪）。

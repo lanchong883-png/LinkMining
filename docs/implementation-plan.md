@@ -88,15 +88,17 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 
 | 项 | 命令 / 方式 | 结果 |
 | --- | --- | --- |
-| 离线用例 | `python -m unittest discover -s tests -v` | 14 项通过 |
-| 集成用例 | `LINKMINING_TEST_URL=http://127.0.0.1:8787` + `LINKMINING_TOKEN` | 3 项通过，合计 17 项 |
+| 离线用例 | `python -m unittest discover -s tests -v` | 19 项通过 |
+| 集成用例 | `npm --prefix worker run dev:test` + `LINKMINING_TEST_URL` | 3 项通过，合计 22 项 |
 | 静态检查 | `ruff check src tests` / `npm --prefix worker run typecheck` | 均通过 |
 | D1 迁移 | `npm --prefix worker run migrate:local` | 0001、0002 应用成功，可重复执行 |
 | Google 真实链路 | 浏览器采集 10 组查询共 89 条 → `import-search-results` | 80 份资料、6009 条记录、3647 个资源 |
 | GitHub 真实链路 | `collect --source github --query-limit 3`（纯网页） | 117 份资料、7963 条记录、4504 个资源 |
-| 导出 | `export --format csv/xlsx` | 8144 行，两份文件与查询结果一致 |
+| 导出 | `export --format csv/xlsx` | 7801 行，两份文件与查询结果一致 |
 
-合计 112 条发现、197 份资料、13972 条记录、4952 条隔离、8144 个资源，未知分类 0 条。隔离分布：`source_or_platform_link` 2520、`url_missing_or_invalid` 2189、`low_host_diversity_page` 243。
+合计 112 条发现、197 份资料、13972 条记录、5083 条隔离、7801 个资源，分类 7 类、未知分类 0 条。隔离分布：`source_or_platform_link` 2566、`url_missing_or_invalid` 2292、`low_host_diversity_page` 224、`placeholder_host` 1。
+
+入库质量核验发现并修复 4 个缺陷（分类膨胀到 147 类、同站因分类不同拆成多条、`www` 未归一、Telegram/占位域名入库），资源数由 8147 收敛到 7801，分类由 147 收敛到 7，同 URL 重复由 116 组降到 28 组。
 
 表格工作表门槛的效果：同一批 89 条 Google 结果，加门槛前 45347 条记录 / 40996 条隔离 / 3661 个资源，加门槛后 6009 / 1677 / 3647。噪音记录减少 87%，真实资源基本无损。
 
