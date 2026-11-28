@@ -611,6 +611,183 @@ class EntryDiscoveryTest(unittest.TestCase):
         self.assertEqual(blocked["status"], "initial")
         self.assertNotEqual(blocked["status"], "dropped")
 
+    def test_fetch_failure_is_three_different_conclusions(self):
+        """抓取失败不是一种状态：站点没了、站点不许抓、暂时不知道。"""
+        dead = entries.blocked("dns_failure")
+        self.assertEqual(dead["entry_status"], "dead")
+        self.assertEqual(dead["status"], "dropped")
+
+        gone = entries.blocked("download_http_404")
+        self.assertEqual(gone["entry_status"], "dead")
+
+        disallowed = entries.blocked("robots_disallowed")
+        self.assertEqual(disallowed["entry_status"], "disallowed")
+        self.assertEqual(disallowed["status"], "initial")
+
+        unknown = entries.blocked("download_http_403")
+        self.assertEqual(unknown["entry_status"], "blocked")
+        self.assertEqual(unknown["status"], "initial")
+
+    def test_path_tokens_need_a_boundary(self):
+        """`/wiki/Joint-stock_company` 命中了 `/join`，维基词条被判成资料注册页。"""
+        html = """
+        <html><body>
+          <a href="/wiki/Joint-stock_company">2 Early joint-stock companies</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://en.wikipedia.org/wiki/Joint-stock_company")
+        self.assertIsNone(entry)
+        self.assertNotIn(capability, {"profile", "forum"})
+
+        # 连字符算收尾：`/register-institute` 是真的资料注册页
+        self.assertTrue(entries.ENTRY_RULES["profile"]["path"].search("/register-institute"))
+
+    def test_bare_list_your_is_not_a_listing_site(self):
+        """`list your` 不带宾语会出现在任何营销文案里，不能据此放宽 profile。"""
+        html = """
+        <html><body>
+          <p>List your favorite trails, then invite your friends.</p>
+          <a href="/signup">Sign up</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://trail-app.example.net/")
+        self.assertIsNone(entry)
+        self.assertNotEqual(capability, "profile")
+
+        listing = """
+        <html><body>
+          <p>List your agency in our directory.</p>
+          <a href="/signup">Sign up</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(listing, "https://agency-directory.example.net/")
+        self.assertEqual(capability, "profile")
+        self.assertEqual(entry, "https://agency-directory.example.net/signup")
+
+    def test_forum_suggestions_thread_is_not_a_directory_entry(self):
+        html = """
+        <html><body>
+          <a href="/forums/suggestions-feedback.3674/">Suggestions &amp; Feedback</a>
+          <a href="/api/suggested-posts">Suggested posts</a>
+        </body></html>
+        """
+        _, _, entry, _, _ = entries.discover(html, "https://forum.example.net/")
+        self.assertIsNone(entry)
+
+    def test_article_about_guest_posting_is_not_an_entry(self):
+        """`/blog/guest-blogging/` 是一篇讲客座博客的文章，不是投稿页。"""
+        html = """
+        <html><body>
+          <a href="/blog/guest-blogging/">Guest blogging</a>
+          <a href="/blog/write-for-us/">Write for us</a>
+        </body></html>
+        """
+        _, _, entry, _, _ = entries.discover(html, "https://seo-blog.example.net/")
+        self.assertEqual(entry, "https://seo-blog.example.net/blog/write-for-us/")
+
+    def test_confirm_entry_requires_evidence_on_the_entry_page(self):
+        """首页锚文本只是候选，入口页必须自己证明。"""
+        article = """
+        <html><head><title>Guest blogging: a complete guide</title></head>
+        <body><p>Guest blogging is a way to build links.</p></body></html>
+        """
+        ok, why = entries.confirm_entry(article, "https://site.example.net/blog/guest-blogging/")
+        self.assertFalse(ok)
+        self.assertIn("无表单", why)
+
+        form = """
+        <html><head><title>Submit your post</title></head>
+        <body><form><input name="title"><textarea name="body"></textarea></form></body></html>
+        """
+        ok, _ = entries.confirm_entry(form, "https://site.example.net/submit")
+        self.assertTrue(ok)
+
+        login = """
+        <html><head><title>Log in</title></head>
+        <body><form><input name="email"><input type="password" name="pw"></form></body></html>
+        """
+        ok, why = entries.confirm_entry(login, "https://site.example.net/login")
+        self.assertFalse(ok)
+        self.assertIn("登录", why)
+
+    def test_browse_pages_are_not_entries(self):
+        """会员名录第一页、搜索结果、别人的资料页都不是入口。"""
+        html = """
+        <html><body>
+          <a href="/members/index.asp?sort=A">Member directory</a>
+          <a href="/directory-search-results">Business directory</a>
+          <a href="/u/hasan">Hasan Fransson</a>
+        </body></html>
+        """
+        _, _, entry, _, _ = entries.discover(html, "https://trade-association.example.net/")
+        self.assertIsNone(entry)
+
+        # /members 下面明确是注册动作的，仍然是入口
+        self.assertEqual(
+            entries._score(
+                "Create your profile", "/members/register", entries.ENTRY_RULES["profile"]
+            ),
+            3,
+        )
+
+    def test_homepage_and_files_are_not_entries(self):
+        html = """
+        <html><body>
+          <a href="/">Member directory</a>
+          <a href="/blog/submit-guest-post.md">Submit guest post</a>
+        </body></html>
+        """
+        _, _, entry, _, _ = entries.discover(html, "https://doc-site.example.net/")
+        self.assertIsNone(entry)
+
+    def test_confirm_entry_rejects_login_wall_with_signup_text(self):
+        """`icma.org` 标题是 Login Required，正文却写 Sign In or Create an Account。"""
+        html = """
+        <html><head><title>Login Required</title></head>
+        <body>
+          <h1>Sign In or Create an Account</h1>
+          <form><input name="email"><input type="password" name="pw"></form>
+        </body></html>
+        """
+        ok, why = entries.confirm_entry(html, "https://members.example.net/eWeb/login")
+        self.assertFalse(ok)
+        self.assertIn("登录", why)
+
+    def test_forum_control_panel_is_not_registration(self):
+        """`ucp.php` 不带 mode=register 时是控制面板/登录页。"""
+        rule = entries.ENTRY_RULES["forum"]
+        self.assertEqual(entries._score("Register", "/forum/ucp.php", rule, "sid=efed7703"), 0)
+        self.assertEqual(entries._score("Register", "/forum/ucp.php", rule, "mode=register&sid=95"), 3)
+        self.assertEqual(entries._score("Register", "/member.php", rule, "action=login"), 0)
+        self.assertEqual(entries._score("Register", "/member.php", rule, "action=register"), 3)
+
+    def test_content_section_is_not_an_entry_for_any_capability(self):
+        """`/blog/online-wedding-vendor-directory` 是文章，锚文本写着 vendor directory 也不算。"""
+        html = """
+        <html><body>
+          <a href="/blog/online-wedding-vendor-directory">Vendor directory</a>
+          <a href="/help/policies/submission_agreement.html">Submission agreement</a>
+        </body></html>
+        """
+        _, _, entry, _, _ = entries.discover(html, "https://wedding-site.example.net/")
+        self.assertIsNone(entry)
+
+    def test_unconfirmed_candidate_stays_in_the_library(self):
+        verdict = {
+            "site_kind": "editorial",
+            "opportunity": "article",
+            "capabilities": '["article"]',
+            "entry_status": "found",
+            "entry_reason": "editorial 首页发现 article 入口",
+            "submission_url": "https://site.example.net/blog/guest-blogging/",
+            "status": "active",
+        }
+        downgraded = entries.unconfirmed(verdict, "无表单也无提交语义")
+        self.assertEqual(downgraded["entry_status"], "not_found")
+        self.assertEqual(downgraded["status"], "initial")
+        self.assertIsNone(downgraded["submission_url"])
+        self.assertEqual(downgraded["site_kind"], "editorial")
+
 
 @unittest.skipUnless(os.environ.get("LINKMINING_TEST_URL"), "requires local Wrangler")
 class CloudIntegrationTest(unittest.TestCase):
@@ -740,6 +917,25 @@ class CloudIntegrationTest(unittest.TestCase):
             self.assertEqual(report["jobs"], [{"kind": "search", "state": "retry", "count": 1}])
             self.assertEqual(report["errors"][0]["attempts"], 1)
             self.assertIsNone(worker.request("GET", f"/runs/{run}/jobs")["job"])
+
+    def test_analysis_only_drops_on_confirmed_conclusions(self):
+        """放弃资源必须有依据：只有 no_entry / dead 能置 dropped。"""
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            url = os.environ["LINKMINING_TEST_URL"] + "/v1/resources/analysis"
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+
+            def post(entry_status, status):
+                return client.post(url, headers=headers, json={"items": [
+                    {"id": "0" * 64, "entry_status": entry_status, "status": status}]})
+
+            # 抓取失败 / 没找到 / robots 拒绝 / 还没分析，都不能当放弃
+            for entry_status in ("blocked", "not_found", "disallowed", "pending"):
+                self.assertEqual(post(entry_status, "dropped").status_code, 400, entry_status)
+            # 站点已不存在、结构上没有入口，可以放弃
+            self.assertEqual(post("dead", "dropped").status_code, 200)
+            self.assertEqual(post("no_entry", "dropped").status_code, 200)
+            # 不认识的状态直接拒绝
+            self.assertEqual(post("abandoned", "dropped").status_code, 400)
 
 
 if __name__ == "__main__":

@@ -443,24 +443,50 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, dry_run=F
     statuses = ["pending"] + (["blocked"] if retry_blocked else [])
     queue = []
     for status in statuses:
-        for row in rows(worker, {**filters, "entry_status": status}):
-            queue.append(row)
-            if len(queue) >= limit:
-                break
-        if len(queue) >= limit:
-            break
+        if status == "pending":
+            for row in rows(worker, {**filters, "entry_status": status}):
+                queue.append(row)
+                if len(queue) >= limit:
+                    break
+            continue
+        # 重试必须轮转。接口按 id 排序返回，直接取前 N 条会让每轮重试同一批站点
+        # （实测 retry 2、retry 3 命中数与 retry 1 几乎完全相同，found 为 1 和 0）。
+        # 按上次检查时间升序，刚重试过的自然排到后面。
+        retry_rows = list(rows(worker, {**filters, "entry_status": status}))
+        retry_rows.sort(key=lambda row: row.get("entry_checked_at") or "")
+        queue.extend(retry_rows[: max(0, limit - len(queue))])
 
     def probe(row):
         url = row["website_url"]
         try:
             page = fetch(url, robots=True, timeout=timeout)
-            return row, entry_rules.analyze(decode_text(page.body), page.url or url, row["category"])
+            verdict = entry_rules.analyze(decode_text(page.body), page.url or url, row["category"])
         except CollectionError as error:
             return row, entry_rules.blocked(str(error))
         except (OSError, UnicodeError) as error:
             return row, entry_rules.blocked(type(error).__name__)
 
-    summary = {"queued": len(queue), "checked": 0, "found": 0, "no_entry": 0, "not_found": 0, "blocked": 0}
+        # 首页只给出候选。候选必须由入口页自己证明——否则文章页、论坛帖子、
+        # 搜索结果页都会被当成入口。
+        if verdict["entry_status"] != "found":
+            return row, verdict
+        entry = verdict["submission_url"]
+        try:
+            candidate = fetch(entry, robots=True, timeout=timeout)
+        except CollectionError as error:
+            if str(error).startswith(("download_http_404", "download_http_410")):
+                return row, entry_rules.unconfirmed(verdict, "候选入口已失效")
+            return row, entry_rules.blocked(f"entry_{error}")
+        except (OSError, UnicodeError) as error:
+            return row, entry_rules.blocked(f"entry_{type(error).__name__}")
+        ok, why = entry_rules.confirm_entry(decode_text(candidate.body), entry)
+        if not ok:
+            return row, entry_rules.unconfirmed(verdict, why)
+        verdict["entry_reason"] += f"；入口页{why}"
+        return row, verdict
+
+    summary = {"queued": len(queue), "checked": 0, "found": 0, "no_entry": 0, "not_found": 0,
+               "blocked": 0, "dead": 0, "disallowed": 0}
     batch = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for row, verdict in pool.map(probe, queue):

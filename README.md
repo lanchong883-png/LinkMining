@@ -88,8 +88,8 @@ python -m unittest discover -s tests -v
 
 # 含本地 Wrangler 的集成用例（幂等、断点恢复、版本、重试、导出）
 npm --prefix worker run migrate:test   # 迁移到 tmp/test-state
-npm --prefix worker run dev:test       # 另开终端；用隔离状态，不污染开发库
-LINKMINING_TEST_URL=http://127.0.0.1:8787 LINKMINING_TOKEN=<token> \
+npm --prefix worker run dev:test       # 另开终端；8788 端口 + 隔离状态，不污染开发库
+LINKMINING_TEST_URL=http://127.0.0.1:8788 LINKMINING_TOKEN=<token> \
   python -m unittest discover -s tests -v
 
 # 静态检查
@@ -108,7 +108,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/requirements.md](docs/requirements.md) | 产品需求规格（R1-01~11、N-01~08） |
 | [docs/system-design.md](docs/system-design.md) | 系统设计与数据模型 |
 | [docs/implementation-plan.md](docs/implementation-plan.md) | 里程碑、任务清单与 A1–A9 验收矩阵 |
-| [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、五态判定 |
+| [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、七态判定 |
 | [docs/handoff.md](docs/handoff.md) | **交接文档**：当前进度、已验证项、阻塞、下一步 |
 | [specs/001-initial-resource-library/](specs/001-initial-resource-library/) | Spec Kit 产物（spec / plan / tasks / data-model / 接口契约） |
 
@@ -116,4 +116,17 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 
 Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，10 组 Google 查询 + 3 组 GitHub 查询实测得到 **7801 个资源、7 个分类、0 条未知分类**；入库质量已全量核验（分类枚举、URL 去重、噪声路径、隔离泄漏）。
 
-**63.3% 的资源只到域名根、`submission_url` 为空**——已定位为三层原因，并按「站点性质 → 可用能力 → 对应入口」重做入口识别（8 类站点、9 种能力、五态结论）。460 条实测：命中 33 / 确认无入口 86 / 未找到 237 / 抓取失败 104；33 条入口逐个复抓，28 条当场可打开、0 条 404，人工判读 29 条为真入口（88%）。全量 7801 条尚待跑完。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md)。
+**63.3% 的资源只到域名根、`submission_url` 为空**——已定位为三层原因，并按「站点性质 → 可用能力 → 对应入口」重做入口识别（8 类站点、9 种能力、七态结论）。
+
+全量 7801 条已跑完（5.7 小时），结论分七种：
+
+| entry_status | 数量 | 占比 | 含义 |
+| --- | --- | --- | --- |
+| `not_found` | 3936 | 50.5% | 首页没有可确认的入口，保留待深挖 |
+| `no_entry` | 1464 | 18.8% | 结构性无机会（文档站/企业站），已放弃 |
+| `blocked` | 1387 | 17.8% | 403/传输失败，待重试 |
+| `dead` | 488 | 6.3% | 站点已不存在，已放弃 |
+| `found` | 289 | 3.7% | 入口页已验证，可投放 |
+| `disallowed` | 237 | 3.0% | robots.txt 拒绝抓取 |
+
+抽样 50 条判读：真入口 38 条（76%），把付费投放服务页也算机会则 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md) 与 [docs/entry-discovery.md](docs/entry-discovery.md)。

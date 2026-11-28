@@ -54,11 +54,31 @@ DISCOURSE_SEGMENTS = {"u", "t", "c"}
 
 # ------------------------------------------------------------------ 入口规则
 
+# 路径片段必须在这里收尾，不能继续接字母。`/wiki/Joint-stock_company` 曾经命中 `/join`，
+# 于是维基百科的词条被判成"可以建资料"。连字符和下划线算收尾：`/register-institute`
+# 是一个真的资料注册页。
+TOKEN_END = r"(?=[/?#._-]|$)"
+
+# 内容区路径（`/blog/...`）默认是文章，不是入口。除非路径里点名了投稿动作。
+ARTICLE_PATH_DENY = re.compile(
+    r"^/(blog|news|articles?|insights|resources|guides|learn|stories|help|docs|support|compare)/",
+    re.I,
+)
+ARTICLE_STRONG = re.compile(
+    r"(write-for-us|write_for_us|guest-post|guestpost|contribute|submission-form|"
+    r"become-a-(guest-)?(author|contributor))",
+    re.I,
+)
+
+# phpBB / vBulletin 的 `ucp.php`、`member.php` 不带 mode=register 时是控制面板或登录页。
+REGISTER_QUERY = re.compile(r"(mode|action)=(register|signup)", re.I)
+FORUM_SCRIPT = re.compile(r"/(ucp|member)\.php$", re.I)
+
 ENTRY_RULES = {
     "article": {
         "path": re.compile(
             r"/(write-for-us|write_for_us|writeforus|write-for-me|guest-post|guest-posts|guestpost|"
-            r"guest-blog|contribute|submissions?|submit-(a-)?guest-post|"
+            r"guest-blog-post|guest-blogging-form|contribute|submissions?|submit-(a-)?guest-post|"
             r"become-a-(guest-)?(author|contributor|blogger))",
             re.I,
         ),
@@ -73,7 +93,9 @@ ENTRY_RULES = {
         "path": re.compile(
             r"/(submit(?=[/?#.]|$)|add-listing|add-site|add-a-site|submit-site|submit-a-site|"
             r"submit-your-site|"
-            r"suggest|add-your-(business|site|listing|company|startup|product|tool)|"
+            # `suggest` 要卡边界：`/forums/suggestions-feedback`、`/api/suggested-posts`、
+            # `/suggestions-for-datasets` 都是论坛帖或文档页，不是提交入口。
+            r"suggest(?=[/?#._-]|$)|add-your-(business|site|listing|company|startup|product|tool)|"
             r"new-listing|list-your|list-your-business|get-listed|get-listing|"
             r"add-(business|company|startup|product))",
             re.I,
@@ -93,7 +115,7 @@ ENTRY_RULES = {
         # `/submitting-your-files/` 是帮助文档，都不是发布入口。
         "path": re.compile(
             r"/(submit-(a-)?(product|startup|app|tool)|launch(?=[/?#.]|$)|launchpad(?=[/?#.]|$)|"
-            r"new-product|submit(?=[/?#.]|$)|add-product)",
+            r"submit(?=[/?#.]|$)|add-product)",
             re.I,
         ),
         "anchor": re.compile(
@@ -106,7 +128,7 @@ ENTRY_RULES = {
     "forum": {
         "path": re.compile(
             r"/(register|signup|sign-up|join|ucp\.php|member\.php|account/register|"
-            r"user/register|members/register|create-account)",
+            r"user/register|members/register|create-account)" + TOKEN_END,
             re.I,
         ),
         "anchor": re.compile(r"(register|sign ?up|join|create (an )?account)", re.I),
@@ -115,7 +137,7 @@ ENTRY_RULES = {
     "profile": {
         "path": re.compile(
             r"/(register|signup|sign-up|join|create-account|create-an-account|"
-            r"members/register|user/register|users/sign_up)",
+            r"members/register|user/register|users/sign_up)" + TOKEN_END,
             re.I,
         ),
         # 资料类入口必须靠锚文本：`/register`、`/signup` 每个 SaaS 都有。
@@ -227,8 +249,11 @@ CORPORATE_SEGMENT = re.compile(
 )
 # 分类广告/目录站的信号：有"发布广告/登记条目"这类动作，注册才有意义。
 LISTING_SIGNAL = re.compile(
-    r"(post (an? )?ad|place (an? )?ad|classified|add (a )?listing|list your|"
-    r"submit (a )?(site|listing|business)|create (a )?listing)",
+    r"(post (an? )?ad|place (an? )?ad|add (a )?listing|create (a )?listing|"
+    r"submit (a )?(site|listing|business)|"
+    # "list your" 必须带宾语。裸的 "list your" 出现在任何营销文案里，
+    # agencyspotter.com 与 alltrails.com 都因此被当成列表站，进而让 `/signup` 单独过线。
+    r"list your (business|agency|site|company|listing|property|service|product|tool))",
     re.I,
 )
 # 博客/评论系统特征：只能说明"可能有评论区"，入口在具体文章页。
@@ -301,10 +326,35 @@ def _is_forum(paths, soup):
     return False
 
 
+# 浏览/检索页不是入口。`/members/index.asp?sort=A` 是会员名录第一页，
+# `/directory-search-results` 是搜索结果，`/u/hasan` 是别人的资料页——
+# 它们的锚文本常常写着 "member directory"，于是被当成"能挂资料"的证据。
+BROWSE_PATH = re.compile(
+    r"(/(members?|people|users?|u|profiles?)(/|$)|/directory-search|search-results|/browse)",
+    re.I,
+)
+# 这些词说明路径本身是注册/提交动作，即使落在 /members 下面也是入口。
+ENTRY_ACTION = re.compile(r"(register|sign-?up|join|create|submit|add|new)", re.I)
+
+# 文件不是入口。`embedsocial.com/blog/submit-guest-post.md` 是仓库里的 Markdown 文档。
+FILE_PATH = re.compile(r"\.(md|markdown|txt|json|csv|tsv|xml|ya?ml|pdf|zip)$", re.I)
+
+
 def _score(anchor_text, path, rule, query=""):
+    if path in ("", "/"):
+        # 首页不是入口。把首页记成 submission_url，等于没有入口。
+        return 0
     if NOISE_PATH.search(path) or NOISE_ANCHOR.search(anchor_text) or LOGIN_QUERY.search(query):
         return 0
-    if not _entry_shaped(path):
+    if not _entry_shaped(path) or FILE_PATH.search(path):
+        return 0
+    if BROWSE_PATH.search(path) and not ENTRY_ACTION.search(path):
+        return 0
+    # 内容区下的页面默认是文章，对所有能力都成立：`/blog/online-wedding-vendor-directory`
+    # 是一篇讲供应商名录的文章，它的锚文本写着 "vendor directory"，会命中 profile。
+    if ARTICLE_PATH_DENY.search(path) and not ARTICLE_STRONG.search(path):
+        return 0
+    if FORUM_SCRIPT.search(path) and not REGISTER_QUERY.search(query):
         return 0
     path_hit = bool(rule["path"].search(path))
     anchor_hit = bool(rule["anchor"].search(anchor_text))
@@ -489,6 +539,106 @@ def discover(html, base_url, category=""):
     return kind_hint, "none", None, 0, []
 
 
+# 入口页自身必须能证明自己是入口。首页的锚文本只是候选，不是证据。
+CONFIRM_TEXT = re.compile(
+    r"(submit (a |your |an )?(post|article|story|site|listing|product|tool|app|startup|event|"
+    r"resource|url|business)"
+    r"|write for us|write for me|guest post|guest article"
+    r"|add (a |your )?(listing|business|site|company|product|tool)"
+    r"|create (a |your )?(free )?(profile|listing|account)"
+    r"|(post|start) (a )?(new )?(topic|thread|discussion)"
+    r"|get listed|list your (business|site|company|agency|product|tool)"
+    r"|become (a|an) (guest )?(author|contributor|member))",
+    re.I,
+)
+
+# 页面标题写着登录/注册，就不是投稿入口。
+LOGIN_TITLE = re.compile(r"(log ?in|sign ?in|登录|登入)", re.I)
+
+
+def confirm_entry(html, url=""):
+    """验证候选入口页是否真的是入口，返回 (是否通过, 依据)。
+
+    只看首页锚文本的后果在 524 条实测里很明确：文章页、论坛帖子、搜索结果页、导航里的
+    "Register" 都会被当成入口。`/wiki/Joint-stock_company` 之所以被判成资料注册页，
+    是因为路径里 `/Joint-` 命中了 `/join`——这类误判在入口页本身没有表单时一目了然。
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    text = soup.get_text(" ", strip=True)[:20_000]
+    form_text = " ".join(form.get_text(" ", strip=True) for form in soup.find_all("form"))[:5_000]
+    heading = soup.title.get_text(" ", strip=True) if soup.title else ""
+    heading += " " + " ".join(h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2"])[:2])
+
+    # 登录页优先判负。`icma.org` 的标题是 "Login Required"，正文却有 "Sign In or
+    # Create an Account"，只看语义会被当成注册入口。
+    if LOGIN_TITLE.search(heading) and not CONFIRM_TEXT.search(heading):
+        return False, "登录页，不是注册/投稿入口"
+    if CONFIRM_TEXT.search(text) or CONFIRM_TEXT.search(form_text):
+        return True, "页面语义确认"
+    if soup.select("form textarea, form input:not([type=hidden]):not([type=password])"):
+        return True, "表单确认"
+    return False, "无表单也无提交语义"
+
+
+def unconfirmed(verdict, reason):
+    """候选入口没通过验证：降级为 not_found，不保留 URL。
+
+    站点本身可能有入口，只是这个候选不对——所以要保留待深挖，而不是放弃。
+    """
+    return {
+        **verdict,
+        "entry_status": "not_found",
+        "entry_reason": f"候选入口未通过验证（{reason}），保留待深挖",
+        "submission_url": None,
+        "status": "initial",
+    }
+
+
+# 抓取失败不是一个状态，而是三种：站点没了、站点不许抓、暂时不知道。
+DEAD_REASONS = ("dns_failure", "download_http_404", "download_http_410")
+DISALLOWED_REASONS = ("robots_disallowed",)
+
+
+def blocked(reason):
+    """抓取失败时的结论。
+
+    - 域名解析不了、首页 404/410：站点已经不存在 → `dead`，可以放弃
+    - robots.txt 拒绝：合规边界，既不重试也不算没入口 → `disallowed`，保留
+    - 其余（403/传输失败/重定向循环/5xx）：暂时不知道 → `blocked`，待重试
+
+    混成一个 `blocked` 的代价很具体：7804 条里有 728 条已经能下结论，却永远躺在重试队列。
+    """
+    if reason.startswith(DISALLOWED_REASONS):
+        return {
+            "site_kind": None,
+            "opportunity": None,
+            "capabilities": None,
+            "entry_status": "disallowed",
+            "entry_reason": f"站点 robots.txt 拒绝抓取：{reason}",
+            "submission_url": None,
+            "status": "initial",
+        }
+    if reason.startswith(DEAD_REASONS):
+        return {
+            "site_kind": None,
+            "opportunity": None,
+            "capabilities": None,
+            "entry_status": "dead",
+            "entry_reason": f"站点已失效：{reason}",
+            "submission_url": None,
+            "status": "dropped",
+        }
+    return {
+        "site_kind": None,
+        "opportunity": None,
+        "capabilities": None,
+        "entry_status": "blocked",
+        "entry_reason": f"抓取失败：{reason}",
+        "submission_url": None,
+        "status": "initial",
+    }
+
+
 def analyze(html, base_url, category=""):
     """产出可直接落库的分析结论。
 
@@ -537,19 +687,6 @@ def analyze(html, base_url, category=""):
         "capabilities": None,
         "entry_status": "not_found",
         "entry_reason": f"站点性质为 {kind}，首页未见入口；入口可能在 footer/子页，保留待深挖",
-        "submission_url": None,
-        "status": "initial",
-    }
-
-
-def blocked(reason):
-    """抓取失败时的结论：既不是"没有入口"，也不是"没找到"，必须保留待重试。"""
-    return {
-        "site_kind": None,
-        "opportunity": None,
-        "capabilities": None,
-        "entry_status": "blocked",
-        "entry_reason": f"抓取失败：{reason}",
         "submission_url": None,
         "status": "initial",
     }

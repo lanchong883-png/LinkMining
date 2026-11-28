@@ -160,70 +160,121 @@
 ## 5.1 什么情况下才允许放弃一个站
 
 用户要求"把没有入口的标出来，这个站就放弃"，但**放弃必须有依据**。所以入口分析状态分成
-五种，只有一种能放弃：
+七种，只有两种能放弃：
 
 | entry_status | 含义 | status | 是否放弃 |
 | --- | --- | --- | --- |
 | `pending` | 还没分析 | `initial` | ❌ 不能 |
-| `found` | 找到入口 | `active` | ❌ 保留 |
-| `no_entry` | 分析后确认结构上没有入口 | `dropped` | ✅ **只有这一种** |
+| `found` | 找到入口，且入口页已验证 | `active` | ❌ 保留 |
+| `no_entry` | 分析后确认结构上没有入口 | `dropped` | ✅ **可以** |
+| `dead` | 域名解析不了 / 首页 404 / 410 | `dropped` | ✅ **可以**（站点已经没了） |
 | `not_found` | 站点可能有入口，但首页没找到 | `initial` | ❌ 保留待深挖 |
-| `blocked` | 抓取失败（403/超时/5xx） | `initial` | ❌ 保留待重试 |
+| `blocked` | 抓取失败（403/超时/重定向循环/5xx） | `initial` | ❌ 保留待重试 |
+| `disallowed` | robots.txt 拒绝抓取 | `initial` | ❌ 保留（合规边界，不抓也不判） |
 
 判定规则：
 
-- `found`：首页找到可直达的入口 URL
+- `found`：首页找到候选入口 **且** 入口页通过验证（有可填表单，或页面明确在讲提交/投稿）
 - `no_entry`：站点性质属于 `corporate` / `docs` / `platform` **且**没有任何能力 → 放弃
+- `dead`：DNS 失败、首页 404/410 → 站点不存在，放弃
+- `disallowed`：robots.txt 明确禁止 → 不抓、不重试、不判
 - `not_found`：站点性质属于 `editorial` / `directory` / `forum` / `unknown`，或具备能力但入口
-  不在首页（如 comment 需要文章页、平台的创建流程在登录后）→ 保留
-- `blocked`：抓取失败 → 保留
+  不在首页（如 comment 需要文章页、平台的创建流程在登录后），或候选入口没通过验证 → 保留
+- `blocked`：其余抓取失败 → 保留待重试
 
 **`blocked` 绝不能当放弃。** 抽样时 35 个站里有 7 个因为代理超时没抓到，如果把它们当
-"没有入口"处理，会直接误杀 20% 的样本。Worker 端也做了硬约束：`status=dropped` 必须
-同时 `entry_status=no_entry`，否则拒绝写入。
+"没有入口"处理，会直接误杀 20% 的样本。Worker 端也做了硬约束：`status=dropped` 只接受
+`no_entry` 和 `dead`，其余一律拒绝写入。
 
-## 5.2 接入流程后的实测（460 条真实资源）
+### 为什么 `blocked` 必须拆成三种
 
-`linkmining analyze-entries --limit 460 --workers 6`，一次跑完约 15 分钟（6 并发、2 秒/站）：
+第一版把抓取失败全记成 `blocked`。全量跑完 7801 条后发现这个桶里混了三件性质完全不同的事：
+
+| 失败原因 | 数量 | 真实含义 | 处理 |
+| --- | --- | --- | --- |
+| `dns_failure` / `404` / `410` | 488 | 站点已经不存在 | `dead` → 放弃 |
+| `robots_disallowed` | 237 | 站点拒绝被抓 | `disallowed` → 保留，不重试 |
+| `403` / 传输失败 / 重定向循环 / `5xx` | 1290 | 暂时不知道 | `blocked` → 重试 |
+
+代价是可算的：725 条已经能下结论的站躺在重试队列里，每一轮重跑都在重复请求同一批死站。
+`ubuntuforums.org`（已迁到 Discourse）、`topix.com`（已关站）都在这个桶里——它们不是
+"抓取失败"，是"站点没了"。
+
+## 5.2 全量实测（7801 条）
+
+`linkmining analyze-entries` 分批跑完全量，5 小时 42 分（6 并发、约 2 秒/站，命中候选的
+还要多抓一次入口页）。最终分布：
 
 | entry_status | 数量 | 占比 | status | 说明 |
 | --- | --- | --- | --- | --- |
-| `found` | 33 | 7.2% | `active` | 首页有可直达的入口 URL |
-| `no_entry` | 86 | 18.7% | `dropped` | corporate / docs / platform，结构性无机会 |
-| `not_found` | 237 | 51.5% | `initial` | 保留待深挖 footer / 子页 |
-| `blocked` | 104 | 22.6% | `initial` | 403 / transport_failure，保留待重试 |
+| `not_found` | 3936 | 50.5% | `initial` | 首页没有可确认的入口，保留待深挖 |
+| `no_entry` | 1464 | 18.8% | `dropped` | docs 1166 + corporate 295 + platform 3，结构性无机会 |
+| `blocked` | 1387 | 17.8% | `initial` | 403 / 传输失败 / 重定向循环，待重试 |
+| `dead` | 488 | 6.3% | `dropped` | 域名解析不了 / 404 / 410，站点已不存在 |
+| `found` | 289 | 3.7% | `active` | 入口页已验证 |
+| `disallowed` | 237 | 3.0% | `initial` | robots.txt 拒绝抓取 |
 
-能力分布：article 16、forum 8、product 7、directory 2。
+合计可放弃 1952 条（25.0%），有入口 289 条（3.7%），其余 5560 条保留。
 
-### 精度核验
+能力分布：article 160、product 71、forum 23、profile 16、directory 16、blog 2、page 1。
 
-对 33 条 `found` 逐条人工判读，并把入口 URL 全部再抓一遍：
+### 5.3 精度：为什么必须验证入口页
 
-| 指标 | 结果 |
-| --- | --- |
-| 入口当场可打开 | 28 / 33 |
-| 抓取失败 | 5（transport_failure / 403，**没有一条 404**） |
-| 人工判定为真入口 | 29 / 33（88%） |
-| 明确误判 | 2（`rankingchamps.com`、`linkdr.com` 是"卖 guest post"的服务页，不是收稿入口） |
-| 边界情况 | 3（`lazarus.day`、`themexpert.com`、`mipsregistry` 是提交数据/报告，不是投稿） |
+第一版全量跑完得到 524 条 `found`。抽样 50 条读入口页标题，**约 25% 是错的**：
 
-对照第一版规则（同一批 460 条，`found` 71 条）：人工判读只有约 35 条是真入口（**49%**），
-其中 33 条来自 `profile` 误判。修正后 `found` 从 71 降到 33，精度从 49% 升到 88%，
-代价是 6 条可能成立的 profile 入口退回 `not_found`（仍在库里，只是不再标成"已找到"）。
+| 误判 | 实例 | 根因 |
+| --- | --- | --- |
+| 登录墙 | `icma.org` 标题 "Login Required"，正文却写 "Sign In or Create an Account" | 只看正文语义，没先看标题 |
+| 成员名录浏览页 | `gpwa.org/members/index.asp?sort=A`、`publicpower.org/directory-search-results` | 锚文本写着 "member directory"，于是被当成"能挂资料" |
+| 别人的资料页 | `seo-forum.se/u/hasan` | `/u/<用户名>` 命中了 profile |
+| 讲客座博客的文章 | `ahrefs.com/blog/guest-blogging/`、`linkbuilder.io/guest-posts/` | `/blog/` 下的内容被当成投稿页 |
+| 首页当入口 | `activecampaign.com/`、`btugraph.com/` | 把根路径记成 `submission_url`，等于没有入口 |
 
-### 修正的 4 类误判
+根因只有一个：**`found` 完全来自首页锚文本的猜测，从来没验证过那个 URL 是不是真的入口页。**
+
+所以加了两道关：
+
+1. **候选筛选**（首页）：路径必须卡词边界（`/wiki/Joint-stock_company` 曾命中 `/join`）、
+   排除浏览页/内容区/文件/根路径、论坛脚本必须带 `mode=register`。
+2. **入口页验证**：抓候选 URL，页面必须有可填表单，或正文/表单里明确出现"提交、投稿、
+   添加条目、创建资料"这类语义；标题写着登录/注册的一律判负。
+
+三轮收敛（同一批站点反复重跑）：
+
+| 轮次 | found | 变化 |
+| --- | --- | --- |
+| 只靠首页锚文本 | 524 | — |
+| + 入口页验证 | 317 | −39% |
+| + 浏览页/内容区/论坛脚本收紧 | 292 | −8% |
+| + 词边界与登录页优先判负 | **289** | −1% |
+
+### 5.4 剩余精度与已知误判
+
+对 289 条抽样 50 条人工判读：
+
+| 判定 | 数量 | 说明 |
+| --- | --- | --- |
+| 真入口 | 38（76%） | `/write-for-us/`、`/submit`、`/ucp.php?mode=register`、`/add-listing` |
+| 边界 | 7（14%） | 付费投放服务页（`linkdr.com/guest-post-service`）、"建议补充来源"（`gnews.io/suggest-a-missing-source`）——花钱能发或能进库，但不是免费投稿 |
+| 明确错误 | 5（10%） | 清单文章（`linkbuilder.io/guest-posts/`）、对比文（`backlinkgpt.com/compare/guest-post-marketplaces`）、产品反馈表单（`forum.figma.com/suggest-a-feature-11`）、arXiv 投稿协议页 |
+
+把"付费投放"也算机会的话，可用率约 90%。**剩下 10% 是语义问题，不是路径问题**：
+"卖 guest post 的服务页"和"收 guest post 的投稿页"路径几乎一样，表单也都有。这一层要靠
+页面正文判断商业性质（出现价格、"from $X"、"marketplace"），或者交给模型，属于 Phase 2。
+
+### 5.5 修正的误判清单
 
 | 现象 | 根因 | 处理 |
 | --- | --- | --- |
-| `huggingface.co/join`、`jsonbin.io/create-account`、`ads.google.com/signup` 等 33 条被判成"有资料入口" | `profile` 只看路径，而 `/register`、`/signup` 每个 SaaS 都有 | `profile` 改成必须锚文本点名 profile / member directory |
-| `steubenrec.com`、`washingtonelectric.coop`、`asahq.org` 判成资料入口 | 锚文本 "Become a member" 被当成 profile | 会员是客户身份，从 profile 锚文本里去掉 |
-| `aitoolsaver.com/tools/hostinger-...`、`brightlocal.com/reputation-manager/` 判成"能建网页" | 测评页写着 "Create a free website"，指向联盟链接 | 自建类（blog/page/promo）只对已知平台站成立 |
+| `huggingface.co/join`、`ads.google.com/signup` 等 33 条被判成"有资料入口" | `profile` 只看路径，而 `/register`、`/signup` 每个 SaaS 都有 | `profile` 改成必须锚文本点名 profile / member directory |
+| `steubenrec.com`、`washingtonelectric.coop` 判成资料入口 | 锚文本 "Become a member" 被当成 profile | 会员是客户身份，从 profile 锚文本里去掉 |
+| `aitoolsaver.com`、`brightlocal.com` 判成"能建网页" | 测评页写着 "Create a free website"，指向联盟链接 | 自建类（blog/page/promo）只对已知平台站成立 |
 | `ahrefs.com` → `signin.letaido.com/sign-up` | 跨站链接，锚文本和路径双命中 | 入口必须与页面同站 |
-
-**22.6% 的 `blocked` 是本地网络环境问题**（代理对部分站点返回 403、部分站点重定向死循环），
-不是站点没有入口。这批要等网络稳定后 `--retry-blocked` 重跑。
-
-吞吐：6 并发下约 2 秒/站。全量 7801 条约 4.3 小时，需分批执行。
+| `en.wikipedia.org/wiki/Joint-stock_company` | `/Joint-` 命中 `/join` | 路径片段必须卡词边界 |
+| `agencyspotter.com`、`alltrails.com` 的 `/signup` 单独过线 | 首页出现裸的 "list your" 就把 profile 降级成"路径即可" | `list your` 必须带宾语 |
+| `forum.earlybird.club/forums/suggestions-feedback` | `suggest` 没有词边界 | 改成 `suggest(?=[/?#._-]|$)` |
+| `advertising.amazon.com/.../new-product-campaigns` | `new-product` 太泛 | 从 product 路径里去掉 |
+| `embedsocial.com/blog/submit-guest-post.md` | 仓库里的 Markdown 文档 | 路径带文件扩展名的一律排除 |
 
 ## 6. 还能怎么提升召回
 

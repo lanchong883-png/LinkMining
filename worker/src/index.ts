@@ -14,8 +14,10 @@ class ApiError extends Error {
 const maxAsset = 8 * 1024 * 1024;
 const hashPattern = /^[a-f0-9]{64}$/;
 const idPattern = /^[a-f0-9-]{36}$/;
-// `no_entry` 是唯一允许放弃资源的状态；`blocked`/`not_found` 都还得再试。
-const entryStatuses = new Set(["pending", "found", "no_entry", "not_found", "blocked"]);
+// 允许放弃的只有两种已确认的结论：站点结构上没有入口，或者站点已经不存在。
+// `blocked`（暂时不知道）、`disallowed`（robots 拒绝）、`not_found` 都必须保留。
+const entryStatuses = new Set(["pending", "found", "no_entry", "not_found", "blocked", "dead", "disallowed"]);
+const droppableEntryStatuses = new Set(["no_entry", "dead"]);
 const resourceStatuses = new Set(["initial", "active", "dropped"]);
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
@@ -174,11 +176,11 @@ async function analyzeResources(env: Env, request: Request) {
     if (typeof item.entry_status !== "string" || !entryStatuses.has(item.entry_status)) throw new ApiError(400, "invalid_analysis");
     const status = typeof item.status === "string" ? item.status : "initial";
     if (!resourceStatuses.has(status)) throw new ApiError(400, "invalid_analysis");
-    // 只有确认无入口才允许把资源标成 dropped，避免把抓取失败当成没有入口。
-    if (status === "dropped" && item.entry_status !== "no_entry") throw new ApiError(400, "invalid_analysis");
+    // 只有已确认的结论才允许把资源标成 dropped，避免把抓取失败当成没有入口。
+    if (status === "dropped" && !droppableEntryStatuses.has(item.entry_status)) throw new ApiError(400, "invalid_analysis");
     statements.push(env.DB.prepare(
       `UPDATE resources SET site_kind=?, opportunity=?, capabilities=?, entry_status=?, entry_reason=?,
-        entry_checked_at=datetime('now'), submission_url=COALESCE(?, submission_url), status=?
+        entry_checked_at=datetime('now'), submission_url=?, status=?
         WHERE id=?`
     ).bind(
       typeof item.site_kind === "string" ? item.site_kind : null,

@@ -9,13 +9,13 @@
 
 ## 1. 一页速览
 
-**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出五态结论。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
+**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
 
 **还不能做的事**：判断网站是否还活着、判断链接是不是 Dofollow、一个站存多个入口、链接打分排序、管理界面。这些是 Phase 2–6。
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
-**当前最大风险**：远端 Cloudflare 部署（A9）完全没做；其次是入口分析的覆盖率——`submission_url` 只有 8 条有值，7801 条里 7744 条还是 `pending`。63.3% 资源停在域名根的原因已查清（见 [entry-discovery.md](entry-discovery.md)），但结论要等全量跑完才算数。
+**当前最大风险**：远端 Cloudflare 部署（A9）完全没做；其次是入口分析的召回——全量跑完后 `found` 只有 289 条（3.7%），`not_found` 3936 条（50.5%）说明入口大多不在首页。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
 
 ## 2. 代码地图
 
@@ -25,7 +25,7 @@
 | `src/linkmining/collectors.py` | GitHub 网页搜索与文件枚举、SerpAPI 与 GitHub API（可选） | `github_api` 控制走 API 还是网页 |
 | `src/linkmining/downloads.py` | 受限下载、SSRF 防护、节流、robots.txt | 见第 5 节安全设计 |
 | `src/linkmining/parsers.py` | 五种格式解析、URL 归一化、字段映射、分类推断 | |
-| `src/linkmining/entries.py` | 站点性质判定、按能力发现提交入口、放弃判定 | 已接入 `analyze-entries`，见 [入口发现分析](entry-discovery.md) |
+| `src/linkmining/entries.py` | 站点性质判定、按能力发现提交入口、入口页验证、放弃判定 | 已接入 `analyze-entries` 并跑完全量，见 [入口发现分析](entry-discovery.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 260 行 |
 | `worker/migrations/` | D1 迁移 | `check_batch_progress` 触发器是幂等关键 |
 | `config/queries.toml` | 查询、分页、页面相关性阈值、请求间隔、`github_api` | 30 组 Google + 20 组 GitHub |
@@ -35,12 +35,12 @@
 ### 自动化测试
 
 ```bash
-python -m unittest discover -s tests -v                 # 44 项离线
-LINKMINING_TEST_URL=http://127.0.0.1:8787 \
-  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 47 项
+python -m unittest discover -s tests -v                 # 56 项离线
+LINKMINING_TEST_URL=http://127.0.0.1:8788 \
+  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 60 项
 ```
 
-47 项全通过，其中 3 项集成用例第一次真正跑通。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出。离线用例含 26 项入口发现用例，覆盖本文档记录的全部误判场景。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+60 项全通过，其中 4 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认。离线用例含 37 项入口发现用例，覆盖本文档记录的全部误判场景。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
 
 **集成测试必须用隔离实例**，否则测试数据会写进本地开发库（本轮核验时发现库里混入了 `example` 查询产生的假资源，已清理）：
 
@@ -85,7 +85,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 **仍然存在的精度差距**（不是解析错误，是范围未做）：
 
-- **63.3% 的资源只有域名根路径**，`submission_url` 为空 100%。设计里"提交入口识别"是独立阶段，Phase 1 没有实现，所以现在知道"哪个站能投稿"，不知道"投到哪个页面"。
+- **63.3% 的资源只有域名根路径**：入口识别已落地并跑完全量，`found` 289 条有 `submission_url`；其余 3936 条 `not_found` 说明入口不在首页，要靠 footer/子页/sitemap 继续深挖。
 - **28 组同站多资源**：同一站点在不同证据下仍会拆条（如 `neilpatel.com/blog` 两条），差异来自 `source_page_url`/`target_url` 不同，属"同站不同入口"，是否合并取决于 Phase 2 的入口识别结果。
 - **38 条可疑路径**是核验脚本的粗正则误报（`/api/search`、`cartviral` 含 `cart`），人工抽查后确认多为合法的 API 文档或社区页，未做进一步过滤。
 - **`openaddict.com` 有 104 条来源**，XLSX 单元格放不下，导出时压成"总数 + 前 5 条"，完整证据链只在 CSV。
@@ -127,9 +127,10 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 ## 6. 已知技术债
 
-- **提交入口分析已接入，但只跑了 460/7801**：`analyze-entries` 命令可用，`resources` 表新增 `site_kind`/`opportunity`/`capabilities`/`entry_status`/`entry_reason`/`entry_checked_at`。460 条实测：found 33、no_entry 86（已 dropped）、not_found 237、blocked 104；33 条入口逐个复抓，28 条当场可打开、0 条 404，人工判读 29 条为真入口（88%）。全量约需 4.3 小时，需分批跑并 `--retry-blocked` 补网络失败。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
-- **`blocked` 占比偏高（22.6%）**：本地代理对部分站点 403、部分站点重定向死循环。这不是站点没入口，必须重试，不能计入放弃。
-- **`profile` 能力近乎失效**：改成"锚文本必须点名 profile/member directory"后，460 条里 0 条命中。这是有意的取舍——第一版靠路径判定，36 条命中里 33 条是 SaaS 开户（`huggingface.co/join`、`ads.google.com/signup`）。要提升召回得看 footer/子页，而不是放宽首页规则。
+- **入口分析已跑完全量 7801 条**：最终 found 289（3.7%）、no_entry 1464（18.8%，已 dropped）、dead 488（6.3%，已 dropped）、not_found 3936、blocked 1387、disallowed 237。全量一轮约 5.7 小时。抽样 50 条判读：真入口 38（76%），把付费投放服务页也算机会则 90%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
+- **剩余 10% 误判是语义问题**：卖 guest post 的服务页（`linkdr.com/guest-post-service`）和收 guest post 的投稿页路径几乎一样、都有表单。要区分得看正文商业性质（价格、"from $X"、"marketplace"），或者交给模型，属 Phase 2。
+- **`blocked` 仍有 1387 条（17.8%）**：403 占大头，是站点反爬而不是没入口。重试要轮转（已改成按 `entry_checked_at` 升序），且这类站点最终需要真实浏览器或住宅 IP。
+- **`profile` 只剩 16 条**：改成"锚文本必须点名 profile/member directory"后召回大幅下降。这是有意的取舍——第一版靠路径判定，33 条命中里几乎全是 SaaS 开户。要提升召回得看 footer/子页，而不是放宽首页规则。
 - **设计文档与实现仍有轻微漂移**：`system-design.md` 已加"实现对照"说明，但 `runs` 的统计列、`domains` 的首次/最近出现时间仍未落地。
 - **声明粒度偏粗**：`resource_sources.claims` 是一整块 JSON，冲突声明的时间只能通过 `assets.observed_at` 间接推导，不能直接按声明查询。
 - **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 6 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
