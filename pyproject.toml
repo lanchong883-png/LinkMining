@@ -15,5 +15,19 @@ dependencies = [
 [project.scripts]
 linkmining = "linkmining.cli:main"
 
+[project.optional-dependencies]
+dev = ["ruff>=0.6,<1"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]

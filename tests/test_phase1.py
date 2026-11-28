@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -10,10 +11,19 @@ from unittest.mock import patch
 import httpx
 from openpyxl import Workbook, load_workbook
 
+import linkmining.downloads as downloads
 from linkmining import cli
 from linkmining.collectors import SearchProviders
-from linkmining.downloads import CollectionError, Download, public_address
-from linkmining.parsers import map_record, normalize_url, parse
+from linkmining.downloads import (
+    CollectionError,
+    Download,
+    parse_robots,
+    public_address,
+    robots_allowed,
+    set_request_delay,
+    throttle,
+)
+from linkmining.parsers import infer_category, map_record, normalize_url, parse
 
 
 def workbook():
@@ -78,6 +88,110 @@ class ParsingTest(unittest.TestCase):
         self.assertGreaterEqual(len(set(settings["google"])), 30)
         self.assertGreaterEqual(len(set(settings["github"])), 20)
 
+    def test_page_relevance_separates_lists_from_articles(self):
+        config = {"min_page_hosts": 8, "min_page_host_ratio": 0.25}
+
+        def prepared(hosts):
+            return [[str(index), str(index), "{}",
+                     ("id", host, "unknown", "https://site.example/", None, None, None, {}), None]
+                    for index, host in enumerate(hosts)]
+
+        listing = prepared([f"site{index}.example" for index in range(20)])
+        self.assertTrue(cli.page_relevant("html", listing, config))
+        article = prepared(["a.example", "b.example", "c.example"] * 40)
+        self.assertFalse(cli.page_relevant("html", article, config))
+        self.assertFalse(cli.page_relevant("markdown", article, config))
+        self.assertTrue(cli.page_relevant("csv", article, config))
+        self.assertTrue(cli.page_relevant("html", prepared([]), config))
+
+    def test_category_inference(self):
+        self.assertEqual(infer_category("guest post sites list"), "guest_post")
+        self.assertEqual(infer_category("free backlink sites list"), "backlink_list")
+        self.assertEqual(infer_category("startup directories list"), "directory")
+        self.assertEqual(infer_category("profile creation sites list"), "profile")
+        self.assertEqual(infer_category("forum posting sites list"), "forum")
+        self.assertEqual(infer_category(""), "unknown")
+        self.assertEqual(infer_category("", "https://source.example/guest-posting-sites"), "guest_post")
+
+    def test_robots_rules(self):
+        rules = parse_robots("User-agent: *\nDisallow: /private\nAllow: /private/ok\n")
+        downloads._ROBOTS["https://robots.example"] = rules
+        self.addCleanup(downloads._ROBOTS.pop, "https://robots.example", None)
+        self.assertFalse(robots_allowed("https://robots.example/private/x"))
+        self.assertTrue(robots_allowed("https://robots.example/private/ok"))
+        self.assertTrue(robots_allowed("https://robots.example/public"))
+        downloads._ROBOTS["https://agent.example"] = parse_robots("User-agent: Googlebot\nDisallow: /\n")
+        self.addCleanup(downloads._ROBOTS.pop, "https://agent.example", None)
+        self.assertTrue(robots_allowed("https://agent.example/anything"))
+
+    def test_request_throttle_waits_between_same_host(self):
+        set_request_delay(0.05)
+        self.addCleanup(set_request_delay, 0)
+        start = time.monotonic()
+        throttle("throttle.example")
+        throttle("throttle.example")
+        self.assertGreaterEqual(time.monotonic() - start, 0.045)
+
+    def test_github_web_search_and_repository(self):
+        def respond(request):
+            if request.url.path == "/search":
+                return httpx.Response(200, text='{"hl_name":"owner/repo-a"}')
+            if request.url.path == "/owner/repo-a":
+                return httpx.Response(200, text='<a href="/owner/repo-a/blob/main/README.md">R</a>'
+                                                '<a href="/owner/repo-a/blob/main/data.csv">D</a>'
+                                                '<a href="/owner/repo-a/blob/main/logo.png">P</a>')
+            raise AssertionError(str(request.url))
+
+        with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+            providers = SearchProviders(client)
+            items, has_next = providers.github_web("backlink", 0, {"results_per_page": 10})
+            metadata, files = providers.repository_web({"full_name": "owner/repo-a"}, 10)
+        self.assertEqual(items, [{"id": "owner/repo-a", "full_name": "owner/repo-a",
+                                  "html_url": "https://github.com/owner/repo-a"}])
+        self.assertFalse(has_next)
+        self.assertEqual(metadata["method"], "public_web")
+        self.assertEqual([item["identity"] for item in files], ["README.md", "data.csv"])
+        self.assertEqual(files[0]["url"], "https://raw.githubusercontent.com/owner/repo-a/HEAD/README.md")
+
+    def test_relative_links_resolve_against_source(self):
+        record, issue = map_record({"Website": "/directories/example"}, "https://source.example/list")
+        self.assertIsNone(record)
+        self.assertEqual(issue, "source_or_platform_link")
+        record, issue = map_record({"Website": "https://other.example", "Submit URL": "/apply"},
+                                   "https://source.example/list")
+        self.assertIsNone(issue)
+        self.assertEqual(record[4], "https://other.example/apply")
+
+    def test_xlsx_sheets_without_url_column_are_skipped(self):
+        buffer = io.BytesIO()
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Codes"
+        sheet.append(["Commodity Code", "Description"])
+        for index in range(50):
+            sheet.append([f"C{index}", f"Item {index}"])
+        book.save(buffer)
+        records, _ = parse(buffer.getvalue(), "xlsx", "https://source.example/codes.xlsx")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0][0], "Codes!header")
+
+    def test_xlsx_keeps_sheets_with_urls_under_unusual_headers(self):
+        buffer = io.BytesIO()
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "List"
+        sheet.append(["Home Page", "Note"])
+        sheet.append(["https://kept.example", "ok"])
+        book.save(buffer)
+        records, _ = parse(buffer.getvalue(), "xlsx", "https://source.example/list.xlsx")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0][0], "List!2")
+
+    def test_markdown_links_to_data_files_are_followed(self):
+        body = b"# List\n\n- [Sites](https://example.com/sites.csv)\n- [Site](https://example.com)\n"
+        _, related = parse(body, "markdown", "https://source.example/README.md")
+        self.assertEqual(related, ["https://example.com/sites.csv"])
+
 
 @unittest.skipUnless(os.environ.get("LINKMINING_TEST_URL"), "requires local Wrangler")
 class CloudIntegrationTest(unittest.TestCase):
@@ -87,6 +201,7 @@ class CloudIntegrationTest(unittest.TestCase):
             self.assertTrue(worker.request("GET", "/health")["ok"])
             self.assertEqual(client.get(worker.url + "/health").status_code, 401)
             _, config = cli.configuration(Path("config/queries.toml"))
+            config = {**config, "github_api": True}
             fixture_csv = b"Website,Category,Submit URL,Pricing,Dofollow\nhttps://listing.example,directory,/submit,free,yes\nhttps://listing.example,directory,/other,,\ninvalid,directory,,,\n"
             fixtures = {
                 "https://index.example/list.csv": fixture_csv,

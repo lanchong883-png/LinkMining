@@ -5,14 +5,15 @@ import json
 import re
 import unicodedata
 import zipfile
+from itertools import chain, islice
+from pathlib import PurePosixPath
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from .downloads import CollectionError, FORMATS
-
+from .downloads import FORMATS, CollectionError
 
 VERSION = "1"
 URL = re.compile(r"https?://[^\s<>\[\]\"|)]+", re.I)
@@ -35,6 +36,18 @@ TRACKING = {"fbclid", "gclid", "msclkid"}
 SOCIAL_HOSTS = {"facebook.com", "x.com", "twitter.com", "linkedin.com", "instagram.com", "youtube.com"}
 ASSET_HOSTS = {"github.com", "raw.githubusercontent.com", "docs.google.com"}
 
+# 查询与 URL 特征到候选分类的映射，按具体到宽泛排序，先命中者优先。
+CATEGORY_RULES = (
+    ("guest_post", ("guest post", "guest posting", "write for us", "guest article")),
+    ("profile", ("profile creation", "profile link", "profile backlink")),
+    ("comment", ("blog comment", "commenting site", "comment link")),
+    ("forum", ("forum post", "forum site", "community site", "niche community")),
+    ("resource_page", ("resource page", "link building", "link building resource")),
+    ("product_launch", ("product launch", "product submission", "startup launch", "launch site")),
+    ("directory", ("directory", "directories", "listing site", "business listing", "web director")),
+    ("backlink_list", ("backlink", "link list", "seo resource")),
+)
+
 
 def stable(*values):
     return hashlib.sha256(pack(values).encode()).hexdigest()
@@ -46,6 +59,18 @@ def pack(value):
 
 def slug(value):
     return " ".join(re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", str(value)).lower()).split())
+
+
+def infer_category(query="", url=""):
+    """Infer a candidate category from the discovery query, then from the asset URL."""
+    for source in (query, url):
+        text = slug(source)
+        if not text:
+            continue
+        for category, keywords in CATEGORY_RULES:
+            if any(keyword in text for keyword in keywords):
+                return category
+    return "unknown"
 
 
 def text(data):
@@ -104,14 +129,31 @@ def xlsx_records(data):
         if sum(entry.file_size for entry in archive.infolist()) > 64 * 1024 * 1024:
             raise CollectionError("xlsx_expanded_too_large")
     book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    url_columns = ALIASES["website_url"] | ALIASES["submission_url"] | ALIASES["source_page_url"]
     try:
         for sheet in book:
             cells = sheet.iter_rows(values_only=True)
             headers = next(cells, None)
-            if headers:
-                for index, row in enumerate(cells, 2):
-                    if any(item is not None for item in row):
-                        yield f"{sheet.title}!{index}", fields(headers, row)
+            if not headers:
+                continue
+            names = {slug(str(cell)) for cell in headers if cell is not None}
+            if names & url_columns:
+                start, rows = 2, cells
+            elif any(isinstance(cell, str) and URL.search(cell) for cell in headers):
+                start, rows = 1, chain([headers], cells)
+            else:
+                # 表头不规范时看前若干行：完全没有 URL 的表不是名单，只留一条表头记录作为证据。
+                head = list(islice(cells, 20))
+                if any(isinstance(value, str) and URL.search(value) for row in head for value in row if value is not None):
+                    start, rows = 2, chain(head, cells)
+                else:
+                    yield f"{sheet.title}!header", {"sheet": sheet.title,
+                                                    "headers": [str(cell) for cell in headers if cell is not None][:20]}
+                    continue
+            for index, row in enumerate(rows, start):
+                if any(item is not None for item in row):
+                    keys = headers if start == 2 else [None] * len(row)
+                    yield f"{sheet.title}!{index}", fields(keys, row)
     finally:
         book.close()
 
@@ -201,6 +243,11 @@ def parse(data, kind, url, json_path=None):
                 rows = json_records(document)
         elif kind == "markdown":
             rows = markdown_records(data)
+            next_urls = list(dict.fromkeys(
+                link.rstrip(".,;")
+                for link in URL.findall(text(data))
+                if PurePosixPath(urlsplit(link).path).suffix.lower().lstrip(".") in {"csv", "json", "xlsx"}
+            ))
         elif kind == "xlsx":
             rows = xlsx_records(data)
         else:
@@ -259,20 +306,29 @@ def map_record(original, asset_url, category="unknown", field_paths=None):
         value = at_path(original, path)
         if value is not None:
             mapped[field] = value
-    website = normalize_url(mapped.get("website_url"))
+    website = normalize_url(mapped.get("website_url"), asset_url)
     submission = normalize_url(mapped.get("submission_url"), website or asset_url)
     source_page = normalize_url(mapped.get("source_page_url"), asset_url)
     target = normalize_url(mapped.get("target_url"))
+    asset_host = urlsplit(asset_url).hostname
+    # A relative path resolves onto the source site, so it is a page of that site, not a resource.
+    self_link = bool(website) and urlsplit(website).hostname == asset_host
+    if self_link:
+        website = None
     if not (website or submission or source_page):
         for value in original.values():
             if isinstance(value, str):
                 match = MARKDOWN_LINK.search(value) or URL.search(value)
-                candidate = normalize_url(match[2] if match and match.re is MARKDOWN_LINK else match[0] if match else value)
-                if candidate:
+                candidate = normalize_url(
+                    match[2] if match and match.re is MARKDOWN_LINK else match[0] if match else value,
+                    asset_url,
+                )
+                # A guessed value that only resolves back to the source site is not a resource.
+                if candidate and urlsplit(candidate).hostname != asset_host:
                     website = candidate
                     break
     if not (website or submission or source_page):
-        return None, "url_missing_or_invalid"
+        return None, "source_or_platform_link" if self_link else "url_missing_or_invalid"
     website = website or submission or source_page
     parsed = urlsplit(website)
     hostname = parsed.hostname

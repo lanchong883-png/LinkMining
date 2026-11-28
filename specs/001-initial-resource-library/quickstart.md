@@ -30,7 +30,9 @@ LINKMINING_TEST_URL=http://127.0.0.1:8787 python -m unittest discover -s tests -
 
 ## 采集、续跑和导出
 
-通过环境注入 SERPAPI_KEY 以启用 Google 搜索。GitHub 搜索可匿名运行，可用 GITHUB_TOKEN 提高配额。配置文件 config/queries.toml 包含两路查询、语言及分页参数；也可用 `--config` 指定单独批次的 TOML，配置 json_record_path 和 field_paths 以映射嵌套 JSON。使用可信托管代理的运行环境可配置 LINKMINING_PROXY_DOWNLOAD_HOSTS，以逗号分隔允许通过 HTTPS_PROXY 下载的公开主机；代理下载的每次跳转都受同一列表约束。
+通过环境注入 SERPAPI_KEY 以启用 Google 搜索。GitHub 默认走公开网页，不需要 token 或 API 配额：搜索页取仓库、仓库页取文件列表、`raw.githubusercontent.com/.../HEAD/...` 取内容；只有在确认 GitHub API 可用时才把配置项 `github_api` 设为 true。配置文件 config/queries.toml 包含两路查询、语言及分页参数；也可用 `--config` 指定单独批次的 TOML，配置 json_record_path 和 field_paths 以映射嵌套 JSON。使用可信托管代理的运行环境可配置 LINKMINING_PROXY_DOWNLOAD_HOSTS，以逗号分隔允许通过 HTTPS_PROXY 下载的公开主机；代理下载的每次跳转都受同一列表约束。
+
+页面相关性由 `min_page_hosts`（外部域名数下限）与 `min_page_host_ratio`（域名数／链接数比值）控制：HTML 页面不达标时，记录保留但标记 `low_host_diversity_page` 隔离，不生成资源。`request_delay` 为同一主机两次请求的最小间隔（秒），下载前会先检查该主机 robots.txt，被禁止时记录 `robots_disallowed`。
 
 ```bash
 linkmining collect --source google --query-limit 1

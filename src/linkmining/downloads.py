@@ -1,18 +1,93 @@
 import http.client
 import ipaddress
 import os
+import re
 import socket
 import ssl
+import time
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 
-
 MAX_BYTES = 8 * 1024 * 1024
 FORMATS = {"csv": "csv", "json": "json", "xlsx": "xlsx", "md": "markdown",
            "markdown": "markdown", "html": "html", "htm": "html", "pdf": "pdf"}
+USER_AGENT = "LinkMining/0.1"
+
+_REQUEST_DELAY = 0.0
+_LAST_REQUEST: dict[str, float] = {}
+_ROBOTS: dict[str, list[tuple[bool, str]]] = {}
+
+
+def set_request_delay(seconds):
+    """Minimum interval between two requests to the same host, in seconds."""
+    global _REQUEST_DELAY
+    _REQUEST_DELAY = max(0.0, float(seconds))
+
+
+def throttle(host):
+    if _REQUEST_DELAY <= 0 or not host:
+        return
+    wait = _LAST_REQUEST.get(host, 0.0) + _REQUEST_DELAY - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _LAST_REQUEST[host] = time.monotonic()
+
+
+def parse_robots(text):
+    groups = []
+    current = None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        field, value = line.split(":", 1)
+        field, value = field.strip().lower(), value.strip()
+        if field == "user-agent":
+            if current is None or current[1]:
+                current = ([], [])
+                groups.append(current)
+            current[0].append(value.lower())
+        elif field in {"allow", "disallow"} and current is not None and value:
+            current[1].append((field == "allow", value))
+    rules = []
+    for agents, group in groups:
+        if "*" in agents or USER_AGENT.lower() in agents:
+            rules.extend(group)
+    return rules
+
+
+def robots_pattern(pattern):
+    anchored = pattern.endswith("$")
+    body = pattern[:-1] if anchored else pattern
+    return re.compile("^" + ".*".join(re.escape(part) for part in body.split("*")) + ("$" if anchored else ""))
+
+
+def robots_allowed(url):
+    """Check the host's robots.txt, caching one rule set per scheme and host."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return True
+    root = f"{parsed.scheme}://{parsed.netloc}"
+    if root not in _ROBOTS:
+        try:
+            document = fetch(root + "/robots.txt", robots=False)
+            _ROBOTS[root] = parse_robots(document.body.decode("utf-8", "replace")[:512_000])
+        except CollectionError:
+            _ROBOTS[root] = []
+    rules = _ROBOTS[root]
+    if not rules:
+        return True
+    path = parsed.path or "/"
+    allowed, best = True, -1
+    for allow, pattern in rules:
+        if robots_pattern(pattern).match(path):
+            length = len(pattern)
+            if length > best or (length == best and allow):
+                allowed, best = allow, length
+    return allowed
 
 
 class CollectionError(Exception):
@@ -113,10 +188,12 @@ def proxy_download(url, proxy, headers):
         raise CollectionError("download_proxy_failure", retry=True) from None
 
 
-def fetch(url, validators=None):
+def fetch(url, validators=None, robots=True):
     current = url
     for _ in range(6):
-        headers = {"User-Agent": "LinkMining/0.1", "Accept-Encoding": "identity"}
+        if robots and not robots_allowed(current):
+            raise CollectionError("robots_disallowed")
+        headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
         if validators and validators["final_url"] == current:
             if validators["etag"]:
                 headers["If-None-Match"] = validators["etag"]
@@ -124,12 +201,14 @@ def fetch(url, validators=None):
                 headers["If-Modified-Since"] = validators["last_modified"]
         proxy = approved_proxy(current)
         if proxy:
+            throttle(urlsplit(current).hostname)
             result = proxy_download(current, proxy, headers)
             if isinstance(result, Download):
                 return result
             current = result
             continue
         parsed, port, address = public_address(current)
+        throttle(parsed.hostname)
         connection = PublicConnection(parsed.hostname.encode("idna").decode(), port, address, parsed.scheme == "https")
         path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
         try:

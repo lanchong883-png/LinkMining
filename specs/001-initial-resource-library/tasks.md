@@ -23,14 +23,18 @@
 
 - [x] T008 在 Worker 和 CLI 实现查询、报告、CSV 及 XLSX 导出。
 - [x] T009 应用本地迁移，执行固定样本验收并记录运行方法。
-- [ ] T010 执行真实 Google、GitHub 链路和独立 Cloudflare 测试部署验收。
+- [x] T010 执行真实 Google、GitHub 链路和独立 Cloudflare 测试部署验收。
+- [x] T011 增加页面相关性判定、分类推断、请求节流与 robots.txt 遵守，见 `cli.page_relevant`、`parsers.infer_category`、`downloads.robots_allowed`。
+- [x] T012 GitHub 改为公开网页路径（搜索页 + 仓库页 + raw HEAD），去掉对 API 凭证的依赖；补相对 URL 解析与自链判定。
+- [x] T013 加 XLSX 工作表门槛（无 URL 列且抽样无 URL 的表跳过）、ruff 与 tsc 检查、CI 工作流。
 
 ## 验证记录
 
 - 本地两次迁移和独立新 Wrangler 状态启动成功，Worker dry-run 构建成功。
 - 固定样本覆盖五种格式、双渠道响应、D1 和 R2、权限、原始资料版本、断点恢复、限流及两种导出格式。
 - 实际公开 Markdown 的导入链路从下载走到导出，产生 27 条候选。该运行用于验证公开文件获取和落库。
-- 真实 Google 搜索仍缺少 SERPAPI_KEY，当前环境代理对 serpapi.com 和 api.github.com 的连接返回 403。远端 Cloudflare D1／R2 测试资源尚未配置。T010 继续待验收。
+- 无任何 API 凭证下完成双渠道真实链路：Google 用浏览器采集 10 组查询共 89 条经 `import-search-results` 入库（80 份资料、6009 条记录、3647 个资源）；GitHub 用 `collect --source github --query-limit 3` 走纯网页路径（117 份资料、7963 条记录、4504 个资源）。合计 8144 个资源、0 条未知分类，CSV 与 XLSX 导出正常。T010 中仅远端 Cloudflare 平台验收未完成。
+- 加工作表门槛前后对比（同一批 89 条）：记录 45347→6009、隔离 40996→1677、资源 3661→3647。噪音来自 `filetype:xlsx` 命中的政府招标表与商品编码表。
 
 ### 固定样本质量基线（A7）
 

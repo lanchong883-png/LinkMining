@@ -14,8 +14,8 @@ import httpx
 from openpyxl import Workbook
 
 from .collectors import SearchProviders
-from .downloads import CollectionError, fetch, format_for, sheet_export
-from .parsers import ALIASES, VERSION, map_record, normalize_url, pack, parse, stable
+from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
+from .parsers import ALIASES, VERSION, infer_category, map_record, normalize_url, pack, parse, stable
 
 
 class WorkerError(Exception):
@@ -77,7 +77,7 @@ def source_result(run, channel, query, position, entry):
         sid = stable(channel, url)
         title, snippet = entry.get("title"), entry.get("snippet")
         metadata = {"method": "public_search_import"}
-        next_job = job("asset", {"source": sid, "url": asset_url, "identity": asset_url, "depth": 0}, sid, asset_url)
+        next_job = job("asset", {"source": sid, "url": asset_url, "identity": asset_url, "depth": 0, "query": query}, sid, asset_url)
     elif channel == "github":
         url = normalize_url(entry.get("html_url"))
         if not url or not entry.get("id") or not entry.get("full_name"):
@@ -85,7 +85,7 @@ def source_result(run, channel, query, position, entry):
         sid = stable(channel, entry["id"])
         metadata = {key: entry.get(key) for key in ("full_name", "fork", "default_branch", "stargazers_count", "updated_at")}
         title, snippet = entry.get("full_name"), entry.get("description")
-        next_job = job("repo", {"source": sid, "url": url, "repo": metadata}, sid)
+        next_job = job("repo", {"source": sid, "url": url, "repo": metadata, "query": query}, sid)
     else:
         url = normalize_url(entry.get("link"))
         if not url:
@@ -94,7 +94,7 @@ def source_result(run, channel, query, position, entry):
         title, snippet = entry.get("title"), entry.get("snippet")
         metadata = {}
         asset_url, hint = sheet_export(url)
-        next_job = job("asset", {"source": sid, "url": asset_url, "identity": url, "hint": hint, "depth": 0}, sid, asset_url)
+        next_job = job("asset", {"source": sid, "url": asset_url, "identity": url, "hint": hint, "depth": 0, "query": query}, sid, asset_url)
     return [
         ["source", sid, channel, url, pack(metadata)],
         ["discovery", run, sid, query, position, title, snippet],
@@ -129,10 +129,29 @@ def search(worker, providers, run, current, config):
 
 def repository(worker, providers, run, current, config):
     payload = current["payload"]
-    metadata, files = providers.repository(payload["repo"], config["files_per_repo"])
+    metadata, files = providers.repository(payload["repo"], config["files_per_repo"], config)
     sid = payload["source"]
-    jobs = [job("asset", {"source": sid, "depth": 0, **item}, sid, item["url"]) for item in files]
+    jobs = [job("asset", {"source": sid, "depth": 0, "query": payload.get("query", ""), **item}, sid, item["url"])
+            for item in files]
     batch(worker, run, current, writes=[["source", sid, "github", payload["url"], pack(metadata)]], jobs=jobs)
+
+
+def page_relevant(kind, prepared, config):
+    """A fetched document counts as a list only when its links spread across many hosts.
+
+    Article pages, social posts, repository pages and short READMEs link to a
+    handful of domains over and over, so their link count stays high while host
+    diversity stays low. Structured data files (csv/json/xlsx) are exempt.
+    """
+    if kind not in {"html", "markdown"}:
+        return True
+    hosts = {item[3][1] for item in prepared if item[3]}
+    if not hosts:
+        return True
+    links = sum(1 for item in prepared if item[3])
+    minimum = config.get("min_page_hosts", 8)
+    ratio = config.get("min_page_host_ratio", 0.25)
+    return len(hosts) >= minimum and len(hosts) / links >= ratio
 
 
 def asset(worker, run, current, config):
@@ -175,23 +194,32 @@ def asset(worker, run, current, config):
     field_paths = config.get("field_paths")
     version = f"{VERSION}:{stable(json_path, field_paths)[:12]}" if json_path or field_paths else VERSION
     records, related = parse(raw, snapshot["format"], snapshot["url"], json_path)
+    category = infer_category(payload.get("query", ""), snapshot["url"])
+    prepared = []
+    for locator, original in records:
+        rid = stable(snapshot["id"], version, locator)
+        row, issue = map_record(original, snapshot["url"], category=category, field_paths=field_paths)
+        serialized = pack(original)
+        if len(serialized.encode()) > 40_000:
+            issue, row = "record_too_large_see_original_asset", None
+            serialized = pack({"locator": locator, "asset": snapshot["id"]})
+        prepared.append([rid, locator, serialized, row, issue])
+    relevant = page_relevant(snapshot["format"], prepared, config)
+    if not relevant:
+        for item in prepared:
+            if item[3] is not None:
+                item[3], item[4] = None, "low_host_diversity_page"
     offset = current["cursor"] - 1
-    while offset < len(records):
-        end = min(len(records), offset + 10)
+    while offset < len(prepared):
+        end = min(len(prepared), offset + 10)
         writes = []
-        for locator, original in records[offset:end]:
-            rid = stable(snapshot["id"], version, locator)
-            row, issue = map_record(original, snapshot["url"], field_paths=field_paths)
-            serialized = pack(original)
-            if len(serialized.encode()) > 40_000:
-                issue, row = "record_too_large_see_original_asset", None
-                serialized = pack({"locator": locator, "asset": snapshot["id"]})
+        for rid, locator, serialized, row, issue in prepared[offset:end]:
             writes.append(["record", rid, snapshot["id"], version, locator, serialized, issue])
             if row:
-                identifier, host, category, website, submission, source_page, target, claims = row
+                identifier, host, candidate_category, website, submission, source_page, target, claims = row
                 writes.extend([
                     ["domain", host, website],
-                    ["resource", identifier, host, category, website, submission, source_page, target],
+                    ["resource", identifier, host, candidate_category, website, submission, source_page, target],
                     ["relation", identifier, rid, pack(claims)],
                 ])
         batch(worker, run, current, writes=writes, advance=end - offset, state="pending")
@@ -202,13 +230,21 @@ def asset(worker, run, current, config):
         for derived in related[:config["linked_assets"]]:
             url, hint = sheet_export(derived)
             children.append(job("asset", {"source": payload["source"], "url": url, "identity": derived,
-                                          "hint": hint, "depth": payload["depth"] + 1}, payload["source"], url))
-    batch(worker, run, current, jobs=children, error="no_records_extracted" if not records and not children else None)
+                                          "hint": hint, "depth": payload["depth"] + 1,
+                                          "query": payload.get("query", "")}, payload["source"], url))
+    if not records and not children:
+        error = "no_records_extracted"
+    elif not relevant and not children:
+        error = "low_host_diversity_page"
+    else:
+        error = None
+    batch(worker, run, current, jobs=children, error=error)
 
 
 def work(worker, providers, run):
     report = worker.request("GET", f"/runs/{run}")
     config = report["config"]
+    set_request_delay(config.get("request_delay", 1.0))
     while current := worker.request("GET", f"/runs/{run}/jobs")["job"]:
         try:
             match current["kind"]:
@@ -234,13 +270,18 @@ def configuration(path):
     with path.open("rb") as stream:
         settings = tomllib.load(stream)
     defaults = {"pages": (1, 10), "results_per_page": (10, 10), "files_per_repo": (12, 24),
-                "asset_depth": (1, 3), "linked_assets": (4, 12)}
+                "asset_depth": (1, 3), "linked_assets": (4, 12), "min_page_hosts": (8, 200)}
     options = {}
     for key, (default, maximum) in defaults.items():
         value = settings.get(key, default)
         if type(value) is not int or not 1 <= value <= maximum:
             raise ValueError(f"配置 {key} 应在 1 到 {maximum} 之间")
         options[key] = value
+    for key, default, ceiling in (("min_page_host_ratio", 0.25, 1.0), ("request_delay", 1.0, 60.0)):
+        value = settings.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= ceiling:
+            raise ValueError(f"配置 {key} 应在 0 到 {ceiling} 之间")
+        options[key] = float(value)
     for key, default in (("country", "us"), ("language", "en")):
         value = settings.get(key, default)
         if not isinstance(value, str) or not value:
@@ -248,6 +289,10 @@ def configuration(path):
         options[key] = value
     json_path = settings.get("json_record_path")
     field_paths = settings.get("field_paths", {})
+    api = settings.get("github_api", False)
+    if not isinstance(api, bool):
+        raise ValueError("配置 github_api 须为布尔值")
+    options["github_api"] = api
     if json_path is not None and (not isinstance(json_path, str) or not json_path.strip()):
         raise ValueError("json_record_path 须为非空字符串")
     if not isinstance(field_paths, dict) or any(
@@ -377,6 +422,15 @@ def main():
                 settings, config = configuration(args.config)
                 if args.command == "collect":
                     channels = ("google", "github") if args.source == "all" else (args.source,)
+                    if "google" in channels and not os.environ.get("SERPAPI_KEY"):
+                        if args.source == "all":
+                            print("LinkMining: 未设置 SERPAPI_KEY，本次仅采集 github", file=sys.stderr)
+                            channels = ("github",)
+                        else:
+                            raise ValueError(
+                                "Google 自动采集需要 SERPAPI_KEY；无凭证时请用浏览器采集搜索结果，"
+                                "再用 linkmining import-search-results --file results.csv 导入"
+                            )
                     if args.query_limit is not None and args.query_limit < 1:
                         raise ValueError("query-limit 必须为正整数")
                     jobs = [
@@ -409,3 +463,7 @@ def main():
     except (WorkerError, ValueError, OSError, KeyError) as error:
         print(f"LinkMining: {error}", file=sys.stderr)
         return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

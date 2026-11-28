@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check src tests
+      - name: Test
+        run: python -m unittest discover -s tests -v
+
+  worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Build check
+        run: npm run check
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - name: Install
+        run: |
+          python -m pip install -e .
+          npm --prefix worker ci
+      - name: Apply local migrations
+        run: npm --prefix worker run migrate:local
+      - name: Start Worker
+        run: |
+          cd worker
+          printf 'LINKMINING_TOKEN=ci-token\n' > .dev.vars
+          nohup npm run dev > /tmp/wrangler.log 2>&1 &
+          for _ in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 http://127.0.0.1:8787/v1/health || true)
+            if [ "$code" = "401" ]; then exit 0; fi
+            sleep 3
+          done
+          cat /tmp/wrangler.log
+          exit 1
+      - name: Integration tests
+        env:
+          LINKMINING_TEST_URL: http://127.0.0.1:8787
+          LINKMINING_TOKEN: ci-token
+        run: python -m unittest discover -s tests -v

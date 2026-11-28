@@ -4,6 +4,18 @@ files_per_repo = 12
 country = "us"
 language = "en"
 
+# 页面级相关性：HTML 页面至少要有这么多外部域名，且域名数/链接数不低于该比值，
+# 才被当作"名单页"入库；否则记录保留但标记为 low_host_diversity_page 隔离。
+min_page_hosts = 8
+min_page_host_ratio = 0.25
+
+# 同一主机两次请求之间的最小间隔（秒），遵守来源访问规则与配额。
+request_delay = 1.0
+
+# GitHub 默认走公开网页（搜索页 + 仓库页 + raw HEAD），不需要 token 或 API 配额。
+# 只有在确认 GitHub API 可用时才设为 true。
+github_api = false
+
 google = [
   "free backlink sites list", "public backlink database", "free backlink website list filetype:csv",
   "SEO backlink resources filetype:xlsx", "backlink directory list filetype:json",

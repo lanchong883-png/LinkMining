@@ -37,15 +37,16 @@ flowchart LR
 
 | 目录 | 职责 |
 | --- | --- |
-| config/ | Google 关键词、GitHub 查询、字段别名、运行预算 |
-| src/linkmining/collectors/ | SERP、搜索结果导入、GitHub API 适配器 |
-| src/linkmining/downloads/ | 下载策略、资料版本、按哈希管理文件 |
-| src/linkmining/parsers/ | 五种格式解析及统一原始记录输出 |
-| src/linkmining/processors/ | URL 归一化、字段映射、资源合并、来源链接 |
+| config/ | Google 关键词、GitHub 查询、字段别名、页面相关性阈值、请求间隔 |
+| src/linkmining/collectors.py | SERP、搜索结果导入、GitHub API 适配器 |
+| src/linkmining/downloads.py | 下载策略、资料版本、按哈希管理文件、节流与 robots.txt |
+| src/linkmining/parsers.py | 五种格式解析、URL 归一化、字段映射、分类推断 |
 | worker/ | API、鉴权、D1 查询与写入、R2 原始文件接口及 Wrangler 配置 |
 | worker/migrations/ | 按 Wrangler 管理的 D1 SQL 迁移 |
-| src/linkmining/cli/ | 初始化、运行、恢复、状态查询、导出 |
-| tests/fixtures/ | 固定样本、预期结果、接口响应和失败样例 |
+| src/linkmining/cli.py | 初始化、运行、恢复、状态查询、导出、页面相关性判定 |
+| tests/test_phase1.py | 固定样本、接口响应、失败样例与集成用例 |
+
+标准化（URL 归一化、字段映射、资源合并）当前合并在 `parsers.py`，未单独设 `processors/` 包；页面级相关性判定在 `cli.py`。
 
 ## 2. 数据模型
 
@@ -64,6 +65,8 @@ flowchart LR
 | opportunities | opportunity_id、domain_id、机会类别、线索粒度、submission_url、source_page_url、target_url、状态。按粒度和归一化身份约束去重。 |
 | opportunity_sources | opportunity_id、raw_record_id、来源声明、发现时间、映射版本。相同解析记录与映射版本下的重复关联幂等。 |
 | processing_issues | 运行、阶段、原资料或记录引用、错误代码、重试状态、规则版本、上下文。可由报告查询。 |
+
+**实现对照（2026-11-27）**：迁移中的实际表名为 `blobs`（对应 content_blobs）、`assets`（raw_assets）、`records`（raw_records）、`resources`（opportunities）、`resource_sources`（opportunity_sources）；`runs` 仅保留 id、source、config、created_at，状态与统计由任务聚合实时算出；`domains` 仅有 hostname 与 website_url。`processing_issues` 未单独建表，隔离原因存于 `records.issue`，任务失败原因存于 `jobs.error`。
 
 ### 2.2 身份、版本和来源合并
 

@@ -16,7 +16,7 @@ const hashPattern = /^[a-f0-9]{64}$/;
 const idPattern = /^[a-f0-9-]{36}$/;
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-async function digest(content: ArrayBuffer) {
+async function digest(content: BufferSource) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", content)))
     .map((value) => value.toString(16).padStart(2, "0")).join("");
 }
@@ -161,11 +161,11 @@ async function dispatch(request: Request, env: Env) {
   if (!env.LINKMINING_TOKEN) throw new ApiError(503, "token_unconfigured");
   const token = request.headers.get("authorization");
   const encoder = new TextEncoder();
-  const provided = await digest(encoder.encode(token ?? "").buffer);
-  const expected = await digest(encoder.encode(`Bearer ${env.LINKMINING_TOKEN}`).buffer);
+  const provided = await digest(encoder.encode(token ?? ""));
+  const expected = await digest(encoder.encode(`Bearer ${env.LINKMINING_TOKEN}`));
   if (provided !== expected) {
     const reader = method === "GET" && env.LINKMINING_READ_TOKEN
-      ? await digest(encoder.encode(`Bearer ${env.LINKMINING_READ_TOKEN}`).buffer) : null;
+      ? await digest(encoder.encode(`Bearer ${env.LINKMINING_READ_TOKEN}`)) : null;
     if (provided !== reader) throw new ApiError(401, "unauthorized");
   }
 
