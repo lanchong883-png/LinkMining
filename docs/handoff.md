@@ -25,7 +25,7 @@
 | `src/linkmining/collectors.py` | GitHub 网页搜索与文件枚举、SerpAPI 与 GitHub API（可选） | `github_api` 控制走 API 还是网页 |
 | `src/linkmining/downloads.py` | 受限下载、SSRF 防护、节流、robots.txt | 见第 5 节安全设计 |
 | `src/linkmining/parsers.py` | 五种格式解析、URL 归一化、字段映射、分类推断 | |
-| `src/linkmining/entries.py` | 站点性质判定、按性质发现提交入口 | 尚未接入采集流程，见 [入口发现分析](entry-discovery.md) |
+| `src/linkmining/entries.py` | 站点性质判定、按能力发现提交入口、放弃判定 | 已接入 `analyze-entries`，见 [入口发现分析](entry-discovery.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 260 行 |
 | `worker/migrations/` | D1 迁移 | `check_batch_progress` 触发器是幂等关键 |
 | `config/queries.toml` | 查询、分页、页面相关性阈值、请求间隔、`github_api` | 30 组 Google + 20 组 GitHub |
@@ -127,7 +127,8 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 ## 6. 已知技术债
 
-- **提交入口尚未入库**：`submission_url` 仍为 100% 空，63.3% 的资源只到域名根。原因已查清并写成 [entry-discovery.md](entry-discovery.md)：主因不是"入口藏得深"，而是**多数资源本身不是外链机会**（工具站、企业站、平台商家页）。已实现 `entries.py` 做站点性质判定与差异化入口发现，26 个真实站抽样命中 15.4%、零假阳性，但**还没接进采集流程**（缺 DB 迁移与批量抓取命令）。
+- **提交入口分析已接入，但只跑了 60/7801**：`analyze-entries` 命令可用，`resources` 表新增 `site_kind`/`opportunity`/`capabilities`/`entry_status`/`entry_reason`/`entry_checked_at`。60 条实测：found 8、no_entry 17（已 dropped）、not_found 20、blocked 15。全量约需 4.3 小时，需分批跑并 `--retry-blocked` 补网络失败。原因分析见 [entry-discovery.md](entry-discovery.md)。
+- **`blocked` 占比偏高（25%）**：本地代理对部分站点 403、部分站点重定向死循环。这不是站点没入口，必须重试，不能计入放弃。
 - **设计文档与实现仍有轻微漂移**：`system-design.md` 已加"实现对照"说明，但 `runs` 的统计列、`domains` 的首次/最近出现时间仍未落地。
 - **声明粒度偏粗**：`resource_sources.claims` 是一整块 JSON，冲突声明的时间只能通过 `assets.observed_at` 间接推导，不能直接按声明查询。
 - **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 6 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
@@ -140,7 +141,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 ## 7. 下一步优先级
 
 1. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——目前唯一未验收的里程碑。
-2. **把入口发现接入流程**：`entries.py` 已能用，缺的是 `resources` 表加 `site_kind`/`opportunity`/`entry_checked_at` 字段、`PATCH /v1/resources/{id}` 接口和限速的批量抓取命令。全量 7801 站约 3 小时，需分批可恢复。
+2. **跑完全量入口分析**：`analyze-entries` 已接入，6 并发约 2 秒/站，7801 条约 4.3 小时。分批跑，最后用 `--retry-blocked` 补网络失败的 25%。
 3. **拆分 `backlink list`（54.7%）**：这个大类混了"索引页"和"被索引的站"，前者该继续挖，后者该做入口发现。不拆开这个大类永远说不清。
 4. **继续扩大真实样本**：换 20 组以上查询跑两轮，重点看 `backlink list` 的精度。
 5. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。

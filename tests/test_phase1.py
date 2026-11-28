@@ -260,10 +260,14 @@ class ParsingTest(unittest.TestCase):
 
 
 class EntryDiscoveryTest(unittest.TestCase):
-    """站点性质判定与提交入口发现。
+    """站点性质判定与按能力发现入口。
 
     判定顺序是"先找入口，再定性质"。性质不能来自发现它的查询：从 "guest post sites list"
     里找到的医疗企业站并不接受投稿。
+
+    能力分两类，判定逻辑不同：
+    - 投稿类（article/directory/product/forum/profile）看路径
+    - 自建类（blog/page/promo）必须看锚文本，因为 `/signup` 每个 SaaS 都有
     """
 
     def test_directory_entry_is_found(self):
@@ -275,23 +279,106 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/newsletter">Newsletter</a>
         </body></html>
         """
-        kind, opportunity, entry, score = entries.discover(html, "https://betalist.com/")
+        kind, capability, entry, score, capabilities = entries.discover(html, "https://betalist.com/")
         self.assertEqual(kind, "directory")
-        self.assertEqual(opportunity, "directory_listing")
         self.assertEqual(entry, "https://betalist.com/submit")
         self.assertEqual(score, 3)
+        self.assertIn(capability, {"product", "directory"})
+        self.assertIn("directory", capabilities)
 
-    def test_guest_post_entry_is_found(self):
+    def test_get_listed_counts_as_directory_entry(self):
+        html = """
+        <html><body>
+          <a href="/get-listed">Get Listed</a>
+          <a href="/about">About</a>
+        </body></html>
+        """
+        kind, capability, entry, _, _ = entries.discover(html, "https://bbb.org/")
+        self.assertEqual(kind, "directory")
+        self.assertEqual(capability, "directory")
+        self.assertEqual(entry, "https://bbb.org/get-listed")
+
+    def test_article_entry_is_found(self):
         html = """
         <html><body>
           <a href="/blog/write-for-us/">Write for us</a>
           <a href="/about">About</a>
         </body></html>
         """
-        kind, opportunity, entry, _ = entries.discover(html, "https://acodez.in/")
+        kind, capability, entry, _, _ = entries.discover(html, "https://acodez.in/")
         self.assertEqual(kind, "editorial")
-        self.assertEqual(opportunity, "guest_post")
+        self.assertEqual(capability, "article")
         self.assertEqual(entry, "https://acodez.in/blog/write-for-us/")
+
+    def test_product_entry_is_found(self):
+        html = """
+        <html><body>
+          <a href="/submit-product">Submit your product</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://launch-list.com/")
+        self.assertEqual(capability, "product")
+        self.assertEqual(entry, "https://launch-list.com/submit-product")
+
+    def test_self_serve_capabilities_need_anchor_text(self):
+        """`/signup` 每个 SaaS 都有，不能凭它断定能建博客。"""
+        signup_only = """
+        <html><body>
+          <a href="/signup">Sign up</a>
+          <a href="/pricing">Pricing</a>
+        </body></html>
+        """
+        _, capability, entry, _, capabilities = entries.discover(signup_only, "https://tool.example.net/")
+        # 注册本身只说明能建资料，不能推断能建博客/网页。
+        self.assertNotIn("blog", capabilities)
+        self.assertNotIn("page", capabilities)
+        self.assertNotIn("promo", capabilities)
+        self.assertIn(capability, {"profile", "none"})
+
+        blog_anchor = """
+        <html><body>
+          <a href="/signup">Start your blog</a>
+        </body></html>
+        """
+        kind, capability, entry, _, capabilities = entries.discover(blog_anchor, "https://blog-host.example.net/")
+        self.assertEqual(capability, "blog")
+        self.assertIn("blog", capabilities)
+        self.assertEqual(kind, "platform")
+
+    def test_page_and_promo_capabilities(self):
+        page_html = """
+        <html><body><a href="/new">Create a free website</a></body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(page_html, "https://page-host.example.net/")
+        self.assertEqual(capability, "page")
+        self.assertEqual(entry, "https://page-host.example.net/new")
+
+        promo_html = """
+        <html><body><a href="/create">Create a design</a></body></html>
+        """
+        _, capability, _, _, _ = entries.discover(promo_html, "https://design-host.example.net/")
+        self.assertEqual(capability, "promo")
+
+    def test_comment_capability_requires_comment_system(self):
+        """评论区在具体文章页上，首页只能确认"有评论系统"。"""
+        html = """
+        <html><body>
+          <a href="/blog/post-one">Post</a>
+          <div id="respond"><form class="comment-form"></form></div>
+        </body></html>
+        """
+        _, capability, entry, _, capabilities = entries.discover(html, "https://some-blog.example.net/")
+        self.assertIn("comment", capabilities)
+        self.assertIsNone(entry)
+
+    def test_known_platform_capabilities(self):
+        """已知平台的创建流程在登录后，靠白名单给能力。"""
+        html = "<html><body><a href='/about'>About</a></body></html>"
+        kind, capability, entry, _, capabilities = entries.discover(html, "https://medium.com/")
+        self.assertEqual(kind, "platform")
+        self.assertEqual(capability, "blog")
+        self.assertEqual(set(capabilities), {"blog", "article"})
+        self.assertIsNone(entry)
 
     def test_article_headline_is_not_an_entry(self):
         """`/submit-website-chatgpt/596785/` 是文章，不是提交入口。"""
@@ -301,9 +388,8 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/category/seo">SEO</a>
         </body></html>
         """
-        _, opportunity, entry, _ = entries.discover(html, "https://www.searchenginejournal.com/")
+        _, _, entry, _, _ = entries.discover(html, "https://www.searchenginejournal.com/")
         self.assertIsNone(entry)
-        self.assertEqual(opportunity, "none")
 
     def test_phpbb_forum_is_detected_by_path_fingerprint(self):
         html = """
@@ -314,9 +400,9 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/memberlist.php">Members</a>
         </body></html>
         """
-        kind, opportunity, entry, _ = entries.discover(html, "https://forums.gentoo.org/")
+        kind, capability, entry, _, _ = entries.discover(html, "https://forums.gentoo.org/")
         self.assertEqual(kind, "forum")
-        self.assertEqual(opportunity, "forum_post")
+        self.assertEqual(capability, "forum")
         self.assertIn("/ucp.php", entry)
 
     def test_discourse_forum_is_detected_by_single_letter_segments(self):
@@ -327,11 +413,11 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/c/general">g1</a><a href="/c/news">g2</a><a href="/c/meta">g3</a>
         </body></html>
         """
-        kind, _, _, _ = entries.discover(html, "https://community.example-forum.com/")
+        kind, _, _, _, _ = entries.discover(html, "https://community.example-forum.com/")
         self.assertEqual(kind, "forum")
 
     def test_saas_signup_is_not_a_forum(self):
-        """`/signup` 是所有 SaaS 都有的，非论坛站不能走 forum_post。"""
+        """`/signup` 是所有 SaaS 都有的，非论坛站不能走 forum。"""
         html = """
         <html><body>
           <a href="https://login.buffer.com/signup">Sign up</a>
@@ -340,10 +426,8 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/features/analytics">Analytics</a>
         </body></html>
         """
-        kind, opportunity, entry, _ = entries.discover(html, "https://buffer.com/")
+        kind, _, _, _, _ = entries.discover(html, "https://buffer.com/")
         self.assertNotEqual(kind, "forum")
-        self.assertEqual(opportunity, "none")
-        self.assertIsNone(entry)
 
     def test_classified_site_signup_counts_as_profile_opportunity(self):
         html = """
@@ -355,9 +439,9 @@ class EntryDiscoveryTest(unittest.TestCase):
           <p>Post an ad for free and reach local buyers.</p>
         </body></html>
         """
-        kind, opportunity, entry, _ = entries.discover(html, "https://freeadstime.org/")
+        kind, capability, entry, _, _ = entries.discover(html, "https://freeadstime.org/")
         self.assertEqual(kind, "profile_site")
-        self.assertEqual(opportunity, "profile_link")
+        self.assertEqual(capability, "profile")
         self.assertEqual(entry, "https://freeadstime.org/register")
 
     def test_corporate_site_has_no_opportunity(self):
@@ -369,10 +453,30 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/contact-us/">Contact</a>
         </body></html>
         """
-        kind, opportunity, entry, _ = entries.discover(html, "https://a1caresolutions.com/")
+        kind, capability, entry, _, capabilities = entries.discover(html, "https://a1caresolutions.com/")
         self.assertIn(kind, {"corporate", "unknown"})
-        self.assertEqual(opportunity, "none")
+        self.assertEqual(capability, "none")
+        self.assertEqual(capabilities, [])
         self.assertIsNone(entry)
+
+    def test_docs_site_signup_is_not_an_opportunity(self):
+        """文档站上指向产品子域的 "Create a free account" 不是这个站的外链机会。"""
+        html = """
+        <html><body>
+          <a href="/docs/getting-started">Getting started</a>
+          <a href="/docs/api/reference">API reference</a>
+          <a href="https://dash.example-product.ai/auth/sign-up">Create a free account</a>
+        </body></html>
+        """
+        kind, capability, entry, _, capabilities = entries.discover(html, "https://docs.example-product.ai/")
+        self.assertEqual(kind, "docs")
+        self.assertEqual(capability, "none")
+        self.assertEqual(capabilities, [])
+        self.assertIsNone(entry)
+
+        verdict = entries.analyze(html, "https://docs.example-product.ai/")
+        self.assertEqual(verdict["entry_status"], "no_entry")
+        self.assertEqual(verdict["status"], "dropped")
 
     def test_webinar_registration_is_not_an_entry(self):
         html = """
@@ -381,8 +485,25 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/newsletter-sign-up/">Subscribe</a>
         </body></html>
         """
-        _, opportunity, entry, _ = entries.discover(html, "https://www.searchenginejournal.com/")
+        _, _, entry, _, _ = entries.discover(html, "https://www.searchenginejournal.com/")
         self.assertIsNone(entry)
+
+    def test_analyze_marks_no_entry_only_for_hopeless_kinds(self):
+        """只有结构上没有机会的站才放弃；抓不到或没找到都不能放弃。"""
+        corporate = """
+        <html><body>
+          <a href="/about/">About</a><a href="/services/audit/">Audit</a>
+          <a href="/contact-us/">Contact</a><a href="/pricing/">Pricing</a>
+        </body></html>
+        """
+        verdict = entries.analyze(corporate, "https://corp-site.example.net/")
+        self.assertEqual(verdict["entry_status"], "no_entry")
+        self.assertEqual(verdict["status"], "dropped")
+
+        blocked = entries.blocked("ProxyError")
+        self.assertEqual(blocked["entry_status"], "blocked")
+        self.assertEqual(blocked["status"], "initial")
+        self.assertNotEqual(blocked["status"], "dropped")
 
 
 @unittest.skipUnless(os.environ.get("LINKMINING_TEST_URL"), "requires local Wrangler")

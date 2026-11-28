@@ -14,6 +14,9 @@ class ApiError extends Error {
 const maxAsset = 8 * 1024 * 1024;
 const hashPattern = /^[a-f0-9]{64}$/;
 const idPattern = /^[a-f0-9-]{36}$/;
+// `no_entry` 是唯一允许放弃资源的状态；`blocked`/`not_found` 都还得再试。
+const entryStatuses = new Set(["pending", "found", "no_entry", "not_found", "blocked"]);
+const resourceStatuses = new Set(["initial", "active", "dropped"]);
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 async function digest(content: BufferSource) {
@@ -130,7 +133,13 @@ async function applyBatch(env: Env, run: string, request: Request) {
 async function resources(env: Env, params: URLSearchParams) {
   const conditions = ["r.id > ?"];
   const values: Scalar[] = [params.get("after") || ""];
-  for (const [name, column] of [["domain", "hostname"], ["category", "category"], ["status", "status"]]) {
+  for (const [name, column] of [
+    ["domain", "hostname"],
+    ["category", "category"],
+    ["status", "status"],
+    ["entry_status", "entry_status"],
+    ["site_kind", "site_kind"],
+  ]) {
     const value = params.get(name);
     if (value) { conditions.push(`r.${column} = ?`); values.push(value); }
   }
@@ -152,6 +161,38 @@ async function resources(env: Env, params: URLSearchParams) {
     .bind(...values).all<{ id: string; sources: string }>();
   return response({ items: results.map((row) => ({ ...row, sources: JSON.parse(row.sources) })),
     after: results.length === 50 ? results[49].id : null });
+}
+
+async function analyzeResources(env: Env, request: Request) {
+  const { body } = await json(request);
+  const items = body && (body as { items?: unknown }).items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > 200) throw new ApiError(400, "invalid_analysis");
+  const statements: Statement[] = [];
+  for (const raw of items) {
+    const item = raw as Record<string, unknown>;
+    if (!item || typeof item.id !== "string" || !hashPattern.test(item.id)) throw new ApiError(400, "invalid_analysis");
+    if (typeof item.entry_status !== "string" || !entryStatuses.has(item.entry_status)) throw new ApiError(400, "invalid_analysis");
+    const status = typeof item.status === "string" ? item.status : "initial";
+    if (!resourceStatuses.has(status)) throw new ApiError(400, "invalid_analysis");
+    // 只有确认无入口才允许把资源标成 dropped，避免把抓取失败当成没有入口。
+    if (status === "dropped" && item.entry_status !== "no_entry") throw new ApiError(400, "invalid_analysis");
+    statements.push(env.DB.prepare(
+      `UPDATE resources SET site_kind=?, opportunity=?, capabilities=?, entry_status=?, entry_reason=?,
+        entry_checked_at=datetime('now'), submission_url=COALESCE(?, submission_url), status=?
+        WHERE id=?`
+    ).bind(
+      typeof item.site_kind === "string" ? item.site_kind : null,
+      typeof item.opportunity === "string" ? item.opportunity : null,
+      typeof item.capabilities === "string" ? item.capabilities : null,
+      item.entry_status,
+      typeof item.entry_reason === "string" ? item.entry_reason.slice(0, 500) : null,
+      typeof item.submission_url === "string" ? item.submission_url : null,
+      status,
+      item.id,
+    ));
+  }
+  await env.DB.batch(statements);
+  return response({ updated: statements.length });
 }
 
 async function dispatch(request: Request, env: Env) {
@@ -197,6 +238,7 @@ async function dispatch(request: Request, env: Env) {
     return response({ asset: row });
   }
   if (path.join("/") === "v1/resources" && method === "GET") return resources(env, url.searchParams);
+  if (path.join("/") === "v1/resources/analysis" && method === "POST") return analyzeResources(env, request);
   if (path[0] === "v1" && path[1] === "runs") {
     if (path.length === 2 && method === "POST") {
       const { body } = await json(request);

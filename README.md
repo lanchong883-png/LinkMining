@@ -58,6 +58,11 @@ linkmining report --run-id RUN_ID
 linkmining query --source github --category directory
 linkmining export --format csv  --output resources.csv
 linkmining export --format xlsx --output resources.xlsx
+
+# 提交入口识别（按站点性质判定能做什么，再找对应入口）
+linkmining analyze-entries --limit 60 --dry-run          # 只打印结论，不写库
+linkmining analyze-entries --limit 60 --workers 6        # 写库；6 并发约 2 秒/站
+linkmining analyze-entries --retry-blocked               # 重试上次抓取失败的站
 ```
 
 采集退出码：`0` 队列已处理完；`2` 有失败或待完成任务（按 `report` 里的 ID 调 `resume`）。
@@ -103,9 +108,12 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/requirements.md](docs/requirements.md) | 产品需求规格（R1-01~11、N-01~08） |
 | [docs/system-design.md](docs/system-design.md) | 系统设计与数据模型 |
 | [docs/implementation-plan.md](docs/implementation-plan.md) | 里程碑、任务清单与 A1–A9 验收矩阵 |
+| [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、五态判定 |
 | [docs/handoff.md](docs/handoff.md) | **交接文档**：当前进度、已验证项、阻塞、下一步 |
 | [specs/001-initial-resource-library/](specs/001-initial-resource-library/) | Spec Kit 产物（spec / plan / tasks / data-model / 接口契约） |
 
 ## 当前状态
 
-Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，10 组 Google 查询 + 3 组 GitHub 查询实测得到 **7801 个资源、7 个分类、0 条未知分类**；入库质量已全量核验（分类枚举、URL 去重、噪声路径、隔离泄漏）。**63.3% 的资源只到域名根、`submission_url` 为空**——提交入口识别属 Phase 2。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md)。
+Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，10 组 Google 查询 + 3 组 GitHub 查询实测得到 **7801 个资源、7 个分类、0 条未知分类**；入库质量已全量核验（分类枚举、URL 去重、噪声路径、隔离泄漏）。
+
+**63.3% 的资源只到域名根、`submission_url` 为空**——已定位为三层原因，并按「站点性质 → 可用能力 → 对应入口」重做入口识别（8 类站点、6 种能力、五态结论）。抽样 60 条实测：命中 8 / 确认无入口 17 / 未找到 20 / 抓取失败 15，8 条命中入口全部人工复核为真。全量 7801 条尚待跑完。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md)。

@@ -60,6 +60,38 @@
 | `platform` | 有注册但无挂资料入口 | **无**（注册不等于外链机会） | `buffer.com`、`99designs.com` |
 | `docs` | 域名或标题自述开发者门户 | **无** | `developers.google.com` |
 
+## 2.1 能力矩阵：一个站能做哪些事
+
+"有没有入口"不是一个布尔值。站点支持的具体动作不同，入口路径和判定依据也不同，所以按
+**能力**记录，一个站可以同时具备多种能力。
+
+| 能力 | 含义 | 判定依据 | 入口路径 |
+| --- | --- | --- | --- |
+| `article` | 发表文章 | 路径 + 锚文本 | `/write-for-us`、`/contribute`、`/guest-post` |
+| `comment` | 发表评论 | 评论系统特征 | 在具体文章页，首页只能确认有评论系统 |
+| `product` | 发布产品 | 路径 + 锚文本 | `/submit-product`、`/launch` |
+| `blog` | 新建博客 | **只看锚文本** | "start your blog"、"create a blog" |
+| `page` | 新建网页 | **只看锚文本** | "create a free website"、"start building" |
+| `promo` | 新建宣传材料 | **只看锚文本** | "create a design"、"make a poster" |
+| `forum` | 论坛发帖 | 必须先确认是论坛 | `ucp.php?mode=register`、Discourse `/signup` |
+| `directory` | 提交目录条目 | 路径 + 锚文本 | `/submit`、`/add-listing`、`/get-listed` |
+| `profile` | 建个人资料 | 路径 + 锚文本 | `/register`、`/create-account` |
+
+### 为什么分两类判定
+
+**投稿类**（article / directory / product / forum / profile）看路径，因为入口路径很有特征，
+`/write-for-us` 几乎不可能是别的东西。
+
+**自建类**（blog / page / promo）必须看锚文本，因为它们的入口路径就是 `/signup`——而
+`/signup` 是每个 SaaS 都有的。`buffer.com/signup` 只是开个账号，不能因此断定它能建博客。
+只有出现 "start your blog"、"create a free website" 这类锚文本，才能确认能力。
+
+**forum** 还多一道前置条件：必须先通过引擎指纹确认这站是论坛。否则任何带注册的站都会被
+判成论坛。
+
+**comment** 无法从首页判定：评论区在具体文章页上。首页只能通过 `wp-comments`、`disqus`、
+`comment-form` 这类特征确认"这站有评论系统"，标记能力但不算找到入口。
+
 ## 3. 判定顺序：先找入口，再定性质
 
 反过来做会两头落空：先判性质，边界站点（企业站带博客、平台带社区）会判错，进而找错入口。
@@ -98,6 +130,57 @@
 | 找到入口 | 4 / 26（15.4%） |
 | 入口 URL 正确 | 4 / 4 |
 | 假阳性（把非入口当入口） | 0 |
+
+## 5.1 什么情况下才允许放弃一个站
+
+用户要求"把没有入口的标出来，这个站就放弃"，但**放弃必须有依据**。所以入口分析状态分成
+四种，只有一种能放弃：
+
+| entry_status | 含义 | status | 是否放弃 |
+| --- | --- | --- | --- |
+| `pending` | 还没分析 | `initial` | ❌ 不能 |
+| `found` | 找到入口 | `active` | ❌ 保留 |
+| `no_entry` | 分析后确认结构上没有入口 | `dropped` | ✅ **只有这一种** |
+| `not_found` | 站点可能有入口，但首页没找到 | `initial` | ❌ 保留待深挖 |
+| `blocked` | 抓取失败（403/超时/5xx） | `initial` | ❌ 保留待重试 |
+
+判定规则：
+
+- `found`：首页找到可直达的入口 URL
+- `no_entry`：站点性质属于 `corporate` / `docs` / `platform` **且**没有任何能力 → 放弃
+- `not_found`：站点性质属于 `editorial` / `directory` / `forum` / `unknown`，或具备能力但入口
+  不在首页（如 comment 需要文章页、平台的创建流程在登录后）→ 保留
+- `blocked`：抓取失败 → 保留
+
+**`blocked` 绝不能当放弃。** 抽样时 35 个站里有 7 个因为代理超时没抓到，如果把它们当
+"没有入口"处理，会直接误杀 20% 的样本。Worker 端也做了硬约束：`status=dropped` 必须
+同时 `entry_status=no_entry`，否则拒绝写入。
+
+## 5.2 接入流程后的实测（60 条真实资源）
+
+`linkmining analyze-entries --limit 60 --workers 6`，约 2 分钟：
+
+| entry_status | 数量 | status | 说明 |
+| --- | --- | --- | --- |
+| `found` | 8 | `active` | 入口 URL 全部可用 |
+| `no_entry` | 17 | `dropped` | corporate 4 + docs 13，全部是结构性无机会 |
+| `not_found` | 20 | `initial` | 保留待深挖 |
+| `blocked` | 15 | `initial` | 403 / transport_failure / redirect_limit，保留待重试 |
+
+找到的入口样例（全部人工核对为真实入口）：
+
+| 站点 | 性质 | 能力 | 入口 |
+| --- | --- | --- | --- |
+| `everydaypower.com` | editorial | article | `/write-for-us/` |
+| `amraandelma.com` | editorial | article | `/guest-blog-post-form/` |
+| `saashub.com` | directory | product, directory | `/services/submit` |
+| `brownbook.net` | directory | directory | `/add-business` |
+| `airsoftsniperforum.com` | forum | forum, profile | `/register/` |
+
+**25% 的 `blocked` 是本地网络环境问题**（代理对部分站点返回 403、部分站点重定向死循环），
+不是站点没有入口。这批数据要等网络稳定后 `--retry-blocked` 重跑。
+
+吞吐：6 并发下约 2 秒/站。全量 7801 条约 4.3 小时，需分批执行。
 
 ## 6. 还能怎么提升召回
 

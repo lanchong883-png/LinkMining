@@ -130,8 +130,8 @@ def public_address(url):
 
 
 class PublicConnection(http.client.HTTPConnection):
-    def __init__(self, host, port, address, tls):
-        super().__init__(host, port, timeout=15)
+    def __init__(self, host, port, address, tls, timeout=15):
+        super().__init__(host, port, timeout=timeout)
         self.address = address
         self.tls = tls
 
@@ -188,7 +188,7 @@ def proxy_download(url, proxy, headers):
         raise CollectionError("download_proxy_failure", retry=True) from None
 
 
-def fetch(url, validators=None, robots=True):
+def fetch(url, validators=None, robots=True, timeout=15):
     current = url
     for _ in range(6):
         if robots and not robots_allowed(current):
@@ -209,7 +209,7 @@ def fetch(url, validators=None, robots=True):
             continue
         parsed, port, address = public_address(current)
         throttle(parsed.hostname)
-        connection = PublicConnection(parsed.hostname.encode("idna").decode(), port, address, parsed.scheme == "https")
+        connection = PublicConnection(parsed.hostname.encode("idna").decode(), port, address, parsed.scheme == "https", timeout)
         path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
         try:
             connection.request("GET", path, headers=headers)

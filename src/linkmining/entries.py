@@ -7,11 +7,25 @@
 判定顺序是"先找入口，再定性质"，而不是反过来：性质的用途就是定位入口，先判性质再找
 入口会在边界站点上两头落空。
 
-两类概念不要混：
-- 站点性质（site_kind）：forum / directory / editorial / corporate / docs / platform / unknown
-- 机会类型（opportunity）：guest_post / directory_listing / forum_post / profile_link / none
+## 两类机会，判定逻辑不同
+
+**投稿类**（在别人的站上留下内容）看路径，因为入口路径很有特征：
+    article    发表文章      /write-for-us、/contribute
+    directory  提交目录条目  /submit、/add-listing、/get-listed
+    product    发布产品      /submit-product、/launch
+    forum      论坛发帖      ucp.php?mode=register、/signup
+    profile    建个人资料    /register、/create-account
+
+**自建类**（在平台上创建自己的内容）必须看锚文本，因为 `/signup` 是所有站都有的：
+    blog       新建博客      "start your blog"、"create a blog"
+    page       新建网页      "create a page"、"build a website"
+    promo      新建宣传材料  "create a design"、"make a poster"
+
+**comment**（发表评论）无法从首页判定：评论区在具体文章页上。首页只能确认"这站有博客
+系统"，所以标记能力但不算找到入口。
 """
 
+import json
 import re
 from collections import Counter
 from urllib.parse import urljoin, urlsplit
@@ -22,8 +36,8 @@ from .parsers import normalize_url
 
 # ------------------------------------------------------------------ 论坛指纹
 
-# 论坛引擎的路径指纹。比 "community" 字样可靠：`developers.google.com/community` 是
-# 开发者社区入口，不是论坛；而 phpBB 的 ucp.php + viewtopic.php 组合几乎不会误判。
+# 论坛引擎的路径指纹。绝不在整页 HTML 里搜引擎名：`"mybb"` 会命中 Google 页面里的
+# base64 乱码（`oa3mybb+rs4`）和 BBB 的字段名（`ismybbbredesignenabled`）。
 FORUM_FINGERPRINTS = (
     {"ucp.php", "viewtopic.php"},          # phpBB
     {"memberlist.php", "viewforum.php"},   # phpBB
@@ -37,7 +51,7 @@ DISCOURSE_SEGMENTS = {"u", "t", "c"}
 # ------------------------------------------------------------------ 入口规则
 
 ENTRY_RULES = {
-    "guest_post": {
+    "article": {
         "path": re.compile(
             r"/(write-for-us|write_for_us|writeforus|write-for-me|guest-post|guest-posts|guestpost|"
             r"guest-blog|contribute|submissions?|submit-(a-)?guest-post|"
@@ -49,8 +63,9 @@ ENTRY_RULES = {
             r"submit (a |your )?guest post|become a (guest )?(author|contributor|blogger))",
             re.I,
         ),
+        "self_serve": False,
     },
-    "directory_listing": {
+    "directory": {
         "path": re.compile(
             r"/(submit|add-listing|add-site|add-a-site|submit-site|submit-a-site|submit-your-site|"
             r"suggest|add-your-(business|site|listing|company|startup|product|tool)|"
@@ -64,27 +79,105 @@ ENTRY_RULES = {
             r"|get (listed|a listing)",
             re.I,
         ),
+        "self_serve": False,
     },
-    "forum_post": {
+    "product": {
+        "path": re.compile(
+            r"/(submit-(a-)?(product|startup|app|tool)|launch|launchpad|new-product|"
+            r"submit|add-product)",
+            re.I,
+        ),
+        "anchor": re.compile(
+            r"(submit|launch|list)\s+(a\s+|your\s+)?(product|startup|app|tool|project|service)"
+            r"|launch your",
+            re.I,
+        ),
+        "self_serve": False,
+    },
+    "forum": {
         "path": re.compile(
             r"/(register|signup|sign-up|join|ucp\.php|member\.php|account/register|"
             r"user/register|members/register|create-account)",
             re.I,
         ),
         "anchor": re.compile(r"(register|sign ?up|join|create (an )?account)", re.I),
+        "self_serve": False,
     },
-    "profile_link": {
+    "profile": {
         "path": re.compile(
             r"/(register|signup|sign-up|join|create-account|create-an-account|"
             r"members/register|user/register|users/sign_up)",
             re.I,
         ),
-        # "Get Started" 太泛：99designs 的 /web/get-started 是"开始下单"，不是注册。
         "anchor": re.compile(r"(register|sign ?up|create (an )?account|join)", re.I),
+        "self_serve": False,
+    },
+    "blog": {
+        "path": re.compile(r"/(signup|sign-up|register|new|create|start|get-started)", re.I),
+        "anchor": re.compile(
+            r"(start (your |a )?(own )?blog|create (a |your )?blog|start writing|"
+            r"start (your )?site|begin (your )?blog)",
+            re.I,
+        ),
+        "self_serve": True,
+    },
+    "page": {
+        "path": re.compile(r"/(signup|sign-up|register|new|create|start|get-started|build)", re.I),
+        "anchor": re.compile(
+            r"create\s+(a\s+|your\s+|a\s+free\s+|your\s+free\s+)?(page|site|website|landing page)"
+            r"|build\s+(a\s+)?(website|site)|make\s+(a\s+)?(website|site)"
+            r"|start building|create your free",
+            re.I,
+        ),
+        "self_serve": True,
+    },
+    "promo": {
+        "path": re.compile(r"/(signup|sign-up|register|create|design|templates?|start)", re.I),
+        "anchor": re.compile(
+            r"create\s+(a\s+|your\s+|a\s+free\s+)?(design|poster|banner|flyer|presentation|graphic|video|logo)"
+            r"|start designing|make\s+(a\s+)?(poster|design)|design your",
+            re.I,
+        ),
+        "self_serve": True,
     },
 }
 
-# 营销/活动类注册，不是资源提交入口。
+# 已知平台的能力，直接判定。这些站的"入口"是产品自身的创建流程，通用规则抓不准。
+PLATFORM_CAPABILITIES = {
+    "medium.com": ["blog", "article"],
+    "wordpress.com": ["blog"],
+    "blogger.com": ["blog"],
+    "tumblr.com": ["blog"],
+    "substack.com": ["blog", "article"],
+    "ghost.org": ["blog"],
+    "wix.com": ["blog", "page"],
+    "weebly.com": ["blog", "page"],
+    "squarespace.com": ["blog", "page"],
+    "linktr.ee": ["page"],
+    "about.me": ["page", "profile"],
+    "notion.so": ["page"],
+    "notion.site": ["page"],
+    "sites.google.com": ["page"],
+    "carrd.co": ["page"],
+    "bio.link": ["page"],
+    "canva.com": ["promo"],
+    "slideshare.net": ["promo"],
+    "issuu.com": ["promo"],
+    "prezi.com": ["promo"],
+    "producthunt.com": ["product"],
+    "betalist.com": ["product", "directory"],
+    "alternativeto.net": ["product", "directory"],
+    "saashub.com": ["product", "directory"],
+    "crunchbase.com": ["product", "profile"],
+    "g2.com": ["profile"],
+    "stackoverflow.com": ["forum", "profile"],
+    "reddit.com": ["forum", "comment"],
+    "quora.com": ["forum", "comment"],
+    "dev.to": ["article", "comment", "profile"],
+    "hashnode.com": ["article", "blog"],
+}
+
+# 营销/活动类注册，不是内容创建入口。
 NOISE_ANCHOR = re.compile(
     r"(webinar|newsletter|subscribe|event|conference|podcast|demo|free trial|"
     r"download|whitepaper|ebook|course|log ?in|sign ?in|"
@@ -100,14 +193,6 @@ NOISE_PATH = re.compile(
 # 入口页应该短：文章页靠长 slug 或数字 ID 区分。
 LONG_ID = re.compile(r"^\d{4,}$")
 
-
-def _entry_shaped(path):
-    """入口路径的形态校验：段数不超过 3，且不含文章 ID。"""
-    parts = [p for p in path.split("/") if p]
-    if len(parts) > 3:
-        return False
-    return not any(LONG_ID.match(part) for part in parts)
-
 # 非机会站的性质特征。
 DOCS_SEGMENT = re.compile(r"^/(docs?|apis?|reference|documentation|developers?|guides?|sdk)$", re.I)
 EDITORIAL_SEGMENT = re.compile(
@@ -122,6 +207,29 @@ LISTING_SIGNAL = re.compile(
     r"submit (a )?(site|listing|business)|create (a )?listing)",
     re.I,
 )
+# 博客/评论系统特征：只能说明"可能有评论区"，入口在具体文章页。
+COMMENT_SIGNAL = re.compile(
+    r"(wp-comments|comment-form|comment_form|disqus|isso|utterances|giscus|"
+    r'id="respond"|leave a comment|post a comment)',
+    re.I,
+)
+
+# 结构上不提供外链入口的站点性质。只有这些才允许放弃资源。
+NO_OPPORTUNITY_KINDS = {"corporate", "docs", "platform"}
+
+# 主能力优先级：能发长文 > 能发产品 > 能提交目录 > 论坛 > 资料 > 自建。
+CAPABILITY_ORDER = ("article", "product", "directory", "forum", "profile", "blog", "page", "promo", "comment")
+
+# 内容投放类能力：文档站/企业站即使有注册入口，也只可能通过这些方式产生外链。
+CONTENT_CAPABILITIES = {"article", "directory", "product"}
+
+
+def _entry_shaped(path):
+    """入口路径的形态校验：段数不超过 3，且不含文章 ID。"""
+    parts = [p for p in path.split("/") if p]
+    if len(parts) > 3:
+        return False
+    return not any(LONG_ID.match(part) for part in parts)
 
 
 def _paths(soup, base_url):
@@ -146,12 +254,7 @@ def _segments(paths):
 
 
 def _is_forum(paths, soup):
-    """论坛判定。
-
-    绝不在整页 HTML 里做子串搜索：`"mybb"` 会命中 Google 页面里的 base64 乱码
-    （`oa3mybb+rs4`）和 BBB 的字段名（`ismybbbredesignenabled`），把商家页判成论坛。
-    只用 meta generator、明确的 DOM 标记和路径指纹。
-    """
+    """论坛判定。只用 meta generator、明确的 DOM 标记和路径指纹。"""
     generator = soup.find("meta", attrs={"name": "generator"})
     generator_text = (generator.get("content") or "").lower() if generator else ""
     if any(m in generator_text for m in ("phpbb", "xenforo", "vbulletin", "discourse", "bbpress", "mybb")):
@@ -164,7 +267,6 @@ def _is_forum(paths, soup):
         if fingerprint <= filenames:
             return True
 
-    # Discourse：/u/、/t/、/c/ 三种单字母路径同时成规模出现。
     segs = _segments(paths)
     if all(segs.get(s, 0) >= 3 for s in DISCOURSE_SEGMENTS):
         return True
@@ -178,6 +280,11 @@ def _score(anchor_text, path, rule):
         return 0
     path_hit = bool(rule["path"].search(path))
     anchor_hit = bool(rule["anchor"].search(anchor_text))
+    if rule.get("self_serve"):
+        # 自建类必须靠锚文本：`/signup` 是每个 SaaS 都有的，凭它不能断定能建博客。
+        if path_hit and anchor_hit:
+            return 3
+        return 2 if anchor_hit else 0
     if path_hit and anchor_hit:
         return 3
     if path_hit:
@@ -187,9 +294,9 @@ def _score(anchor_text, path, rule):
     return 0
 
 
-def find_entry(html, base_url, opportunity, soup=None):
-    """在页面链接里找指定机会类型的入口，返回 (url, score)。"""
-    rule = ENTRY_RULES.get(opportunity)
+def find_entry(html, base_url, capability, soup=None):
+    """在页面链接里找指定能力的入口，返回 (url, score)。"""
+    rule = ENTRY_RULES.get(capability)
     if not rule:
         return None, 0
     soup = soup or BeautifulSoup(html, "html.parser")
@@ -205,31 +312,24 @@ def find_entry(html, base_url, opportunity, soup=None):
     return best, best_score
 
 
-def _has_listing_signals(paths, lowered_html):
-    """注册入口是否意味着"能挂公开资料"，而不是普通的 SaaS 开户。"""
-    if LISTING_SIGNAL.search(lowered_html[:200_000]):
-        return True
-    segs = _segments(paths)
-    return any(segs.get(name, 0) >= 3 for name in ("ads", "classifieds", "listings", "directory"))
-
-
 def _classify_without_entry(paths, lowered_html, soup, category, hostname=""):
-    """没找到入口时，判断这站是不是根本没有外链机会。"""
+    """没找到入口时，判断这站是什么性质。"""
     total = len(paths) or 1
     segs = _segments(paths)
+
+    # 域名自述为文档站，优先于论坛判定：docs.appgoat.ai 上有 "Create a free account"
+    # 指向 dash.appgoat.ai，那是产品注册，不是这个站的外链机会。
+    if re.search(r"(^|\.)(developers?|docs?|api)\.", hostname or ""):
+        return "docs"
 
     if _is_forum(paths, soup):
         return "forum"
 
-    # 平台站先判：99designs 有 /categories 和 /blog，但真正的主体是 /designers 和
-    # /profiles，先判 editorial 会把它误标成媒体站。
+    # 平台站先判：99designs 有 /categories 和 /blog，但主体是 /designers 和 /profiles。
     if segs.get("profiles", 0) >= 5 or segs.get("designers", 0) >= 5 or segs.get("experts", 0) >= 5:
         return "platform"
 
-    # 域名或标题自述为开发者/文档门户（如 developers.google.com）。
     title_zone = lowered_html[:8000]
-    if re.search(r"(^|\.)(developers?|docs?|api)\.", hostname or ""):
-        return "docs"
     if re.search(r"(api reference|documentation|developer (portal|docs|center))", title_zone):
         return "docs"
     docs = sum(n for seg, n in segs.items() if DOCS_SEGMENT.match(f"/{seg}"))
@@ -237,8 +337,7 @@ def _classify_without_entry(paths, lowered_html, soup, category, hostname=""):
         return "docs"
 
     editorial = sum(n for seg, n in segs.items() if EDITORIAL_SEGMENT.match(f"/{seg}"))
-    # 文章页必须落在内容栏目下：企业站的 /medical-billing/、/revenue-cycle-management/
-    # 也是长 slug，只看 slug 长度会把医疗企业站误判成媒体站。
+    # 文章页必须落在内容栏目下：企业站的 /medical-billing/ 也是长 slug。
     article_slugs = sum(
         1
         for p in paths
@@ -259,39 +358,140 @@ def _classify_without_entry(paths, lowered_html, soup, category, hostname=""):
     return "unknown"
 
 
-def discover(html, base_url, category=""):
-    """返回 (site_kind, opportunity, entry_url, score)。
+def _has_listing_signals(paths, lowered_html=""):
+    """注册入口是否意味着"能挂公开资料"，而不是普通的 SaaS 开户。"""
+    if lowered_html and LISTING_SIGNAL.search(lowered_html[:200_000]):
+        return True
+    segs = _segments(paths)
+    return any(segs.get(name, 0) >= 3 for name in ("ads", "classifieds", "listings", "directory"))
 
-    先按机会类型的优先级找入口；找到就据入口反推站点性质。找不到再判断是否属于
-    文档站/企业站/平台站这类本来就没有外链机会的站点。
-    """
+
+def _kind_for(capability, paths, soup):
+    if capability == "article":
+        return "editorial"
+    if capability in {"product", "directory"}:
+        return "directory"
+    if capability == "forum":
+        return "forum"
+    if capability in {"blog", "page", "promo"}:
+        return "platform"
+    if capability == "comment":
+        return "editorial"
+    if _is_forum(paths, soup):
+        return "forum"
+    return "profile_site"
+
+
+def discover(html, base_url, category=""):
+    """返回 (site_kind, primary_capability, entry_url, score, capabilities)。"""
     soup = BeautifulSoup(html, "html.parser")
     paths = _paths(soup, base_url)
     lowered = html[:400_000].lower()
+    hostname = (urlsplit(base_url).hostname or "").removeprefix("www.")
 
-    # 论坛先判：论坛的"入口"是注册页，与目录/博客的提交页语义不同。
-    # 非论坛站绝不能走 forum_post：`/signup` 是所有 SaaS 都有的通用注册路径，
-    # 否则 buffer.com 这类工具站会被判成论坛。
-    forum = _is_forum(paths, soup)
-    order = ("forum_post", "profile_link") if forum else ("guest_post", "directory_listing", "profile_link")
+    kind_hint = _classify_without_entry(paths, lowered, soup, category, hostname)
 
-    for opportunity in order:
-        entry, score = find_entry(html, base_url, opportunity, soup=soup)
+    found = {}
+    for capability in ENTRY_RULES:
+        # 论坛发帖的前提是"这站是论坛"。`/signup` 是通用注册路径，不能凭它给 forum 能力，
+        # 否则每个 SaaS 都会被判成论坛。
+        if capability == "forum" and not _is_forum(paths, soup):
+            continue
+        entry, score = find_entry(html, base_url, capability, soup=soup)
         if entry and score >= 2:
-            if opportunity == "guest_post":
-                kind = "editorial"
-            elif opportunity == "directory_listing":
-                kind = "directory"
-            elif opportunity == "forum_post":
-                kind = "forum"
-            else:
-                # 注册入口只有在站点本身是"可公开挂资料"的类型时才算机会；
-                # 普通 SaaS 的 /signup 注册后没有外链价值。
-                kind = "profile_site" if _has_listing_signals(paths, lowered) else "platform"
-                if kind == "platform":
-                    return kind, "none", None, 0
-            return kind, opportunity, entry, score
+            found[capability] = (entry, score)
 
-    return _classify_without_entry(
-        paths, lowered, soup, category, urlsplit(base_url).hostname or ""
-    ), "none", None, 0
+    # 评论区在具体文章页上，首页只能确认"这站有评论系统"。
+    if COMMENT_SIGNAL.search(lowered):
+        found.setdefault("comment", (None, 0))
+
+    if found:
+        # 文档站/企业站的注册是产品开户，不是外链机会。这类站只接受内容投放类能力，
+        # 否则 docs.appgoat.ai 会因为一个指向 dash 子域的 "Create a free account" 被判成
+        # 有 profile 入口。
+        if kind_hint in NO_OPPORTUNITY_KINDS:
+            found = {name: value for name, value in found.items() if name in CONTENT_CAPABILITIES}
+        if found:
+            # 先按证据强度排序，同分再按能力价值排序。"Start your blog" 指向 /signup 时，
+            # blog 得 3 分（路径+锚文本），profile 只有 2 分（仅路径），blog 才是主能力。
+            ranked = sorted(
+                found.items(),
+                key=lambda item: (-item[1][1], CAPABILITY_ORDER.index(item[0])),
+            )
+            capability, (entry, score) = ranked[0]
+            ordered = [name for name, _ in ranked]
+            return _kind_for(capability, paths, soup), capability, entry, score, ordered
+
+    # 入口没找到才查平台白名单：这些站的创建流程在登录后，通用规则抓不到。
+    # 反过来做会覆盖掉能抓准的站（betalist 的 /submit 本来能直接找到）。
+    platform_caps = list(PLATFORM_CAPABILITIES.get(hostname, []))
+    if platform_caps:
+        return "platform", platform_caps[0], None, 0, platform_caps
+
+    return kind_hint, "none", None, 0, []
+
+
+def analyze(html, base_url, category=""):
+    """产出可直接落库的分析结论。
+
+    关键区分：
+    - `no_entry`：站点性质决定它没有外链入口（文档站/企业站/平台商家页）→ 可以放弃
+    - `not_found`：站点可能有入口，只是首页没找到 → 保留，待深挖 footer/子页
+    把后者当放弃会误杀真正有入口的站。
+    """
+    kind, capability, entry, score, capabilities = discover(html, base_url, category)
+    encoded = json.dumps(capabilities, ensure_ascii=False) if capabilities else None
+
+    if entry:
+        return {
+            "site_kind": kind,
+            "opportunity": capability,
+            "capabilities": encoded,
+            "entry_status": "found",
+            "entry_reason": f"{kind} 首页发现 {capability} 入口（路径+锚文本匹配，score={score}）",
+            "submission_url": entry,
+            "status": "active",
+        }
+    if capabilities:
+        # 有能力但入口不在首页（comment 需要具体文章页、平台的创建流程在登录后）。
+        return {
+            "site_kind": kind,
+            "opportunity": capability,
+            "capabilities": encoded,
+            "entry_status": "not_found",
+            "entry_reason": f"{kind} 具备 {'/'.join(capabilities)} 能力，入口不在首页，保留待深挖",
+            "submission_url": None,
+            "status": "initial",
+        }
+    if kind in NO_OPPORTUNITY_KINDS:
+        return {
+            "site_kind": kind,
+            "opportunity": "none",
+            "capabilities": None,
+            "entry_status": "no_entry",
+            "entry_reason": f"站点性质为 {kind}，结构上不提供外链入口",
+            "submission_url": None,
+            "status": "dropped",
+        }
+    return {
+        "site_kind": kind,
+        "opportunity": "none",
+        "capabilities": None,
+        "entry_status": "not_found",
+        "entry_reason": f"站点性质为 {kind}，首页未见入口；入口可能在 footer/子页，保留待深挖",
+        "submission_url": None,
+        "status": "initial",
+    }
+
+
+def blocked(reason):
+    """抓取失败时的结论：既不是"没有入口"，也不是"没找到"，必须保留待重试。"""
+    return {
+        "site_kind": None,
+        "opportunity": None,
+        "capabilities": None,
+        "entry_status": "blocked",
+        "entry_reason": f"抓取失败：{reason}",
+        "submission_url": None,
+        "status": "initial",
+    }

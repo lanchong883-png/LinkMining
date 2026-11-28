@@ -7,15 +7,29 @@ import sys
 import time
 import tomllib
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 from openpyxl import Workbook
 
+from . import entries as entry_rules
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
-from .parsers import ALIASES, VERSION, infer_category, map_record, normalize_url, pack, parse, stable
+from .parsers import (
+    ALIASES,
+    VERSION,
+    infer_category,
+    map_record,
+    normalize_url,
+    pack,
+    parse,
+    stable,
+)
+from .parsers import (
+    text as decode_text,
+)
 
 
 class WorkerError(Exception):
@@ -414,6 +428,61 @@ def export(worker, filters, output, kind):
         workbook.save(output)
 
 
+def analyze_entries(worker, limit, category=None, retry_blocked=False, dry_run=False,
+                    delay=1.0, timeout=8, workers=4):
+    """抓首页判定提交入口，结果批量写回。
+
+    只有 `no_entry`（站点性质决定没有入口）才会把资源置为 dropped。抓取失败记 `blocked`、
+    首页没找到记 `not_found`，两者都保留待重试/深挖——把这两种当放弃会误杀站点。
+
+    并发只提高不同站点之间的吞吐；同一站点的请求间隔仍由 `set_request_delay` 保证。
+    """
+    # 同一个站可能有多条资源（marketingtoolslist.com 有 44 条），必须限速。
+    set_request_delay(delay)
+    filters = {"category": category} if category else {}
+    statuses = ["pending"] + (["blocked"] if retry_blocked else [])
+    queue = []
+    for status in statuses:
+        for row in rows(worker, {**filters, "entry_status": status}):
+            queue.append(row)
+            if len(queue) >= limit:
+                break
+        if len(queue) >= limit:
+            break
+
+    def probe(row):
+        url = row["website_url"]
+        try:
+            page = fetch(url, robots=True, timeout=timeout)
+            return row, entry_rules.analyze(decode_text(page.body), page.url or url, row["category"])
+        except CollectionError as error:
+            return row, entry_rules.blocked(str(error))
+        except (OSError, UnicodeError) as error:
+            return row, entry_rules.blocked(type(error).__name__)
+
+    summary = {"queued": len(queue), "checked": 0, "found": 0, "no_entry": 0, "not_found": 0, "blocked": 0}
+    batch = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for row, verdict in pool.map(probe, queue):
+            verdict["id"] = row["id"]
+            summary["checked"] += 1
+            summary[verdict["entry_status"]] = summary.get(verdict["entry_status"], 0) + 1
+            batch.append(verdict)
+            print(
+                f"[{summary['checked']}/{len(queue)}] {row['hostname']:<38} "
+                f"{verdict['entry_status']:<10} {verdict.get('capabilities') or '-'}",
+                file=sys.stderr,
+            )
+            if len(batch) >= 20:
+                if not dry_run:
+                    worker.request("POST", "/resources/analysis", json={"items": batch})
+                batch = []
+    if batch and not dry_run:
+        worker.request("POST", "/resources/analysis", json={"items": batch})
+    summary["written"] = 0 if dry_run else summary["checked"]
+    return summary
+
+
 def parser():
     root = argparse.ArgumentParser(prog="linkmining")
     root.add_argument("--worker-url", default=os.environ.get("LINKMINING_WORKER_URL", "http://127.0.0.1:8787"))
@@ -430,6 +499,14 @@ def parser():
     for name in ("resume", "status", "report"):
         sub.add_parser(name).add_argument("--run-id", required=True)
     sub.add_parser("query")
+    analyzing = sub.add_parser("analyze-entries")
+    analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
+    analyzing.add_argument("--category", help="只分析指定分类")
+    analyzing.add_argument("--retry-blocked", action="store_true", help="重试之前抓取失败的资源")
+    analyzing.add_argument("--dry-run", action="store_true", help="只分析不写回")
+    analyzing.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
+    analyzing.add_argument("--timeout", type=float, default=8.0, help="单站抓取超时（秒）")
+    analyzing.add_argument("--workers", type=int, default=4, help="并发抓取的站点数")
     exporting = sub.add_parser("export")
     exporting.add_argument("--format", choices=["csv", "xlsx"], required=True)
     exporting.add_argument("--output", type=Path, required=True)
@@ -477,6 +554,11 @@ def main():
                 response = work(worker, providers, run)
             elif args.command == "resume":
                 response = work(worker, providers, args.run_id)
+            elif args.command == "analyze-entries":
+                response = analyze_entries(
+                    worker, args.limit, args.category, args.retry_blocked, args.dry_run,
+                    args.delay, args.timeout, args.workers,
+                )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")
             else:
