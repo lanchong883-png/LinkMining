@@ -13,6 +13,7 @@ import httpx
 from openpyxl import Workbook, load_workbook
 
 import linkmining.downloads as downloads
+import linkmining.entries as entries
 from linkmining import cli
 from linkmining.collectors import SearchProviders
 from linkmining.downloads import (
@@ -256,6 +257,132 @@ class ParsingTest(unittest.TestCase):
         body = b"# List\n\n- [Sites](https://files-site.com/sites.csv)\n- [Site](https://example.com)\n"
         _, related = parse(body, "markdown", "https://source.example/README.md")
         self.assertEqual(related, ["https://files-site.com/sites.csv"])
+
+
+class EntryDiscoveryTest(unittest.TestCase):
+    """站点性质判定与提交入口发现。
+
+    判定顺序是"先找入口，再定性质"。性质不能来自发现它的查询：从 "guest post sites list"
+    里找到的医疗企业站并不接受投稿。
+    """
+
+    def test_directory_entry_is_found(self):
+        html = """
+        <html><body>
+          <a href="/startups/alpha">Alpha</a>
+          <a href="/startups/beta">Beta</a>
+          <a href="/submit">Submit Startup</a>
+          <a href="/newsletter">Newsletter</a>
+        </body></html>
+        """
+        kind, opportunity, entry, score = entries.discover(html, "https://betalist.com/")
+        self.assertEqual(kind, "directory")
+        self.assertEqual(opportunity, "directory_listing")
+        self.assertEqual(entry, "https://betalist.com/submit")
+        self.assertEqual(score, 3)
+
+    def test_guest_post_entry_is_found(self):
+        html = """
+        <html><body>
+          <a href="/blog/write-for-us/">Write for us</a>
+          <a href="/about">About</a>
+        </body></html>
+        """
+        kind, opportunity, entry, _ = entries.discover(html, "https://acodez.in/")
+        self.assertEqual(kind, "editorial")
+        self.assertEqual(opportunity, "guest_post")
+        self.assertEqual(entry, "https://acodez.in/blog/write-for-us/")
+
+    def test_article_headline_is_not_an_entry(self):
+        """`/submit-website-chatgpt/596785/` 是文章，不是提交入口。"""
+        html = """
+        <html><body>
+          <a href="/submit-website-chatgpt/596785/">How to Submit Your Website to ChatGPT</a>
+          <a href="/category/seo">SEO</a>
+        </body></html>
+        """
+        _, opportunity, entry, _ = entries.discover(html, "https://www.searchenginejournal.com/")
+        self.assertIsNone(entry)
+        self.assertEqual(opportunity, "none")
+
+    def test_phpbb_forum_is_detected_by_path_fingerprint(self):
+        html = """
+        <html><body>
+          <a href="/ucp.php?mode=register">Register</a>
+          <a href="/viewtopic.php?t=1">Topic</a>
+          <a href="/viewforum.php?f=1">Forum</a>
+          <a href="/memberlist.php">Members</a>
+        </body></html>
+        """
+        kind, opportunity, entry, _ = entries.discover(html, "https://forums.gentoo.org/")
+        self.assertEqual(kind, "forum")
+        self.assertEqual(opportunity, "forum_post")
+        self.assertIn("/ucp.php", entry)
+
+    def test_discourse_forum_is_detected_by_single_letter_segments(self):
+        html = """
+        <html><body>
+          <a href="/u/alice">alice</a><a href="/u/bob">bob</a><a href="/u/carol">carol</a>
+          <a href="/t/topic-one/1">one</a><a href="/t/topic-two/2">two</a><a href="/t/topic-three/3">three</a>
+          <a href="/c/general">g1</a><a href="/c/news">g2</a><a href="/c/meta">g3</a>
+        </body></html>
+        """
+        kind, _, _, _ = entries.discover(html, "https://community.example-forum.com/")
+        self.assertEqual(kind, "forum")
+
+    def test_saas_signup_is_not_a_forum(self):
+        """`/signup` 是所有 SaaS 都有的，非论坛站不能走 forum_post。"""
+        html = """
+        <html><body>
+          <a href="https://login.buffer.com/signup">Sign up</a>
+          <a href="/pricing">Pricing</a>
+          <a href="/integrations/slack">Slack</a>
+          <a href="/features/analytics">Analytics</a>
+        </body></html>
+        """
+        kind, opportunity, entry, _ = entries.discover(html, "https://buffer.com/")
+        self.assertNotEqual(kind, "forum")
+        self.assertEqual(opportunity, "none")
+        self.assertIsNone(entry)
+
+    def test_classified_site_signup_counts_as_profile_opportunity(self):
+        html = """
+        <html><body>
+          <a href="/register">Register</a>
+          <a href="/ads/electronics">Electronics</a>
+          <a href="/ads/furniture">Furniture</a>
+          <a href="/ads/jobs">Jobs</a>
+          <p>Post an ad for free and reach local buyers.</p>
+        </body></html>
+        """
+        kind, opportunity, entry, _ = entries.discover(html, "https://freeadstime.org/")
+        self.assertEqual(kind, "profile_site")
+        self.assertEqual(opportunity, "profile_link")
+        self.assertEqual(entry, "https://freeadstime.org/register")
+
+    def test_corporate_site_has_no_opportunity(self):
+        html = """
+        <html><body>
+          <a href="/about/">About</a>
+          <a href="/services/medical-billing/">Medical Billing</a>
+          <a href="/services/revenue-cycle-management/">Revenue Cycle</a>
+          <a href="/contact-us/">Contact</a>
+        </body></html>
+        """
+        kind, opportunity, entry, _ = entries.discover(html, "https://a1caresolutions.com/")
+        self.assertIn(kind, {"corporate", "unknown"})
+        self.assertEqual(opportunity, "none")
+        self.assertIsNone(entry)
+
+    def test_webinar_registration_is_not_an_entry(self):
+        html = """
+        <html><body>
+          <a href="/webinar-lp-2027-local-search/">Register Now</a>
+          <a href="/newsletter-sign-up/">Subscribe</a>
+        </body></html>
+        """
+        _, opportunity, entry, _ = entries.discover(html, "https://www.searchenginejournal.com/")
+        self.assertIsNone(entry)
 
 
 @unittest.skipUnless(os.environ.get("LINKMINING_TEST_URL"), "requires local Wrangler")

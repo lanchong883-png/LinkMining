@@ -25,6 +25,7 @@
 | `src/linkmining/collectors.py` | GitHub 网页搜索与文件枚举、SerpAPI 与 GitHub API（可选） | `github_api` 控制走 API 还是网页 |
 | `src/linkmining/downloads.py` | 受限下载、SSRF 防护、节流、robots.txt | 见第 5 节安全设计 |
 | `src/linkmining/parsers.py` | 五种格式解析、URL 归一化、字段映射、分类推断 | |
+| `src/linkmining/entries.py` | 站点性质判定、按性质发现提交入口 | 尚未接入采集流程，见 [入口发现分析](entry-discovery.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 260 行 |
 | `worker/migrations/` | D1 迁移 | `check_batch_progress` 触发器是幂等关键 |
 | `config/queries.toml` | 查询、分页、页面相关性阈值、请求间隔、`github_api` | 30 组 Google + 20 组 GitHub |
@@ -126,7 +127,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 ## 6. 已知技术债
 
-- **提交入口未识别**：`submission_url` 100% 为空，63.3% 的资源只到域名根。这是 Phase 1 与 Phase 2 之间最大的功能缺口，不是解析 bug。
+- **提交入口尚未入库**：`submission_url` 仍为 100% 空，63.3% 的资源只到域名根。原因已查清并写成 [entry-discovery.md](entry-discovery.md)：主因不是"入口藏得深"，而是**多数资源本身不是外链机会**（工具站、企业站、平台商家页）。已实现 `entries.py` 做站点性质判定与差异化入口发现，26 个真实站抽样命中 15.4%、零假阳性，但**还没接进采集流程**（缺 DB 迁移与批量抓取命令）。
 - **设计文档与实现仍有轻微漂移**：`system-design.md` 已加"实现对照"说明，但 `runs` 的统计列、`domains` 的首次/最近出现时间仍未落地。
 - **声明粒度偏粗**：`resource_sources.claims` 是一整块 JSON，冲突声明的时间只能通过 `assets.observed_at` 间接推导，不能直接按声明查询。
 - **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 6 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
@@ -139,11 +140,12 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 ## 7. 下一步优先级
 
 1. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——目前唯一未验收的里程碑。
-2. **提交入口识别（Phase 2 起点）**：把 63.3% 的根域名资源补上具体提交页，这是当前数据可用性的最大瓶颈。
-3. **继续扩大真实样本**：换 20 组以上查询跑两轮，重点看 `backlink list`（占 54.7%）这类大类的精度，必要时分渠道调阈值。
-4. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
-5. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
-6. **加 mypy**，把类型检查补到 Python 侧。
+2. **把入口发现接入流程**：`entries.py` 已能用，缺的是 `resources` 表加 `site_kind`/`opportunity`/`entry_checked_at` 字段、`PATCH /v1/resources/{id}` 接口和限速的批量抓取命令。全量 7801 站约 3 小时，需分批可恢复。
+3. **拆分 `backlink list`（54.7%）**：这个大类混了"索引页"和"被索引的站"，前者该继续挖，后者该做入口发现。不拆开这个大类永远说不清。
+4. **继续扩大真实样本**：换 20 组以上查询跑两轮，重点看 `backlink list` 的精度。
+5. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
+6. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
+7. **加 mypy**，把类型检查补到 Python 侧。
 
 ## 8. 踩过的坑
 
@@ -156,4 +158,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - **环境有 `HTTP_PROXY` 时，httpx 会把 `127.0.0.1` 也发给代理**，表现为集成测试 `worker_transport_failure`。Worker 调用要单独用 `trust_env=False` 的 client，外部抓取才走代理。
 - **`.example` 不能当测试里的"真实站点"**：加了占位域名拦截后，所有用 `*.example` 当 website 的用例全部失败。测试数据要用 `listing-site.com` 这类非保留域名。
 - **改 `map_record` 的返回结构会连带改资源身份**：`identifier` 一改，旧库里的资源全部对不上，必须重放。重放时 `low_host_diversity_page` 这类"解析阶段判定"的 issue 无法从 `records.original` 重算，要沿用原值，否则会把 224 条页面相关性隔离静默放行。
+- **绝不在整页 HTML 里做引擎子串搜索**：判断论坛时搜 `"mybb"`，会命中 Google 页面的 base64 乱码 `oa3mybb+rs4` 和 BBB 的字段名 `ismybbbredesignenabled`，把商家页全判成论坛。只用 meta generator、明确的 DOM 标记和路径指纹。
+- **"先判性质再找入口"会两头落空**：企业站带博客会被判成媒体站，平台站带社区会被判成论坛。正确顺序是先找入口，再据入口反推性质。
+- **`/signup` 不能当作论坛特征**：所有 SaaS 都有，非论坛站绝不能尝试 `forum_post`。
 - `npm --prefix worker run dev` 的输出被管道缓冲，别等日志，直接探 `http://127.0.0.1:8787/v1/health`（无 token 返 401 即为就绪）。
