@@ -481,6 +481,57 @@ def _kind_for(capability, paths, soup):
     return "profile_site"
 
 
+# 深挖：首页没有入口时，这些路径的页面最可能藏着投稿/提交入口。
+# 只用来挑选二次抓取的目标，最终仍要靠入口页自己的表单或语义确认。
+CRAWL_PATH = re.compile(
+    r"/(contact|contact-us|about|about-us|write-for-us|write_for_us|contribute|"
+    r"submit|submission|submissions|advertise|advertising|guest-post|guest-posts|"
+    r"partner|partners|resources?|links?|directory|community|press|media-kit|"
+    r"add-listing|get-listed|list-your)",
+    re.I,
+)
+
+
+def crawl_targets(html, base_url, limit=4):
+    """首页找不到入口时，挑几个最值得二次抓取的子页。
+
+    投稿入口几乎都挂在页脚，所以 footer 里的链接优先；不够再从全页导航补。
+    正文里的 "write for us" 多半是文章标题，靠 `_entry_shaped` 和内容区禁区过滤。
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    page_host = (urlsplit(base_url).hostname or "").removeprefix("www.")
+
+    def collect(zones):
+        picked = []
+        for zone in zones:
+            for anchor in zone.find_all("a", href=True):
+                target = normalize_url(urljoin(base_url, anchor["href"].strip()))
+                if not target:
+                    continue
+                parsed = urlsplit(target)
+                host = (parsed.hostname or "").removeprefix("www.")
+                if not _same_site(host, page_host):
+                    continue
+                path = parsed.path or "/"
+                if path == "/" or FILE_PATH.search(path):
+                    continue
+                if not CRAWL_PATH.search(path) or not _entry_shaped(path):
+                    continue
+                if ARTICLE_PATH_DENY.search(path) and not ARTICLE_STRONG.search(path):
+                    continue
+                picked.append(target)
+        return picked
+
+    footer = soup.find_all("footer") + soup.find_all(attrs={"role": "contentinfo"})
+    targets = []
+    for target in collect(footer) + collect([soup]):
+        if target not in targets:
+            targets.append(target)
+        if len(targets) >= limit:
+            break
+    return targets
+
+
 def discover(html, base_url, category=""):
     """返回 (site_kind, primary_capability, entry_url, score, capabilities)。"""
     soup = BeautifulSoup(html, "html.parser")

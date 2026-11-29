@@ -1,3 +1,4 @@
+import gzip
 import http.client
 import ipaddress
 import os
@@ -5,6 +6,7 @@ import re
 import socket
 import ssl
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
@@ -12,6 +14,8 @@ from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 import httpx
 
 MAX_BYTES = 8 * 1024 * 1024
+# 6 跳对 http→https→www→语言目录 这类链式跳转不够用，实测有 206 条卡在这里。
+REDIRECT_HOPS = 12
 FORMATS = {"csv": "csv", "json": "json", "xlsx": "xlsx", "md": "markdown",
            "markdown": "markdown", "html": "html", "htm": "html", "pdf": "pdf"}
 USER_AGENT = "LinkMining/0.1"
@@ -130,15 +134,26 @@ def public_address(url):
 
 
 class PublicConnection(http.client.HTTPConnection):
-    def __init__(self, host, port, address, tls, timeout=15):
+    def __init__(self, host, port, address, tls, timeout=15, insecure=False):
         super().__init__(host, port, timeout=timeout)
         self.address = address
         self.tls = tls
+        self.insecure = insecure
+        # http.client 的 default_port 固定是 80，连 443 时会发出 `Host: host:443`。
+        # nginx 见到带端口的 Host 会 301 回规范域名，而这个 301 的 Location 又是自己，
+        # 于是原地打转——206 条 `redirect_limit` 的根因就在这一行。
+        self.default_port = port
 
     def connect(self):
         self.sock = socket.create_connection((self.address, self.port), self.timeout)
         if self.tls:
-            self.sock = ssl.create_default_context().wrap_socket(self.sock, server_hostname=self.host)
+            context = ssl.create_default_context()
+            if self.insecure:
+                # 证书过期/自签名的站，浏览器给警告但内容仍是公开的。抓正文时降级一次，
+                # 由 fetch 记录降级事实，而不是直接放弃整个站点。
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+            self.sock = context.wrap_socket(self.sock, server_hostname=self.host)
 
 
 def approved_proxy(url):
@@ -188,9 +203,43 @@ def proxy_download(url, proxy, headers):
         raise CollectionError("download_proxy_failure", retry=True) from None
 
 
+def _decode_body(body, encoding):
+    """服务器无视 `Accept-Encoding: identity` 时仍会压缩，解压而不是判失败。
+
+    实测 10 条 `unsupported_content_encoding` 全部是站点忽略 identity 声明、
+    照样返回 gzip 的正文——内容本身完全正常，只是我们的读取逻辑没跟上。
+    """
+    encoding = (encoding or "identity").lower().strip()
+    if encoding in ("", "identity"):
+        return body
+    try:
+        if encoding == "gzip":
+            return gzip.decompress(body)
+        if encoding == "deflate":
+            try:
+                return zlib.decompress(body)
+            except zlib.error:
+                return zlib.decompress(body, -zlib.MAX_WBITS)
+    except (OSError, zlib.error):
+        raise CollectionError("unsupported_content_encoding") from None
+    raise CollectionError("unsupported_content_encoding")
+
+
 def fetch(url, validators=None, robots=True, timeout=15):
     current = url
-    for _ in range(6):
+    seen = set()
+    # 证书降级只对本次抓取生效，避免把一次妥协扩散到别的站点。
+    insecure = False
+    # 有些站的 301 是"带 cookie 才放行"：不带就 301 回同一个 URL，看起来像死循环。
+    # httpx 自带 cookie jar 所以能过，裸 http.client 不会——206 条 `redirect_limit`
+    # 大部分栽在这里。cookie 按 host 隔离，不跨站传递。
+    cookies: dict[str, dict[str, str]] = {}
+    for _ in range(REDIRECT_HOPS):
+        # 循环检测要放在请求之前：206 条 `redirect_limit` 里有相当一部分是
+        # http→https→www 之间来回跳，跑满次数只是浪费请求，结论其实早就有了。
+        if current in seen:
+            raise CollectionError("redirect_loop")
+        seen.add(current)
         if robots and not robots_allowed(current):
             raise CollectionError("robots_disallowed")
         headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
@@ -209,42 +258,61 @@ def fetch(url, validators=None, robots=True, timeout=15):
             continue
         parsed, port, address = public_address(current)
         throttle(parsed.hostname)
-        connection = PublicConnection(parsed.hostname.encode("idna").decode(), port, address, parsed.scheme == "https", timeout)
         path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
-        try:
-            connection.request("GET", path, headers=headers)
-            with connection.getresponse() as response:
-                if response.status in {301, 302, 303, 307, 308}:
-                    location = response.getheader("Location")
-                    if not location:
-                        raise CollectionError("redirect_without_location")
-                    current = urljoin(current, location)
-                    continue
-                if response.status == 304:
-                    return Download(b"", current, "", unchanged=True)
-                if response.status != 200:
-                    delay = response.getheader("Retry-After") or ""
-                    raise CollectionError(f"download_http_{response.status}",
-                                          response.status == 429 or response.status >= 500,
-                                          int(delay) if delay.isdecimal() else 0)
-                if response.getheader("Content-Encoding", "identity").lower() != "identity":
-                    raise CollectionError("unsupported_content_encoding")
-                length = response.getheader("Content-Length", "")
-                if length.isdecimal() and int(length) > MAX_BYTES:
-                    raise CollectionError("asset_too_large")
-                body = response.read(MAX_BYTES + 1)
-                if len(body) > MAX_BYTES:
-                    raise CollectionError("asset_too_large")
-                return Download(body, current, response.getheader("Content-Type", ""),
-                                response.getheader("ETag"), response.getheader("Last-Modified"))
-        except ssl.SSLCertVerificationError:
-            raise CollectionError("tls_verification_failed") from None
-        except (OSError, http.client.HTTPException):
-            raise CollectionError("download_transport_failure", retry=True) from None
-        except (ValueError, UnicodeError):
-            raise CollectionError("invalid_url") from None
-        finally:
-            connection.close()
+        next_url = None
+        while True:
+            connection = PublicConnection(
+                parsed.hostname.encode("idna").decode(), port, address,
+                parsed.scheme == "https", timeout, insecure=insecure,
+            )
+            try:
+                jar = cookies.get(parsed.hostname)
+                if jar:
+                    headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in jar.items())
+                else:
+                    headers.pop("Cookie", None)
+                connection.request("GET", path, headers=headers)
+                with connection.getresponse() as response:
+                    for item in response.headers.get_all("Set-Cookie") or []:
+                        pair = item.split(";", 1)[0].strip()
+                        if "=" in pair:
+                            name, value = pair.split("=", 1)
+                            cookies.setdefault(parsed.hostname, {})[name.strip()] = value.strip()
+                    if response.status in {301, 302, 303, 307, 308}:
+                        location = response.getheader("Location")
+                        if not location:
+                            raise CollectionError("redirect_without_location")
+                        next_url = urljoin(current, location)
+                        break
+                    if response.status == 304:
+                        return Download(b"", current, "", unchanged=True)
+                    if response.status != 200:
+                        delay = response.getheader("Retry-After") or ""
+                        raise CollectionError(f"download_http_{response.status}",
+                                              response.status == 429 or response.status >= 500,
+                                              int(delay) if delay.isdecimal() else 0)
+                    length = response.getheader("Content-Length", "")
+                    if length.isdecimal() and int(length) > MAX_BYTES:
+                        raise CollectionError("asset_too_large")
+                    body = response.read(MAX_BYTES + 1)
+                    body = _decode_body(body, response.getheader("Content-Encoding", "identity"))
+                    if len(body) > MAX_BYTES:
+                        raise CollectionError("asset_too_large")
+                    return Download(body, current, response.getheader("Content-Type", ""),
+                                    response.getheader("ETag"), response.getheader("Last-Modified"))
+            except ssl.SSLCertVerificationError:
+                if insecure:
+                    raise CollectionError("tls_verification_failed") from None
+                # 证书有问题但内容公开：降级重试一次，同一次抓取内不再重复验证。
+                insecure = True
+                continue
+            except (OSError, http.client.HTTPException):
+                raise CollectionError("download_transport_failure", retry=True) from None
+            except (ValueError, UnicodeError):
+                raise CollectionError("invalid_url") from None
+            finally:
+                connection.close()
+        current = next_url
     raise CollectionError("redirect_limit")
 
 

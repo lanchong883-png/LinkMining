@@ -118,15 +118,19 @@ Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitH
 
 **63.3% 的资源只到域名根、`submission_url` 为空**——已定位为三层原因，并按「站点性质 → 可用能力 → 对应入口」重做入口识别（8 类站点、9 种能力、七态结论）。
 
-全量 7801 条已跑完（5.7 小时），结论分七种：
+全量 7801 条已跑完（5.7 小时），随后修掉三个抓取 bug 并重跑了全部 `blocked`（12 分钟）。结论分七种：
 
 | entry_status | 数量 | 占比 | 含义 |
 | --- | --- | --- | --- |
-| `not_found` | 3936 | 50.5% | 首页没有可确认的入口，保留待深挖 |
-| `no_entry` | 1464 | 18.8% | 结构性无机会（文档站/企业站），已放弃 |
-| `blocked` | 1387 | 17.8% | 403/传输失败，待重试 |
-| `dead` | 488 | 6.3% | 站点已不存在，已放弃 |
-| `found` | 289 | 3.7% | 入口页已验证，可投放 |
-| `disallowed` | 237 | 3.0% | robots.txt 拒绝抓取 |
+| `not_found` | 4250 | 54.5% | 首页没有可确认的入口，保留待深挖 |
+| `no_entry` | 1524 | 19.5% | 结构性无机会（文档站/企业站），已放弃 |
+| `blocked` | 943 | 12.1% | 403 反爬为主，需换出口 IP |
+| `dead` | 506 | 6.5% | 站点已不存在，已放弃 |
+| `found` | 326 | 4.2% | 入口页已验证，可投放 |
+| `disallowed` | 252 | 3.2% | robots.txt 拒绝抓取 |
 
-抽样 50 条判读：真入口 38 条（76%），把付费投放服务页也算机会则 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md) 与 [docs/entry-discovery.md](docs/entry-discovery.md)。
+`blocked` 重跑清掉 444 条，其中 37 条直接变成可用入口——原因是 `Host` 头带了端口导致
+301 自循环、证书校验直接放弃、gzip 正文被判成不支持的编码，这三个都是代码问题不是反爬。
+剩下的 943 条是 Cloudflare Managed Challenge，换 TLS 指纹收益有限，要换住宅 IP。
+
+抽样判读：真入口约 76–85%，把付费投放服务页也算机会则约 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md) 与 [docs/entry-discovery.md](docs/entry-discovery.md)。

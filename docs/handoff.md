@@ -15,7 +15,7 @@
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
-**当前最大风险**：远端 Cloudflare 部署（A9）完全没做；其次是入口分析的召回——全量跑完后 `found` 只有 289 条（3.7%），`not_found` 3936 条（50.5%）说明入口大多不在首页。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
+**当前最大风险**：远端 Cloudflare 部署（A9）完全没做；其次是入口分析的召回——全量跑完并重跑 blocked 后 `found` 只有 326 条（4.2%），`not_found` 4250 条（54.5%）说明入口大多不在首页。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
 
 ## 2. 代码地图
 
@@ -85,7 +85,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 **仍然存在的精度差距**（不是解析错误，是范围未做）：
 
-- **63.3% 的资源只有域名根路径**：入口识别已落地并跑完全量，`found` 289 条有 `submission_url`；其余 3936 条 `not_found` 说明入口不在首页，要靠 footer/子页/sitemap 继续深挖。
+- **63.3% 的资源只有域名根路径**：入口识别已落地并跑完全量，`found` 326 条有 `submission_url`；其余 4250 条 `not_found` 说明入口不在首页，要靠 footer/子页/sitemap 继续深挖。
 - **28 组同站多资源**：同一站点在不同证据下仍会拆条（如 `neilpatel.com/blog` 两条），差异来自 `source_page_url`/`target_url` 不同，属"同站不同入口"，是否合并取决于 Phase 2 的入口识别结果。
 - **38 条可疑路径**是核验脚本的粗正则误报（`/api/search`、`cartviral` 含 `cart`），人工抽查后确认多为合法的 API 文档或社区页，未做进一步过滤。
 - **`openaddict.com` 有 104 条来源**，XLSX 单元格放不下，导出时压成"总数 + 前 5 条"，完整证据链只在 CSV。
@@ -127,13 +127,13 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 ## 6. 已知技术债
 
-- **入口分析已跑完全量 7801 条**：最终 found 289（3.7%）、no_entry 1464（18.8%，已 dropped）、dead 488（6.3%，已 dropped）、not_found 3936、blocked 1387、disallowed 237。全量一轮约 5.7 小时。抽样 50 条判读：真入口 38（76%），把付费投放服务页也算机会则 90%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
+- **入口分析已跑完全量 7801 条，并重跑了全部 `blocked`**：最终 found 326（4.2%）、no_entry 1524（19.5%，已 dropped）、dead 506（6.5%，已 dropped）、not_found 4250、blocked 943、disallowed 252。全量一轮 5.7 小时，blocked 重跑 12 分钟。重跑把 444 条清出 `blocked`，其中 **37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
 - **剩余 10% 误判是语义问题**：卖 guest post 的服务页（`linkdr.com/guest-post-service`）和收 guest post 的投稿页路径几乎一样、都有表单。要区分得看正文商业性质（价格、"from $X"、"marketplace"），或者交给模型，属 Phase 2。
-- **`blocked` 仍有 1387 条（17.8%）**：403 占大头，是站点反爬而不是没入口。重试要轮转（已改成按 `entry_checked_at` 升序），且这类站点最终需要真实浏览器或住宅 IP。
+- **`blocked` 剩 943 条（12.1%），瓶颈是出口 IP 不是工具**：响应高度一致——`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、标题 `Just a moment...`，即 Cloudflare Managed Challenge。实测 `curl_cffi` 换 TLS 指纹 20 条只救回 4 条，`patchright`（Playwright 隐身补丁）5 条过 2 条且 10–17 秒/站。在拿到住宅代理前，这批不该反复重试。
 - **`profile` 只剩 16 条**：改成"锚文本必须点名 profile/member directory"后召回大幅下降。这是有意的取舍——第一版靠路径判定，33 条命中里几乎全是 SaaS 开户。要提升召回得看 footer/子页，而不是放宽首页规则。
 - **设计文档与实现仍有轻微漂移**：`system-design.md` 已加"实现对照"说明，但 `runs` 的统计列、`domains` 的首次/最近出现时间仍未落地。
 - **声明粒度偏粗**：`resource_sources.claims` 是一整块 JSON，冲突声明的时间只能通过 `assets.observed_at` 间接推导，不能直接按声明查询。
-- **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 6 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
+- **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 12 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
 - **GitHub 网页路径只扫仓库根目录**：`repository_web` 只看仓库首页列出的文件，不递归子目录。深层 `data/xxx.csv` 依赖 README 里的链接被 markdown 链接规则带到。
 - **`examples.md` 这类值会被 `.md` TLD 规则拦掉**：代价是真实的摩尔多瓦 `.md` 站点也会被拒。外链场景里可忽略，但如果以后要支持，得改成"仅当值不带 scheme 且形如文件名时才拦"。
 - **静态检查覆盖有限**：已加 ruff（E/F/W/I/UP）与 `tsc --noEmit`，CI 会跑 lint、类型检查、构建校验和集成测试；但没有 mypy，也没有 eslint（暂无前端代码）。
@@ -143,7 +143,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 ## 7. 下一步优先级
 
 1. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——目前唯一未验收的里程碑。
-2. **把入口召回从 3.7% 提上去**（全量已跑完，5.7 小时）：`not_found` 3936 条（50.5%）说明入口大多不在首页，要下探 footer / 联系页 / 子页 / sitemap；`blocked` 1387 条（17.8%）是反爬不是没入口，需要真实浏览器或住宅 IP 轮转重试。顺序上先做 `not_found` 深挖，量级大一个数量级。原因分析见 [entry-discovery.md](entry-discovery.md)。
+2. **入口召回卡在 4.2%，页脚下探已验证无效**：`not_found` 4250 条（54.5%）。`--deep` 拿 120 条实测 **0 命中**（114 仍 `not_found`、6 `blocked`），抽样诊断确认这批站大多真没有投稿入口——`inc42.com` 的「Contribute」指向 `/contact/` 联系表单，`seochat.com` 首页无任何投稿链接，主动探测 10 个常见路径全 404。下一步唯一值得试的是 `sitemap.xml` 关键词搜索（不依赖导航结构）。`blocked` 943 条（12.1%）需要住宅 IP，换 TLS 指纹只救回 4/20。
 3. **拆分 `backlink list`（54.7%）**：这个大类混了"索引页"和"被索引的站"，前者该继续挖，后者该做入口发现。不拆开这个大类永远说不清。
 4. **继续扩大真实样本**：换 20 组以上查询跑两轮，重点看 `backlink list` 的精度。
 5. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。

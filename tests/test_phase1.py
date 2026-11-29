@@ -1,13 +1,16 @@
+import gzip
 import hashlib
 import io
 import json
 import os
+import ssl
 import tempfile
 import time
 import unittest
 import uuid
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import httpx
 from openpyxl import Workbook, load_workbook
@@ -197,6 +200,114 @@ class ParsingTest(unittest.TestCase):
         throttle("throttle.example")
         throttle("throttle.example")
         self.assertGreaterEqual(time.monotonic() - start, 0.045)
+
+    def test_host_header_omits_the_default_port(self):
+        """Host 带 `:443` 会被 nginx 301 回规范域名，而 Location 又是自己——原地打转。"""
+        connection = downloads.PublicConnection("example.com", 443, "93.184.216.34", True)
+        self.assertEqual(connection.default_port, 443)
+        connection.putrequest("GET", "/", skip_accept_encoding=True)
+        request = "\r\n".join(
+            item.decode() if isinstance(item, bytes) else item for item in connection._buffer
+        )
+        self.assertIn("Host: example.com", request)
+        self.assertNotIn("example.com:443", request)
+
+    def test_compressed_body_is_decoded_instead_of_failing(self):
+        """服务器无视 Accept-Encoding: identity 时仍会压缩，内容本身是好的。"""
+        raw = b"<html>hello</html>"
+        self.assertEqual(downloads._decode_body(gzip.compress(raw), "gzip"), raw)
+        self.assertEqual(downloads._decode_body(raw, "identity"), raw)
+        self.assertEqual(downloads._decode_body(raw, ""), raw)
+        with self.assertRaises(CollectionError):
+            downloads._decode_body(raw, "br")
+
+    def test_redirect_to_the_same_url_is_a_loop_not_a_limit(self):
+        class FakeHeaders:
+            @staticmethod
+            def get_all(name):
+                return []
+
+        class FakeResponse:
+            status = 301
+            headers = FakeHeaders()
+
+            def getheader(self, name, default=None):
+                return "https://loop.example/" if name == "Location" else default
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=0):
+                return b""
+
+        class FakeConnection:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, *args, **kwargs):
+                pass
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                pass
+
+        target = urlsplit("https://loop.example/")
+        with patch.object(downloads, "public_address", return_value=(target, 443, "1.2.3.4")), \
+                patch.object(downloads, "PublicConnection", FakeConnection):
+            with self.assertRaises(CollectionError) as caught:
+                downloads.fetch("https://loop.example/", robots=False)
+        self.assertEqual(str(caught.exception), "redirect_loop")
+
+    def test_tls_failure_retries_without_verification_once(self):
+        """证书有问题的站内容仍是公开的，降级重试一次，而不是直接放弃。"""
+        attempts = []
+
+        class FakeHeaders:
+            @staticmethod
+            def get_all(name):
+                return []
+
+        class FakeResponse:
+            status = 200
+            headers = FakeHeaders()
+
+            def getheader(self, name, default=None):
+                return "text/html" if name == "Content-Type" else default
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=0):
+                return b"<html>ok</html>"
+
+        class FakeConnection:
+            def __init__(self, host, port, address, tls, timeout=15, insecure=False):
+                attempts.append(insecure)
+
+            def request(self, *args, **kwargs):
+                if not attempts[-1]:
+                    raise ssl.SSLCertVerificationError(1, "certificate verify failed")
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                pass
+
+        target = urlsplit("https://cert.example/")
+        with patch.object(downloads, "public_address", return_value=(target, 443, "1.2.3.4")), \
+                patch.object(downloads, "PublicConnection", FakeConnection):
+            page = downloads.fetch("https://cert.example/", robots=False)
+        self.assertEqual(page.body, b"<html>ok</html>")
+        self.assertEqual(attempts, [False, True])
 
     def test_github_web_search_and_repository(self):
         def respond(request):
@@ -483,6 +594,35 @@ class EntryDiscoveryTest(unittest.TestCase):
         self.assertEqual(capability, "profile")
         self.assertEqual(kind, "profile_site")
         self.assertEqual(entry, "https://weddingvendors.com/register")
+
+    def test_crawl_targets_prefers_footer_and_stays_on_site(self):
+        """首页找不到入口时要下探子页：页脚优先，且绝不跨站。"""
+        html = """
+        <html><body>
+          <nav><a href="/about-us">About</a></nav>
+          <footer>
+            <a href="/contact">Contact us</a>
+            <a href="/write-for-us/">Write for us</a>
+            <a href="https://elsewhere.com/submit">Submit your post</a>
+          </footer>
+        </body></html>
+        """
+        targets = entries.crawl_targets(html, "https://site.example/")
+        self.assertIn("https://site.example/contact", targets)
+        self.assertIn("https://site.example/write-for-us/", targets)
+        self.assertFalse([t for t in targets if "elsewhere.com" in t])
+
+    def test_crawl_targets_ignores_plain_homepage_links(self):
+        """没有任何投稿语义的导航链接不该被当成深挖目标。"""
+        html = """
+        <html><body>
+          <footer>
+            <a href="/privacy">Privacy</a>
+            <a href="/pricing">Pricing</a>
+          </footer>
+        </body></html>
+        """
+        self.assertEqual(entries.crawl_targets(html, "https://site.example/"), [])
 
     def test_entry_must_live_on_the_same_site(self):
         """锚文本和路径都像注册入口，但指向别的域名——不是这个站的入口。"""

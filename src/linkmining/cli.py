@@ -428,19 +428,27 @@ def export(worker, filters, output, kind):
         workbook.save(output)
 
 
-def analyze_entries(worker, limit, category=None, retry_blocked=False, dry_run=False,
-                    delay=1.0, timeout=8, workers=4):
+def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not_found=False,
+                    dry_run=False, delay=1.0, timeout=8, workers=4, deep=False):
     """抓首页判定提交入口，结果批量写回。
 
     只有 `no_entry`（站点性质决定没有入口）才会把资源置为 dropped。抓取失败记 `blocked`、
     首页没找到记 `not_found`，两者都保留待重试/深挖——把这两种当放弃会误杀站点。
+
+    `deep=True` 时，首页判 `not_found` 的资源会再从页脚/导航里挑几个子页重找一遍。
+    全量实测首页只能覆盖 3.7%，入口大多挂在 /contact、/write-for-us 这类子页上。
 
     并发只提高不同站点之间的吞吐；同一站点的请求间隔仍由 `set_request_delay` 保证。
     """
     # 同一个站可能有多条资源（marketingtoolslist.com 有 44 条），必须限速。
     set_request_delay(delay)
     filters = {"category": category} if category else {}
-    statuses = ["pending"] + (["blocked"] if retry_blocked else [])
+    statuses = ["pending"]
+    if retry_blocked:
+        statuses.append("blocked")
+    # 已有的 not_found 也要能重跑，否则新加的深挖逻辑对存量数据无效。
+    if retry_not_found:
+        statuses.append("not_found")
     queue = []
     for status in statuses:
         if status == "pending":
@@ -456,11 +464,39 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, dry_run=F
         retry_rows.sort(key=lambda row: row.get("entry_checked_at") or "")
         queue.extend(retry_rows[: max(0, limit - len(queue))])
 
+    def dig(html, base_url, category):
+        """首页没有入口时，下探页脚/导航里挑出的子页。"""
+        for target in entry_rules.crawl_targets(html, base_url):
+            # 解码也要包进来：`decode_text` 会抛 `unsupported_text_encoding`，
+            # 放在 try 外面会让整个并发池崩掉（实测跑到第 60 条时中断）。
+            try:
+                sub = fetch(target, robots=True, timeout=timeout)
+                sub_html = decode_text(sub.body)
+            except (CollectionError, OSError, UnicodeError):
+                continue
+            verdict = entry_rules.analyze(sub_html, sub.url or target, category)
+            if verdict["entry_status"] != "found":
+                continue
+            entry = verdict["submission_url"]
+            try:
+                candidate = fetch(entry, robots=True, timeout=timeout)
+                candidate_html = decode_text(candidate.body)
+            except (CollectionError, OSError, UnicodeError):
+                continue
+            ok, why = entry_rules.confirm_entry(candidate_html, entry)
+            if not ok:
+                continue
+            verdict["entry_reason"] = f"深挖 {target} 发现入口；入口页{why}"
+            return verdict
+        return None
+
     def probe(row):
         url = row["website_url"]
         try:
             page = fetch(url, robots=True, timeout=timeout)
-            verdict = entry_rules.analyze(decode_text(page.body), page.url or url, row["category"])
+            html = decode_text(page.body)
+            base = page.url or url
+            verdict = entry_rules.analyze(html, base, row["category"])
         except CollectionError as error:
             return row, entry_rules.blocked(str(error))
         except (OSError, UnicodeError) as error:
@@ -469,6 +505,10 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, dry_run=F
         # 首页只给出候选。候选必须由入口页自己证明——否则文章页、论坛帖子、
         # 搜索结果页都会被当成入口。
         if verdict["entry_status"] != "found":
+            if deep and verdict["entry_status"] == "not_found":
+                deeper = dig(html, base, row["category"])
+                if deeper:
+                    return row, deeper
             return row, verdict
         entry = verdict["submission_url"]
         try:
@@ -529,10 +569,14 @@ def parser():
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
     analyzing.add_argument("--retry-blocked", action="store_true", help="重试之前抓取失败的资源")
+    analyzing.add_argument("--retry-not-found", action="store_true",
+                           help="重跑首页没找到入口的资源（配合 --deep 下探子页）")
     analyzing.add_argument("--dry-run", action="store_true", help="只分析不写回")
     analyzing.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
     analyzing.add_argument("--timeout", type=float, default=8.0, help="单站抓取超时（秒）")
     analyzing.add_argument("--workers", type=int, default=4, help="并发抓取的站点数")
+    analyzing.add_argument("--deep", action="store_true",
+                           help="首页没入口时下探页脚/导航子页（每站最多 4 个额外请求）")
     exporting = sub.add_parser("export")
     exporting.add_argument("--format", choices=["csv", "xlsx"], required=True)
     exporting.add_argument("--output", type=Path, required=True)
@@ -582,8 +626,9 @@ def main():
                 response = work(worker, providers, args.run_id)
             elif args.command == "analyze-entries":
                 response = analyze_entries(
-                    worker, args.limit, args.category, args.retry_blocked, args.dry_run,
-                    args.delay, args.timeout, args.workers,
+                    worker, args.limit, args.category, args.retry_blocked,
+                    args.retry_not_found, args.dry_run,
+                    args.delay, args.timeout, args.workers, args.deep,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")

@@ -203,20 +203,23 @@
 ## 5.2 全量实测（7801 条）
 
 `linkmining analyze-entries` 分批跑完全量，5 小时 42 分（6 并发、约 2 秒/站，命中候选的
-还要多抓一次入口页）。最终分布：
+还要多抓一次入口页）。之后修掉三个抓取 bug、把 1387 条 `blocked` 重跑了一遍（12 分钟）。
 
-| entry_status | 数量 | 占比 | status | 说明 |
-| --- | --- | --- | --- | --- |
-| `not_found` | 3936 | 50.5% | `initial` | 首页没有可确认的入口，保留待深挖 |
-| `no_entry` | 1464 | 18.8% | `dropped` | docs 1166 + corporate 295 + platform 3，结构性无机会 |
-| `blocked` | 1387 | 17.8% | `initial` | 403 / 传输失败 / 重定向循环，待重试 |
-| `dead` | 488 | 6.3% | `dropped` | 域名解析不了 / 404 / 410，站点已不存在 |
-| `found` | 289 | 3.7% | `active` | 入口页已验证 |
-| `disallowed` | 237 | 3.0% | `initial` | robots.txt 拒绝抓取 |
+| entry_status | 首轮 | 占比 | 重跑后 | 占比 | status | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `not_found` | 3936 | 50.5% | 4250 | 54.5% | `initial` | 首页没有可确认的入口，保留待深挖 |
+| `no_entry` | 1464 | 18.8% | 1524 | 19.5% | `dropped` | docs/corporate/platform，结构性无机会 |
+| `blocked` | 1387 | 17.8% | 943 | 12.1% | `initial` | 403 反爬为主，待浏览器/住宅 IP |
+| `dead` | 488 | 6.3% | 506 | 6.5% | `dropped` | 域名解析不了 / 404 / 410 |
+| `found` | 289 | 3.7% | **326** | 4.2% | `active` | 入口页已验证 |
+| `disallowed` | 237 | 3.0% | 252 | 3.2% | `initial` | robots.txt 拒绝抓取 |
 
-合计可放弃 1952 条（25.0%），有入口 289 条（3.7%），其余 5560 条保留。
+重跑把 444 条从 `blocked` 里清了出去：37 条直接变成 `found`，314 条变成 `not_found`
+（页面读到了但没入口），60 条判 `no_entry`，18 条 `dead`，15 条 `disallowed`。
 
-能力分布：article 160、product 71、forum 23、profile 16、directory 16、blog 2、page 1。
+能力分布（按 `capabilities` 数组统计，一条资源可同时具备多种能力，故合计大于站点数）：article 161、directory 90、product 85、comment 32、profile 30、forum 23、blog 2、page 1（首轮 289 条口径）。
+
+站点性质分布（`site_kind`，每条资源唯一）：editorial 160、directory 87、forum 23、profile_site 16、platform 3（首轮 289 条口径）。
 
 ### 5.3 精度：为什么必须验证入口页
 
@@ -276,14 +279,82 @@
 | `advertising.amazon.com/.../new-product-campaigns` | `new-product` 太泛 | 从 product 路径里去掉 |
 | `embedsocial.com/blog/submit-guest-post.md` | 仓库里的 Markdown 文档 | 路径带文件扩展名的一律排除 |
 
+### 5.6 blocked 重跑：三个抓取 bug 与反爬实测
+
+首轮 1387 条 `blocked` 按失败原因拆开，**近四分之一根本不是反爬**：
+
+| 原因 | 条数 | 真实性质 |
+| --- | --- | --- |
+| `download_http_403` | 563 | 真反爬，Cloudflare challenge 为主 |
+| `transport` | 258 | 网络层失败，可重试 |
+| `redirect_limit` | 206 | **代码 bug** |
+| `tls_verification_failed` | 91 | **代码 bug** |
+| `503/429/500/502/520/521/530` | 105 | 服务端暂时故障，可重试 |
+| `402` | 25 | 付费墙，不是反爬 |
+| `unsupported_content_encoding` | 10 | **解压逻辑 bug** |
+| `invalid_url` | 6 | 脏数据 |
+
+#### `redirect_limit` 的根因：Host 头带了端口
+
+`http.client.HTTPConnection.default_port` 固定是 80。连 443 端口时它认为端口非默认，
+于是发出 `Host: example.com:443`。nginx 见到带端口的 Host 会 301 回规范域名，
+而 301 的 `Location` 又是同一个 URL——`fetch` 判定重复就报 `redirect_limit`。
+
+诊断走了不少弯路才定位：`httpx` 和 `curl` 访问同一个站都是 200，只有我们的连接 301；
+换 User-Agent、换 Accept-Encoding、查 DNS 记录、试 ALPN 协商，全都不改变结果；
+最后手动用裸 socket 发一个不带端口的 `Host`，立刻 200。
+
+修法是 `PublicConnection.__init__` 里一行：`self.default_port = port`。
+
+#### 三处修复与实测收益
+
+| 修复 | 抽样重抓 | 救回 |
+| --- | --- | --- |
+| Host 不带端口 + 重定向 6→12 跳 + 循环检测 | 8 条 | **5 条** |
+| 证书校验失败时降级重试一次（记录 `insecure`） | 8 条 | **3 条** |
+| 按 `Content-Encoding` 解压 gzip/deflate，而不是判失败 | 8 条 | **7 条** |
+
+全量重跑 1387 条的结果：**37 条变成 `found`**，314 条变成 `not_found`，60 条 `no_entry`，
+18 条 `dead`，15 条 `disallowed`，剩 943 条仍 `blocked`。
+
+#### 剩下的 943 条：需要换 IP，不是换工具
+
+对 403 站点做过两组对照实验：
+
+| 方案 | 许可证 | 实测 |
+| --- | --- | --- |
+| `curl_cffi`（TLS/JA3 指纹） | MIT | 20 条样本，403→200 只有 4 条；另有 3 条本来就该重试成功 |
+| `patchright`（Playwright 隐身补丁） | Apache-2.0 | CF challenge 5 条过 2 条，10–17 秒/站 |
+
+顽固 403 的响应高度一致：`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、
+标题 `Just a moment...`——都是 Cloudflare Managed Challenge。这类拦截靠 TLS 指纹过不去，
+必须真正执行 JS 或换住宅 IP。
+
+结论：**换指纹收益有限，换出口 IP 才是关键**。在拿到住宅代理之前，这 943 条不应该反复重试
+（只是给对端增加无意义的请求）。
+
 ## 6. 还能怎么提升召回
 
-当前只看了首页。按性价比排序：
+首页只能覆盖 4.2%。按性价比排序：
 
-1. **footer + `/about` 二次抓取**：入口常藏在 footer。约多 1 次请求/站。
-2. **`sitemap.xml` 搜关键词**：直接找 `/write-for-us` 类路径，不依赖导航结构。1 次请求，覆盖深页。
-3. **常见路径探测**：`HEAD /write-for-us`、`/submit`、`/add-listing`。命中即用，但 404 多。
-4. **源数据里已给的入口直接采信**：现有 97 条资源带 `/write-for-us`、`/guest-post`，这些不用探测。
+1. **`sitemap.xml` 关键词搜索**（未做）：直接找 `/write-for-us`、`/submit` 类路径，
+   一次请求就能覆盖深页，不依赖导航结构。比路径探测可靠得多。
+2. **页脚/导航子页深挖**（已实现，`--deep`；实测收益 0）：`crawl_targets` 优先取 footer 里的
+   contact / write-for-us / advertise 等链接，再退到全页，每站最多 4 个额外请求。
+   **拿 120 条 `not_found` 实测：`found` 0 条，114 条仍是 `not_found`，6 条 `blocked`。**
+   抽样诊断过几条：`inc42.com` 的「Contribute On Inc42」其实指向 `/contact/`（联系表单），
+   `seochat.com` 首页没有任何投稿语义链接。结论是这批站的页脚里本来就没有投稿入口，
+   继续在导航上做文章没有意义。
+3. **常见路径探测**（已试，性价比低）：对 `inc42.com`、`seochat.com`、`hensonefron.com`
+   各试 10 个常见路径（`/write-for-us/`、`/contribute/`、`/guest-post/`、`/advertise/` 等），
+   **全部 404**。这类站没有公开投稿页，探测只会制造无效请求。
+4. **源数据里已给的入口**（已做）：现有资源中本身带 `/write-for-us`、`/guest-post` 的，
+   直接在首页就能匹配到，不需要额外探测。
+
+**一个必须澄清的判断**：`not_found` 不等于「入口藏在别处」。120 条样本深挖 0 命中，
+说明这批站大多是真的没有投稿入口。把「没查到」默认成「有但没找到」，只会在 4250 条上
+反复做无效抓取、给对方站点增加无意义请求。下一步该试的是 `sitemap.xml`——它不依赖导航结构，
+一次请求就能列出全站路径；继续在子页导航上加深没有意义。
 
 ## 7. 对"backlink list"类别的重新判断
 
