@@ -84,6 +84,20 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 
 ## 5. 验证记录
 
+### 2026-11-29 · 入口发现全量 + 抓取修复
+
+| 项 | 命令 / 方式 | 结果 |
+| --- | --- | --- |
+| 离线用例 | `python -m unittest discover -s tests -q` | 64 项通过（4 项集成跳过） |
+| 静态检查 | `ruff check src tests` / `npx tsc --noEmit` | 均通过 |
+| D1 迁移 | `migrate:local` | 0001–0004 应用成功 |
+| 入口发现全量 | `analyze-entries` 跑完 7801 条 | `found` 326（4.2%） |
+| `blocked` 重跑 | `--retry-blocked`，1387 条 | 444 条清出，37 条转 `found` |
+| 深挖与 sitemap | `--deep` / `--sitemap` 各 120 条样本 | 0 命中 / 1 命中 |
+| 一致性校验 | 直接查 D1 | `dropped` 非 no_entry/dead = 0，`active` 无 URL = 0，非 found 残留 URL = 0 |
+
+最终分布：`not_found` 4250（54.5%）、`no_entry` 1524（19.5%，已 dropped）、`blocked` 943（12.1%）、`dead` 506（6.5%，已 dropped）、`found` 326（4.2%）、`disallowed` 252（3.2%）。核验方法与证据强度分级见 [retrospective.md](retrospective.md)。
+
 ### 2026-11-27 · 本地双渠道（无任何 API 凭证）
 
 | 项 | 命令 / 方式 | 结果 |

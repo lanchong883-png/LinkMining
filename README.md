@@ -110,11 +110,12 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/implementation-plan.md](docs/implementation-plan.md) | 里程碑、任务清单与 A1–A9 验收矩阵 |
 | [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、七态判定 |
 | [docs/handoff.md](docs/handoff.md) | **交接文档**：当前进度、已验证项、阻塞、下一步 |
+| [docs/retrospective.md](docs/retrospective.md) | **复盘**：核验方法、误判类型、投入产出账、哪些结论还不成立 |
 | [specs/001-initial-resource-library/](specs/001-initial-resource-library/) | Spec Kit 产物（spec / plan / tasks / data-model / 接口契约） |
 
 ## 当前状态
 
-Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，10 组 Google 查询 + 3 组 GitHub 查询实测得到 **7801 个资源、7 个分类、0 条未知分类**；入库质量已全量核验（分类枚举、URL 去重、噪声路径、隔离泄漏）。
+**Phase 1 本地闭环完成**（A1–A8 通过，A9 远端 Cloudflare 未验收），**Phase 3 落地单页版**（多入口独立存储、证据链、按类型 P/R 评估未做），**Phase 2/4/5/6 未开始**。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，10 组 Google 查询 + 3 组 GitHub 查询实测得到 **7801 个资源、7 个分类、0 条未知分类**；入库质量已全量核验（分类枚举、URL 去重、噪声路径、隔离泄漏）。
 
 **63.3% 的资源只到域名根、`submission_url` 为空**——已定位为三层原因，并按「站点性质 → 可用能力 → 对应入口」重做入口识别（8 类站点、9 种能力、七态结论）。
 
@@ -122,7 +123,7 @@ Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitH
 
 | entry_status | 数量 | 占比 | 含义 |
 | --- | --- | --- | --- |
-| `not_found` | 4250 | 54.5% | 首页没有可确认的入口，保留待深挖 |
+| `not_found` | 4250 | 54.5% | 首页没有入口。三种下探手段已验证无收益，这批站大多真没有投稿口 |
 | `no_entry` | 1524 | 19.5% | 结构性无机会（文档站/企业站），已放弃 |
 | `blocked` | 943 | 12.1% | 403 反爬为主，需换出口 IP |
 | `dead` | 506 | 6.5% | 站点已不存在，已放弃 |
@@ -133,4 +134,6 @@ Phase 1 代码完成。本地 D1/R2 与两条真实链路（Google 导入、GitH
 301 自循环、证书校验直接放弃、gzip 正文被判成不支持的编码，这三个都是代码问题不是反爬。
 剩下的 943 条是 Cloudflare Managed Challenge，换 TLS 指纹收益有限，要换住宅 IP。
 
-抽样判读：真入口约 76–85%，把付费投放服务页也算机会则约 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。远端 Cloudflare 部署待验收。详见 [docs/handoff.md](docs/handoff.md) 与 [docs/entry-discovery.md](docs/entry-discovery.md)。
+**召回 4.2% 的根因是源数据只用了 13/50 组查询**（10 组 Google + 3 组 GitHub），不是入口规则不够好——规则在给定输入下有 76–90% 精度。跑满 `config/queries.toml` 里的 50 组是下一轮成本最低、收益最大的动作。
+
+抽样判读：真入口约 76–85%，把付费投放服务页也算机会则约 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。远端 Cloudflare 部署待验收。核验方法与证据强度分级见 [docs/retrospective.md](docs/retrospective.md)，交接与下一步见 [docs/handoff.md](docs/handoff.md)，入口分析细节见 [docs/entry-discovery.md](docs/entry-discovery.md)。

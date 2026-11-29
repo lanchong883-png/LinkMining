@@ -2,10 +2,10 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 更新日期 | 2026-11-27 |
-| 基线提交 | `8aea9b5`（Implement LinkMining initial collection pipeline） |
-| 当前阶段 | Phase 1 代码完成，本地双渠道真实链路已验证；远端 Cloudflare 部署待验收 |
-| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) |
+| 更新日期 | 2026-11-29 |
+| 基线提交 | `5066e71`（Add sitemap crawling and record that it finds almost nothing） |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 落地单页版；Phase 2/4/5/6 未开始 |
+| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) |
 
 ## 1. 一页速览
 
@@ -15,7 +15,7 @@
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
-**当前最大风险**：远端 Cloudflare 部署（A9）完全没做；其次是入口分析的召回——全量跑完并重跑 blocked 后 `found` 只有 326 条（4.2%），`not_found` 4250 条（54.5%）说明入口大多不在首页。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
+**当前最大风险**：召回只有 4.2%，但根因是**源数据只用了 13/50 组查询**（10 组 Google + 3 组 GitHub），不是入口规则不够好——规则在给定输入下有 76–90% 精度。其次是远端 Cloudflare 部署（A9）完全没做。`not_found` 4250 条（54.5%）已用三种手段验证过，这批站大多真没有投稿入口，不要再挖。核验方法与证据强度分级见 [retrospective.md](retrospective.md)，入口分析细节见 [entry-discovery.md](entry-discovery.md)。
 
 ## 2. 代码地图
 
@@ -35,12 +35,12 @@
 ### 自动化测试
 
 ```bash
-python -m unittest discover -s tests -v                 # 56 项离线
+python -m unittest discover -s tests -v                 # 64 项离线
 LINKMINING_TEST_URL=http://127.0.0.1:8788 \
-  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 60 项
+  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 68 项
 ```
 
-60 项全通过，其中 4 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认。离线用例含 37 项入口发现用例，覆盖本文档记录的全部误判场景。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+68 项全通过（64 离线 + 4 集成），其中 4 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
 
 **集成测试必须用隔离实例**，否则测试数据会写进本地开发库（本轮核验时发现库里混入了 `example` 查询产生的假资源，已清理）：
 
@@ -128,6 +128,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 ## 6. 已知技术债
 
 - **入口分析已跑完全量 7801 条，并重跑了全部 `blocked`**：最终 found 326（4.2%）、no_entry 1524（19.5%，已 dropped）、dead 506（6.5%，已 dropped）、not_found 4250、blocked 943、disallowed 252。全量一轮 5.7 小时，blocked 重跑 12 分钟。重跑把 444 条清出 `blocked`，其中 **37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
+- **目录站详情页被当成独立资源，造成 839 次重复抓取**：7801 条资源只对应 6962 个独立 hostname，367 组站存在多页（2 页 280 组、3–5 页 57 组、6–10 页 20 组、11–44 页 10 组）。最极端 `marketingtoolslist.com` 44 条，每条是一个工具详情页且全部 `not_found`。根因是资源身份含 `target_url`，而「在哪能留外链」这个目标下一个目录站只需判定一次。这同时放大了 `not_found` 的占比。修法是给目录详情页加归并层，不要动资源身份（改了要全量重放）。
 - **剩余 10% 误判是语义问题**：卖 guest post 的服务页（`linkdr.com/guest-post-service`）和收 guest post 的投稿页路径几乎一样、都有表单。要区分得看正文商业性质（价格、"from $X"、"marketplace"），或者交给模型，属 Phase 2。
 - **`blocked` 剩 943 条（12.1%），瓶颈是出口 IP 不是工具**：响应高度一致——`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、标题 `Just a moment...`，即 Cloudflare Managed Challenge。实测 `curl_cffi` 换 TLS 指纹 20 条只救回 4 条，`patchright`（Playwright 隐身补丁）5 条过 2 条且 10–17 秒/站。在拿到住宅代理前，这批不该反复重试。
 - **`profile` 只剩 16 条**：改成"锚文本必须点名 profile/member directory"后召回大幅下降。这是有意的取舍——第一版靠路径判定，33 条命中里几乎全是 SaaS 开户。要提升召回得看 footer/子页，而不是放宽首页规则。
@@ -142,15 +143,20 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 ## 7. 下一步优先级
 
-1. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——目前唯一未验收的里程碑。
-2. **入口召回卡在 4.2%，三种下探手段都已验证无效**：`not_found` 4250 条（54.5%）。
-   页脚下探（`--deep`）120 条 0 命中；sitemap 路径搜索（`--sitemap`）120 条只中 1 条
-   （`awesome.tools/submit`）；常见路径探测 10 个全 404。抽样诊断确认这批站大多真没有投稿入口——
-   `inc42.com` 的「Contribute」指向 `/contact/` 联系表单，`seochat.com` 首页无任何投稿链接。
-   **不要再在这 4250 条上加码**，收益已低于成本；要提召回应该扩大源数据。
-   `blocked` 943 条（12.1%）需要住宅 IP，换 TLS 指纹只救回 4/20。
-3. **拆分 `backlink list`（54.7%）**：这个大类混了"索引页"和"被索引的站"，前者该继续挖，后者该做入口发现。不拆开这个大类永远说不清。
-4. **继续扩大真实样本**：换 20 组以上查询跑两轮，重点看 `backlink list` 的精度。
+**先看 [retrospective.md](retrospective.md)**：那里把每条结论的证据强度分了级，标「弱」的别当结论用。
+
+1. **跑满配置里的 50 组查询**（成本最低、收益最大）。`config/queries.toml` 有 30 组 Google + 20 组
+   GitHub，但实际入库的发现只来自 **10 组 Google + 3 组 GitHub**（`discoveries` 128 条、13 个不同查询）。
+   **召回 4.2% 的主因在这里，不在入口规则**——规则在给定输入下已有 76–90% 精度，输入只有配额的 1/4。
+2. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
+   需要用户提供测试 Worker / D1 / R2。
+3. **拆分 `backlink list`（54.7%）并归并目录详情页**：7801 条资源只对应 6962 个独立 hostname，
+   367 组站存在多页、839 次（10.8%）重复抓取。最极端 `marketingtoolslist.com` 44 条，每条是一个
+   工具详情页（`/accu-ranker`、`/pitchbox`…），全部 `not_found`。一个目录站只需要判定一次。
+4. **`not_found` 4250 条（54.5%）不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
+   常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
+   收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 943 条（12.1%）需要住宅 IP，
+   换 TLS 指纹只救回 4/20，也先放着。
 5. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
 6. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
 7. **加 mypy**，把类型检查补到 Python 侧。
