@@ -163,6 +163,28 @@ class ParsingTest(unittest.TestCase):
                 self.assertIsNone(record)
                 self.assertIn(issue, {"placeholder_host", "source_or_platform_link"})
 
+    def test_platform_stores_and_marketplaces_are_not_opportunities(self):
+        """A thread, a store listing, a blob and a product page are noise, not submission targets."""
+        for host in (
+            "https://reddit.com/r/IMadeThis/",
+            "https://nick-nolan.medium.com/a-growing-list",
+            "https://chrome.google.com/webstore/detail/redux-devtools/abcdef",
+            "https://ghcr.io/v2/homebrew/core/imagemagick/blobs/sha256:8811",
+            "https://amazon.com/dp/1942788002",
+            "https://rapidapi.com/someuser/api/some-api",
+        ):
+            with self.subTest(host=host):
+                record, issue = map_record({"Website": host}, "https://source.example/list.csv")
+                self.assertIsNone(record)
+                self.assertEqual(issue, "non_opportunity_host")
+
+    def test_lookalike_hosts_are_not_swallowed_by_the_suffix_rule(self):
+        """Suffix matching must not reject sites that merely end with a blocked name."""
+        for host in ("https://notamazon.com", "https://myreddit.com", "https://google.com"):
+            with self.subTest(host=host):
+                record, issue = map_record({"Website": host}, "https://source.example/list.csv")
+                self.assertIsNotNone(record, issue)
+
     def test_xlsx_sources_are_compacted_within_excel_limit(self):
         """A site listed by hundreds of sources still has to produce a valid XLSX cell."""
         entries = [

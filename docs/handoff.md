@@ -128,8 +128,8 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 ## 6. 已知技术债
 
 - **查询覆盖扩到 38 组，资源 +78%，但新采的 6114 条还没分析**：GitHub 跑满 20 组（网页通道，不需凭证），Google 补到 17 组（原 10 + Brave 抢到 7 组）。资源 7801 → 13915、独立 hostname 6962 → 11560、记录 13982 → 53480。**实测只有 1.78 倍，不是先前推算的 3–4 倍**——边际收益递减，新查询大量指向已采过的同一批站。
-- **扩大输入把噪声也带进来了**：`reddit.com` 71 条、`chrome.google.com` 62 条、`ghcr.io` 57 条（容器 blob）、`amazon.com` 58 条、`rapidapi.com` 37 条，明显非机会站点合计 **428 条（3.1%）**。`SOCIAL_HOSTS` 里没有 reddit，也没有商店/镜像/商品页规则。**先补规则再跑入口分析**，否则这 428 条会被反复抓取 4.5 小时。
-- **入口分析已跑完全量 7801 条，并重跑了全部 `blocked`**：最终 found 326（4.2%）、no_entry 1524（19.5%，已 dropped）、dead 506（6.5%，已 dropped）、not_found 4250、blocked 943、disallowed 252。全量一轮 5.7 小时，blocked 重跑 12 分钟。重跑把 444 条清出 `blocked`，其中 **37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
+- **扩大输入的噪声已处理（411 条改判）**：新增 `NON_OPPORTUNITY_SUFFIXES` 整域规则（内容平台 reddit/quora/medium/stackoverflow、应用商店 chrome store/addons/apps.microsoft、包注册表 ghcr.io/npmjs/pypi/hub.docker、商品市场 amazon/ebay/rapidapi），按 host 后缀匹配而不是按路径——问题出在整个站，`/r/IMadeThis/` 和根路径一样都不是提交入口。已入库的 411 条改判 `no_entry` + `dropped`（`entry_reason='non_opportunity_host'`），新采集的在映射阶段直接隔离。**注意 `amazon.com` 后缀会连带拦掉 `aws.amazon.com`（18 条 AWS 文档），这是期望行为。**
+- **入口分析已跑完全量 7801 条，并重跑了全部 `blocked`**：最终 found 326（4.2%）、no_entry 1935（24.8%，已 dropped）、dead 506（6.5%，已 dropped）、not_found 4169、blocked 931、disallowed 237。全量一轮 5.7 小时，blocked 重跑 12 分钟。重跑把 444 条清出 `blocked`，其中 **37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
 - **目录站详情页被当成独立资源，造成 2355 次重复抓取**：13915 条资源只对应 11560 个独立 hostname，3279 条资源位于多页站点上（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57、`marketingtoolslist.com` 44）。根因是资源身份含 `target_url`，而「在哪能留外链」这个目标下一个目录站只需判定一次。这同时放大了 `not_found` 的占比。修法是给目录详情页加归并层，不要动资源身份（改了要全量重放）。
 - **剩余 10% 误判是语义问题**：卖 guest post 的服务页（`linkdr.com/guest-post-service`）和收 guest post 的投稿页路径几乎一样、都有表单。要区分得看正文商业性质（价格、"from $X"、"marketplace"），或者交给模型，属 Phase 2。
 - **`blocked` 剩 943 条（12.1%），瓶颈是出口 IP 不是工具**：响应高度一致——`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、标题 `Just a moment...`，即 Cloudflare Managed Challenge。实测 `curl_cffi` 换 TLS 指纹 20 条只救回 4 条，`patchright`（Playwright 隐身补丁）5 条过 2 条且 10–17 秒/站。在拿到住宅代理前，这批不该反复重试。
@@ -149,10 +149,9 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 1. ~~跑满配置里的 50 组查询~~ **已做（2026-11-29）**：GitHub 跑满 20 组，Google 只到 17/30
    （搜索引擎全线拦截，见下条）。资源 7801 → 13915（+78%，不是推算的 3–4 倍）。
-2. **先扩噪声规则，再跑新增 6114 条的入口分析**（顺序不能反）：已知新数据里混入 428 条非机会站点。
-   要补：`reddit.com` / `quora.com` 进 `SOCIAL_HOSTS`；`chrome.google.com` / `chromewebstore.google.com`
-   / `addons.mozilla.org` / `apps.microsoft.com` 商店类；`ghcr.io` 与 `/blobs/sha256:` 资产类；
-   `amazon.com/dp/`、`rapidapi.com/*/api/` 商品与市场类。补完再跑约 4.5 小时。
+2. **跑新增 5811 条 `pending` 的入口分析**（约 4.3 小时）：噪声规则已补完、411 条已清理，
+   可以直接开跑。命令 `analyze-entries --limit 6000 --workers 6 --delay 0.5 --timeout 12`。
+   跑之前先用 `--dry-run --limit 100` 抽验隔离率是否符合预期。
 3. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。
 4. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，

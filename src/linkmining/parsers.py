@@ -65,11 +65,33 @@ FILE_LIKE_TLD = {
 ARCHIVE_PATH = re.compile(r"/(?:category|tag|author)/[^/]+/?$", re.IGNORECASE)
 # Share widgets (`/submit?url=...`, `/share?url=...`) exist to post a link elsewhere.
 SHARE_PATH = re.compile(r"/(?:share|sharer|intent|submit)/?$", re.IGNORECASE)
-# A platform home page is not an opportunity; its communities and sub-forums are.
-PLATFORM_ROOT_HOSTS = {
-    "reddit.com", "medium.com", "dev.to", "quora.com", "producthunt.com",
-    "crunchbase.com", "hashnode.com", "theverge.com", "deviantart.com",
-}
+# Whole hosts whose every page is noise for this purpose. Matching the root only was not enough:
+# once the query set grew from 13 to 38, reddit threads, extension listings, container blobs and
+# product pages arrived as "resources" - 428 rows, 3.1% of the library. A submission target is a
+# third-party site that accepts content, so content platforms, app stores, package registries and
+# marketplaces are excluded by host rather than by path, because the problem is the whole site.
+NON_OPPORTUNITY_SUFFIXES = (
+    # Content platforms: the page is somebody else's post, not a place to submit one.
+    "reddit.com", "quora.com", "medium.com", "dev.to", "hashnode.com",
+    "deviantart.com", "producthunt.com", "crunchbase.com", "theverge.com",
+    "stackoverflow.com", "pinterest.com", "notion.so",
+    # App stores: a listing describes software; it does not accept content.
+    "chrome.google.com", "chromewebstore.google.com", "addons.mozilla.org",
+    "apps.microsoft.com", "play.google.com", "apps.apple.com",
+    # Registries and mirrors: package indexes and blob endpoints.
+    "ghcr.io", "npmjs.com", "pypi.org", "hub.docker.com", "docker.io", "gist.github.com",
+    # Marketplaces: product and API listings.
+    "amazon.com", "ebay.com", "etsy.com", "rapidapi.com",
+)
+
+
+def is_non_opportunity_host(hostname):
+    """True when every page on this host is noise rather than a submission target."""
+    host = (hostname or "").removeprefix("www.").lower().rstrip(".")
+    if not host:
+        return False
+    return any(host == suffix or host.endswith("." + suffix) for suffix in NON_OPPORTUNITY_SUFFIXES)
+
 
 
 def is_placeholder_host(hostname):
@@ -389,8 +411,8 @@ def map_record(original, asset_url, category="unknown", field_paths=None):
         return None, "url_missing_or_invalid"
     if SHARE_PATH.search(parsed.path) and "url=" in (parsed.query or ""):
         return None, "source_or_platform_link"
-    if hostname in PLATFORM_ROOT_HOSTS and parsed.path in ("", "/"):
-        return None, "url_missing_or_invalid"
+    if is_non_opportunity_host(hostname):
+        return None, "non_opportunity_host"
     if hostname.removeprefix("www.") in SOCIAL_HOSTS | ASSET_HOSTS or hostname == asset_host:
         return None, "source_or_platform_link"
     site = urlunsplit((parsed.scheme, parsed.netloc, "/", "", ""))

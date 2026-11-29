@@ -196,9 +196,16 @@ sitemap 里也只有文章。继续挖的收益已经低于成本，且是在给
 重复率很高。方向是对的，但预期要下调。
 
 同时噪声也同比例进来了：`reddit.com` 71 条、`chrome.google.com` 62 条、`ghcr.io` 57 条
-（容器 blob 地址）、`amazon.com` 58 条，明显非机会站点合计 428 条（3.1%）。
+（容器 blob 地址）、`amazon.com` 55 条，明显非机会站点合计 418 条。
 `SOCIAL_HOSTS` 里没有 reddit，也没有商店/镜像/商品页规则——**扩大输入的同时必须同步扩噪声规则**，
 否则只是把 7801 条的问题复制成 13915 条。
+
+**已处理**：新增 `NON_OPPORTUNITY_SUFFIXES` 整域规则，按 host 后缀匹配而不是按路径——
+原来只拦根路径（`reddit.com/`），放行 `/r/IMadeThis/`，但问题出在整个站。规则分四类：
+内容平台（reddit / quora / medium / stackoverflow / dev.to）、应用商店（chrome store / addons /
+apps.microsoft）、包注册表（ghcr.io / npmjs / pypi / hub.docker）、商品市场（amazon / ebay / rapidapi）。
+已入库的 **411 条**改判 `no_entry` + `dropped`，新采集的在映射阶段直接隔离。
+边界用后缀匹配 + 点号前缀判断，`notamazon.com` 和 `myreddit.com` 不会被误伤（有单测）。
 
 ### 5.3 开发库有 16 条测试残留发现
 
@@ -251,11 +258,8 @@ Brave 在限流前采到的 45 条（4 组查询）已导入，但产出质量�
 
 1. ~~先跑满查询~~ **已做（2026-11-29）**：GitHub 跑满 20 组，Google 只到 17/30（搜索引擎拦截）。
    资源 7801 → 13915。**剩下的 Google 13 组需要 SerpAPI key 或住宅 IP 才能补**，不是代码问题。
-2. **先扩噪声规则，再跑入口分析**（顺序很重要）：新增的 6114 条 `pending` 里已知混入 428 条
-   非机会站点。如果先跑 4.5 小时的入口分析再修规则，这 428 条会被反复抓取。
-   要补的规则：`reddit.com` / `quora.com` 进 `SOCIAL_HOSTS`；`chrome.google.com` / `chromewebstore`
-   / `addons.mozilla.org` / `apps.microsoft.com` 商店类；`ghcr.io` 与 `/blobs/sha256:` 资产类；
-   `amazon.com/dp/`、`rapidapi.com/*/api/` 商品与市场类。
+2. ~~先扩噪声规则，再跑入口分析~~ **规则已补（2026-11-29）**：411 条改判，新增 70 项单测全过。
+   接下来跑 5811 条 `pending` 的入口分析，开跑前用 `--dry-run --limit 100` 抽验隔离率。
 3. **再拆 `backlink list`**：区分「索引页」和「被索引的站」，前者继续挖，后者只做入口发现。
    规模已从 367 组涨到 **3279 条多页资源**（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57）。
 4. **目录详情页归并**：先拿 20 组验证归并后结论是否更准。
