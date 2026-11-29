@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 更新日期 | 2026-11-29 |
-| 基线提交 | `5066e71`（Add sitemap crawling and record that it finds almost nothing） |
+| 基线提交 | `3f1626e`（Run the remaining queries: GitHub fills up, Google is blocked at the door） |
 | 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 落地单页版；Phase 2/4/5/6 未开始。查询覆盖 38 组，资源 13915，其中 **6114 条待入口分析** |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) |
 
