@@ -4,7 +4,7 @@
 | --- | --- |
 | 更新日期 | 2026-11-29 |
 | 基线提交 | `5066e71`（Add sitemap crawling and record that it finds almost nothing） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 落地单页版；Phase 2/4/5/6 未开始 |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 落地单页版；Phase 2/4/5/6 未开始。查询覆盖 38 组，资源 13915，其中 **6114 条待入口分析** |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) |
 
 ## 1. 一页速览
@@ -15,7 +15,7 @@
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
-**当前最大风险**：召回只有 4.2%，但根因是**源数据只用了 13/50 组查询**（10 组 Google + 3 组 GitHub），不是入口规则不够好——规则在给定输入下有 76–90% 精度。其次是远端 Cloudflare 部署（A9）完全没做。`not_found` 4250 条（54.5%）已用三种手段验证过，这批站大多真没有投稿入口，不要再挖。核验方法与证据强度分级见 [retrospective.md](retrospective.md)，入口分析细节见 [entry-discovery.md](entry-discovery.md)。
+**当前最大风险**：查询覆盖已从 13 组扩到 38 组，资源 7801 → **13915（+78%）**，但**新采的 6114 条还没做入口分析**，且已知混入 428 条（3.1%）明显非机会站点。必须先扩噪声规则再跑分析，否则会对着 reddit / 商店 / 镜像 / 商品页重复抓取。**Google 侧只到 17/30——搜索引擎自动采集在当前出口 IP 下被全线拦截**（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 降级、Brave 429 转人机验证），补剩下 13 组需要 SerpAPI key 或住宅 IP，不是代码问题。其次是远端 Cloudflare 部署（A9）完全没做。`not_found` 4250 条已用三种手段验证过，这批站大多真没有投稿入口，不要再挖。核验方法与证据强度分级见 [retrospective.md](retrospective.md)，入口分析细节见 [entry-discovery.md](entry-discovery.md)。
 
 ## 2. 代码地图
 
@@ -127,8 +127,10 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 ## 6. 已知技术债
 
+- **查询覆盖扩到 38 组，资源 +78%，但新采的 6114 条还没分析**：GitHub 跑满 20 组（网页通道，不需凭证），Google 补到 17 组（原 10 + Brave 抢到 7 组）。资源 7801 → 13915、独立 hostname 6962 → 11560、记录 13982 → 53480。**实测只有 1.78 倍，不是先前推算的 3–4 倍**——边际收益递减，新查询大量指向已采过的同一批站。
+- **扩大输入把噪声也带进来了**：`reddit.com` 71 条、`chrome.google.com` 62 条、`ghcr.io` 57 条（容器 blob）、`amazon.com` 58 条、`rapidapi.com` 37 条，明显非机会站点合计 **428 条（3.1%）**。`SOCIAL_HOSTS` 里没有 reddit，也没有商店/镜像/商品页规则。**先补规则再跑入口分析**，否则这 428 条会被反复抓取 4.5 小时。
 - **入口分析已跑完全量 7801 条，并重跑了全部 `blocked`**：最终 found 326（4.2%）、no_entry 1524（19.5%，已 dropped）、dead 506（6.5%，已 dropped）、not_found 4250、blocked 943、disallowed 252。全量一轮 5.7 小时，blocked 重跑 12 分钟。重跑把 444 条清出 `blocked`，其中 **37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
-- **目录站详情页被当成独立资源，造成 839 次重复抓取**：7801 条资源只对应 6962 个独立 hostname，367 组站存在多页（2 页 280 组、3–5 页 57 组、6–10 页 20 组、11–44 页 10 组）。最极端 `marketingtoolslist.com` 44 条，每条是一个工具详情页且全部 `not_found`。根因是资源身份含 `target_url`，而「在哪能留外链」这个目标下一个目录站只需判定一次。这同时放大了 `not_found` 的占比。修法是给目录详情页加归并层，不要动资源身份（改了要全量重放）。
+- **目录站详情页被当成独立资源，造成 2355 次重复抓取**：13915 条资源只对应 11560 个独立 hostname，3279 条资源位于多页站点上（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57、`marketingtoolslist.com` 44）。根因是资源身份含 `target_url`，而「在哪能留外链」这个目标下一个目录站只需判定一次。这同时放大了 `not_found` 的占比。修法是给目录详情页加归并层，不要动资源身份（改了要全量重放）。
 - **剩余 10% 误判是语义问题**：卖 guest post 的服务页（`linkdr.com/guest-post-service`）和收 guest post 的投稿页路径几乎一样、都有表单。要区分得看正文商业性质（价格、"from $X"、"marketplace"），或者交给模型，属 Phase 2。
 - **`blocked` 剩 943 条（12.1%），瓶颈是出口 IP 不是工具**：响应高度一致——`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、标题 `Just a moment...`，即 Cloudflare Managed Challenge。实测 `curl_cffi` 换 TLS 指纹 20 条只救回 4 条，`patchright`（Playwright 隐身补丁）5 条过 2 条且 10–17 秒/站。在拿到住宅代理前，这批不该反复重试。
 - **`profile` 只剩 16 条**：改成"锚文本必须点名 profile/member directory"后召回大幅下降。这是有意的取舍——第一版靠路径判定，33 条命中里几乎全是 SaaS 开户。要提升召回得看 footer/子页，而不是放宽首页规则。
@@ -145,21 +147,26 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 **先看 [retrospective.md](retrospective.md)**：那里把每条结论的证据强度分了级，标「弱」的别当结论用。
 
-1. **跑满配置里的 50 组查询**（成本最低、收益最大）。`config/queries.toml` 有 30 组 Google + 20 组
-   GitHub，但实际入库的发现只来自 **10 组 Google + 3 组 GitHub**（`discoveries` 128 条、13 个不同查询）。
-   **召回 4.2% 的主因在这里，不在入口规则**——规则在给定输入下已有 76–90% 精度，输入只有配额的 1/4。
-2. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
+1. ~~跑满配置里的 50 组查询~~ **已做（2026-11-29）**：GitHub 跑满 20 组，Google 只到 17/30
+   （搜索引擎全线拦截，见下条）。资源 7801 → 13915（+78%，不是推算的 3–4 倍）。
+2. **先扩噪声规则，再跑新增 6114 条的入口分析**（顺序不能反）：已知新数据里混入 428 条非机会站点。
+   要补：`reddit.com` / `quora.com` 进 `SOCIAL_HOSTS`；`chrome.google.com` / `chromewebstore.google.com`
+   / `addons.mozilla.org` / `apps.microsoft.com` 商店类；`ghcr.io` 与 `/blobs/sha256:` 资产类；
+   `amazon.com/dp/`、`rapidapi.com/*/api/` 商品与市场类。补完再跑约 4.5 小时。
+3. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
+   4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。
+4. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
    需要用户提供测试 Worker / D1 / R2。
-3. **拆分 `backlink list`（54.7%）并归并目录详情页**：7801 条资源只对应 6962 个独立 hostname，
-   367 组站存在多页、839 次（10.8%）重复抓取。最极端 `marketingtoolslist.com` 44 条，每条是一个
-   工具详情页（`/accu-ranker`、`/pitchbox`…），全部 `not_found`。一个目录站只需要判定一次。
-4. **`not_found` 4250 条（54.5%）不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
+5. **拆分 `backlink list` 并归并目录详情页**：13915 条资源只对应 11560 个独立 hostname，
+   3279 条资源位于多页站点上、2355 次重复抓取（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57）。
+   一个目录站只需要判定一次。
+6. **`not_found` 4250 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
    常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
-   收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 943 条（12.1%）需要住宅 IP，
+   收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 943 条需要住宅 IP，
    换 TLS 指纹只救回 4/20，也先放着。
-5. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
-6. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
-7. **加 mypy**，把类型检查补到 Python 侧。
+7. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
+8. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
+9. **加 mypy**，把类型检查补到 Python 侧。
 
 ## 8. 踩过的坑
 
