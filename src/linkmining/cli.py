@@ -9,7 +9,7 @@ import tomllib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from openpyxl import Workbook
@@ -429,7 +429,7 @@ def export(worker, filters, output, kind):
 
 
 def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not_found=False,
-                    dry_run=False, delay=1.0, timeout=8, workers=4, deep=False):
+                    dry_run=False, delay=1.0, timeout=8, workers=4, deep=False, sitemap=False):
     """抓首页判定提交入口，结果批量写回。
 
     只有 `no_entry`（站点性质决定没有入口）才会把资源置为 dropped。抓取失败记 `blocked`、
@@ -490,6 +490,54 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
             return verdict
         return None
 
+    def dig_sitemap(base_url, category):
+        """在 sitemap 里找投稿页。
+
+        只认路径首段：`/write-for-us/` 是投稿页，`/buzz/the-advertising-paradox/` 是文章。
+        sitemap 的好处是不依赖导航结构——导航里没链接的页面也可能列在里面。
+        """
+        root = urlsplit(base_url)
+        origin = f"{root.scheme}://{root.netloc}"
+        for name in ("/sitemap.xml", "/sitemap_index.xml"):
+            try:
+                page = fetch(urljoin(origin, name), robots=True, timeout=timeout)
+                xml = page.body.decode("utf-8", "replace")
+            except (CollectionError, OSError, UnicodeError):
+                continue
+            docs = [xml]
+            if entry_rules.sitemap_is_index(xml):
+                docs = []
+                for child in entry_rules.sitemap_children(xml):
+                    try:
+                        sub = fetch(child, robots=True, timeout=timeout)
+                        docs.append(sub.body.decode("utf-8", "replace"))
+                    except (CollectionError, OSError, UnicodeError):
+                        continue
+            for doc in docs:
+                for target in entry_rules.sitemap_candidates(doc, origin):
+                    try:
+                        candidate = fetch(target, robots=True, timeout=timeout)
+                        candidate_html = decode_text(candidate.body)
+                    except (CollectionError, OSError, UnicodeError):
+                        continue
+                    ok, why = entry_rules.confirm_entry(candidate_html, target)
+                    if not ok:
+                        continue
+                    verdict = entry_rules.analyze(candidate_html, target, category)
+                    capability = entry_rules.capability_for_path(urlsplit(target).path or "/")
+                    return {
+                        "site_kind": verdict.get("site_kind") or "unknown",
+                        "opportunity": capability,
+                        "capabilities": verdict.get("capabilities")
+                        or json.dumps([capability], ensure_ascii=False),
+                        "entry_status": "found",
+                        "entry_reason": f"sitemap 命中 {target}；入口页{why}",
+                        "submission_url": target,
+                        "status": "active",
+                    }
+            return None
+        return None
+
     def probe(row):
         url = row["website_url"]
         try:
@@ -505,10 +553,15 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
         # 首页只给出候选。候选必须由入口页自己证明——否则文章页、论坛帖子、
         # 搜索结果页都会被当成入口。
         if verdict["entry_status"] != "found":
-            if deep and verdict["entry_status"] == "not_found":
-                deeper = dig(html, base, row["category"])
-                if deeper:
-                    return row, deeper
+            if verdict["entry_status"] == "not_found":
+                if deep:
+                    deeper = dig(html, base, row["category"])
+                    if deeper:
+                        return row, deeper
+                if sitemap:
+                    deeper = dig_sitemap(base, row["category"])
+                    if deeper:
+                        return row, deeper
             return row, verdict
         entry = verdict["submission_url"]
         try:
@@ -577,6 +630,8 @@ def parser():
     analyzing.add_argument("--workers", type=int, default=4, help="并发抓取的站点数")
     analyzing.add_argument("--deep", action="store_true",
                            help="首页没入口时下探页脚/导航子页（每站最多 4 个额外请求）")
+    analyzing.add_argument("--sitemap", action="store_true",
+                           help="首页没入口时在 sitemap 里找投稿路径（每站最多 7 个额外请求）")
     exporting = sub.add_parser("export")
     exporting.add_argument("--format", choices=["csv", "xlsx"], required=True)
     exporting.add_argument("--output", type=Path, required=True)
@@ -628,7 +683,7 @@ def main():
                 response = analyze_entries(
                     worker, args.limit, args.category, args.retry_blocked,
                     args.retry_not_found, args.dry_run,
-                    args.delay, args.timeout, args.workers, args.deep,
+                    args.delay, args.timeout, args.workers, args.deep, args.sitemap,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")

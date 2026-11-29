@@ -624,6 +624,30 @@ class EntryDiscoveryTest(unittest.TestCase):
         """
         self.assertEqual(entries.crawl_targets(html, "https://site.example/"), [])
 
+    def test_sitemap_candidates_only_match_leading_segment(self):
+        """sitemap 没有锚文本，只能认路径首段——文章 slug 里出现 advertise 不算投稿页。"""
+        xml = """<?xml version="1.0"?>
+        <urlset>
+          <url><loc>https://site.example/write-for-us/</loc></url>
+          <url><loc>https://site.example/advertise</loc></url>
+          <url><loc>https://site.example/buzz/the-advertising-paradox/</loc></url>
+          <url><loc>https://site.example/blog/how-to-submit-an-app</loc></url>
+          <url><loc>https://other.example/write-for-us/</loc></url>
+        </urlset>"""
+        got = entries.sitemap_candidates(xml, "https://site.example/")
+        self.assertIn("https://site.example/write-for-us/", got)
+        self.assertIn("https://site.example/advertise", got)
+        self.assertFalse([u for u in got if "buzz" in u or "how-to-submit" in u])
+        self.assertFalse([u for u in got if "other.example" in u])
+
+    def test_sitemap_children_prefers_page_sitemaps(self):
+        xml = """<sitemapindex>
+          <sitemap><loc>https://site.example/post-sitemap.xml</loc></sitemap>
+          <sitemap><loc>https://site.example/page-sitemap.xml</loc></sitemap>
+        </sitemapindex>"""
+        self.assertTrue(entries.sitemap_is_index(xml))
+        self.assertEqual(entries.sitemap_children(xml)[0], "https://site.example/page-sitemap.xml")
+
     def test_entry_must_live_on_the_same_site(self):
         """锚文本和路径都像注册入口，但指向别的域名——不是这个站的入口。"""
         html = """

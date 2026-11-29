@@ -32,6 +32,7 @@
 import json
 import re
 from collections import Counter
+from html import unescape
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -530,6 +531,59 @@ def crawl_targets(html, base_url, limit=4):
         if len(targets) >= limit:
             break
     return targets
+
+
+SITEMAP_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
+
+# sitemap 只给 URL 不给锚文本，所以只认路径首段。`/write-for-us/` 是投稿页，
+# `/buzz/the-advertising-paradox/` 是文章——关键词出现在中间一律不算。
+SITEMAP_ENTRY_PATH = re.compile(
+    r"^/(write-for-us|write_for_us|writeforus|contribute|guest-post|guest-posts|guest-posting|"
+    r"advertise|advertising|submit|submission|submissions|submit-guest-post|add-listing|"
+    r"get-listed|list-your|partner-with-us)(/|$)",
+    re.I,
+)
+
+
+def capability_for_path(path):
+    """按路径判断能力。sitemap 这类没有锚文本的场景只能靠路径。"""
+    for name, rule in ENTRY_RULES.items():
+        if rule["path"].search(path):
+            return name
+    return "article"
+
+
+def sitemap_is_index(xml_text):
+    return "<sitemapindex" in xml_text[:2000].lower()
+
+
+def sitemap_children(xml_text, limit=3):
+    """sitemapindex 的子 sitemap，页面类优先——文章类 sitemap 里几乎不会有投稿页。"""
+    locs = [normalize_url(unescape(raw)) for raw in SITEMAP_LOC.findall(xml_text)]
+    locs = [url for url in locs if url]
+    locs.sort(key=lambda url: 0 if "page" in url.lower() else 1)
+    return locs[:limit]
+
+
+def sitemap_candidates(xml_text, base_url, limit=4):
+    """从 sitemap 里挑投稿类页面。"""
+    page_host = (urlsplit(base_url).hostname or "").removeprefix("www.")
+    picked = []
+    for raw in SITEMAP_LOC.findall(xml_text):
+        target = normalize_url(unescape(raw))
+        if not target:
+            continue
+        parsed = urlsplit(target)
+        host = (parsed.hostname or "").removeprefix("www.")
+        if not _same_site(host, page_host):
+            continue
+        if not SITEMAP_ENTRY_PATH.search(parsed.path or "/"):
+            continue
+        if target not in picked:
+            picked.append(target)
+        if len(picked) >= limit:
+            break
+    return picked
 
 
 def discover(html, base_url, category=""):
