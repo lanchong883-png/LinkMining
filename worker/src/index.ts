@@ -167,6 +167,58 @@ async function resources(env: Env, params: URLSearchParams) {
     after: results.length === 50 ? results[49].id : null });
 }
 
+async function entries(env: Env, params: URLSearchParams) {
+  const conditions = ["1=1"];
+  const values: Scalar[] = [];
+  const conditioned = params.get("conditioned");
+  if (conditioned === "false") conditions.push("e.conditioned_at IS NULL");
+  if (conditioned === "true") conditions.push("e.conditioned_at IS NOT NULL");
+  for (const [name, column] of [["capability", "capability"], ["cost", "cost"]]) {
+    const value = params.get(name);
+    if (value) { conditions.push(`e.${column} = ?`); values.push(value); }
+  }
+  const after = params.get("after") || "";
+  if (after) { conditions.push("e.id > ?"); values.push(after); }
+  const { results } = await env.DB.prepare(
+    `SELECT e.*, r.hostname, r.entry_status, r.site_verdict
+       FROM resource_entries e JOIN resources r ON r.id=e.resource_id
+      WHERE ${conditions.join(" AND ")} ORDER BY e.id LIMIT 50`,
+  ).bind(...values).all<{ id: string }>();
+  return response({
+    items: results,
+    after: results.length === 50 ? results[results.length - 1].id : null,
+  });
+}
+
+async function recordConditions(env: Env, request: Request) {
+  const { body } = await json(request);
+  const items = body && (body as { items?: unknown }).items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > 200) throw new ApiError(400, "invalid_conditions");
+  const statements: Statement[] = [];
+  for (const raw of items) {
+    const item = raw as Record<string, unknown>;
+    if (!item || typeof item.id !== "string" || !item.id) throw new ApiError(400, "invalid_conditions");
+    const entryId: string = item.id;
+    const pick = (key: string) => (typeof item[key] === "string" ? (item[key] as string).slice(0, 40) : null);
+    statements.push(env.DB.prepare(
+      `UPDATE resource_entries
+          SET cost=?, price_hint=?, registration=?, reciprocal=?, fields_json=?,
+              condition_evidence=?, conditioned_at=datetime('now')
+        WHERE id=?`,
+    ).bind(
+      pick("cost"),
+      pick("price_hint"),
+      pick("registration"),
+      pick("reciprocal"),
+      Array.isArray(item.fields) ? JSON.stringify(item.fields).slice(0, 500) : null,
+      item.evidence ? JSON.stringify(item.evidence).slice(0, 4000) : null,
+      entryId,
+    ));
+  }
+  await env.DB.batch(statements);
+  return response({ updated: items.length });
+}
+
 async function analyzeResources(env: Env, request: Request) {
   const { body } = await json(request);
   const items = body && (body as { items?: unknown }).items;
@@ -313,6 +365,8 @@ async function dispatch(request: Request, env: Env) {
     return response({ asset: row });
   }
   if (path.join("/") === "v1/resources" && method === "GET") return resources(env, url.searchParams);
+  if (path.join("/") === "v1/entries" && method === "GET") return entries(env, url.searchParams);
+  if (path.join("/") === "v1/entries/conditions" && method === "POST") return recordConditions(env, request);
   if (path.join("/") === "v1/resources/analysis" && method === "POST") return analyzeResources(env, request);
   if (path.join("/") === "v1/sites/checks" && method === "POST") return recordSiteChecks(env, request);
   if (path[0] === "v1" && path[1] === "runs") {

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 from openpyxl import Workbook, load_workbook
 
+import linkmining.conditions as conditions
 import linkmining.downloads as downloads
 import linkmining.entries as entries
 import linkmining.health as health
@@ -1259,6 +1260,72 @@ class SiteHealthTest(unittest.TestCase):
     def test_status_code_from_error_code(self):
         self.assertEqual(health._status_of("download_http_403"), 403)
         self.assertEqual(health._status_of("dns_failure"), None)
+
+
+class EntryConditionsTest(unittest.TestCase):
+    """入口条件识别：宁可 unknown，不要猜错。
+
+    这些结论要拿去执行。判成 free 实际收费，等于白跑一次提交；判成 unknown
+    至少让人去看一眼。所以只有明确短语才下结论。
+    """
+
+    def read(self, html):
+        return conditions.read_conditions(html, "https://example.com/submit")
+
+    def test_free_submission(self):
+        html = """
+        <html><body><h1>Submit your tool</h1>
+        <p>Free submission, no charge.</p>
+        <form><input name="title"><input name="url"><textarea name="description"></textarea></form>
+        </body></html>"""
+        c = self.read(html)
+        self.assertEqual(c.cost, "free")
+        self.assertEqual(c.fields, ["description", "title", "url"])
+        self.assertTrue(conditions.is_actionable(c))
+
+    def test_paid_submission_keeps_price_hint(self):
+        html = """
+        <html><body><h1>Submit your startup</h1>
+        <p>Our listing fee is $49 per submission.</p>
+        <form><input name="title"><input name="website"></form>
+        </body></html>"""
+        c = self.read(html)
+        self.assertEqual(c.cost, "paid")
+        self.assertEqual(c.price_hint, "$49")
+        self.assertFalse(conditions.is_actionable(c))
+
+    def test_footer_price_does_not_make_free_directory_paid(self):
+        """页脚的 "$99/mo 升级" 和提交费用是两回事。有免费信号时免费优先。"""
+        html = """
+        <html><body><h1>Submit your product</h1>
+        <p>Free listing for all tools.</p>
+        <form><input name="name"><input name="link"></form>
+        <footer>Premium plan starts at $99/mo.</footer>
+        </body></html>"""
+        c = self.read(html)
+        self.assertEqual(c.cost, "free")
+
+    def test_registration_required(self):
+        html = """<html><body><h1>Add a listing</h1>
+        <p>You must sign up to submit a listing.</p></body></html>"""
+        self.assertEqual(self.read(html).registration, "required")
+
+    def test_reciprocal_link_is_not_actionable(self):
+        """要求互链违背外链建设的目的，直接排除。"""
+        html = """<html><body><h1>Submit a resource</h1>
+        <p>We require a reciprocal link on your site before approval.</p>
+        <form><input name="url"></form></body></html>"""
+        c = self.read(html)
+        self.assertEqual(c.reciprocal, "required")
+        self.assertFalse(conditions.is_actionable(c))
+
+    def test_plain_page_stays_unknown(self):
+        """没有提交语义的页面不能凭空猜出条件。"""
+        html = "<html><body><h1>Contact</h1><p>Email us.</p></body></html>"
+        c = self.read(html)
+        self.assertEqual(c.cost, "unknown")
+        self.assertEqual(c.registration, "unknown")
+        self.assertEqual(c.reciprocal, "unknown")
 
 
 if __name__ == "__main__":

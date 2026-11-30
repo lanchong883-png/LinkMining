@@ -15,8 +15,8 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from openpyxl import Workbook
 
+from . import conditions, health
 from . import entries as entry_rules
-from . import health
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
 from .parsers import (
@@ -705,6 +705,80 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
     return summary
 
 
+def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, delay=1.0,
+                     capability=None):
+    """读入口页，判定要不要钱、要不要注册、要不要互链。
+
+    跳过已判定为死站/停放的入口——站点都没了，判断提交条件没有意义。
+    `unknown` 是正常结果：只有明确短语才下结论，猜错会让人白跑一次提交。
+    """
+    set_request_delay(delay)
+    queue = []
+    after = None
+    while len(queue) < limit:
+        params = {"conditioned": "false"}
+        if capability:
+            params["capability"] = capability
+        if after:
+            params["after"] = after
+        result = worker.request("GET", "/entries", params=params)
+        for item in result["items"]:
+            if item.get("site_verdict") in ("dead", "parked"):
+                continue
+            queue.append(item)
+            if len(queue) >= limit:
+                break
+        after = result["after"]
+        if not after:
+            break
+
+    def probe(item):
+        target = item.get("entry_url") or ""
+        if not target:
+            return item, None
+        try:
+            page = fetch(target, robots=True, timeout=timeout)
+            html = decode_text(page.body)
+        except (CollectionError, OSError, UnicodeError, ValueError):
+            return item, None
+        try:
+            return item, conditions.read_conditions(html, target)
+        except Exception:  # noqa: BLE001 - 单页解析异常不该中断整批
+            return item, None
+
+    summary = {"queued": len(queue), "free": 0, "paid": 0, "unknown": 0, "skipped": 0}
+    batch = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for index, (item, result) in enumerate(pool.map(probe, queue), start=1):
+            if result is None:
+                summary["skipped"] += 1
+                print(f"[{index}/{len(queue)}] {item.get('hostname',''):<34} skip", file=sys.stderr)
+                continue
+            summary[result.cost] = summary.get(result.cost, 0) + 1
+            batch.append({
+                "id": item["id"],
+                "cost": result.cost,
+                "price_hint": result.price_hint,
+                "registration": result.registration,
+                "reciprocal": result.reciprocal,
+                "fields": result.fields,
+                "evidence": result.evidence,
+            })
+            print(
+                f"[{index}/{len(queue)}] {item.get('hostname',''):<34} "
+                f"cost={result.cost:<8} reg={result.registration:<9} recip={result.reciprocal}",
+                file=sys.stderr,
+            )
+            if len(batch) >= 20:
+                if not dry_run:
+                    worker.request("POST", "/entries/conditions", json={"items": batch})
+                batch = []
+    if batch and not dry_run:
+        worker.request("POST", "/entries/conditions", json={"items": batch})
+    summary["written"] = 0 if dry_run else len(queue) - summary["skipped"]
+    return summary
+
+
 def parser():
     root = argparse.ArgumentParser(prog="linkmining")
     root.add_argument("--worker-url", default=os.environ.get("LINKMINING_WORKER_URL", "http://127.0.0.1:8787"))
@@ -730,6 +804,13 @@ def parser():
     checking.add_argument("--entry-status", help="只处理入口状态为指定值的资源（found/not_found 等）")
     checking.add_argument("--force", action="store_true", help="忽略复检间隔，全部重测")
     checking.add_argument("--dry-run", action="store_true", help="只检测不写回")
+    conditioning = sub.add_parser("check-conditions")
+    conditioning.add_argument("--limit", type=int, default=100, help="本次最多判定的入口数")
+    conditioning.add_argument("--workers", type=int, default=8, help="并发抓取的入口数")
+    conditioning.add_argument("--timeout", type=float, default=10.0, help="单页抓取超时（秒）")
+    conditioning.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
+    conditioning.add_argument("--capability", help="只判定指定能力的入口（article/product/directory 等）")
+    conditioning.add_argument("--dry-run", action="store_true", help="只判定不写回")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -804,6 +885,11 @@ def main():
                 response = check_sites(
                     worker, args.limit, args.workers, args.timeout, args.verdict,
                     args.dry_run, args.force, args.delay, args.entry_status,
+                )
+            elif args.command == "check-conditions":
+                response = check_conditions(
+                    worker, args.limit, args.workers, args.timeout,
+                    args.dry_run, args.delay, args.capability,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")
