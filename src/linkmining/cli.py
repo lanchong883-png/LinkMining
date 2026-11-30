@@ -40,6 +40,13 @@ class WorkerError(Exception):
     pass
 
 
+# 一批检测里"我们自己这一侧"的失败占到一半，就认定本机网络坏了，整批不写回。
+# 2026-11-30 那次没有这道防线：14 并发跑 579 个站，从第 62 条起解析器切到 fake-IP
+# 模式（全部返回 `198.18.2.x` 测试段地址），507 个活站被写成 `dead`，事后只能靠
+# `check-sites --reason non_public_address --force` 手工捞回来。
+ENV_FAILURE_RATIO = 0.5
+
+
 class Worker:
     def __init__(self, client, url, token):
         self.client = client
@@ -636,7 +643,7 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
 
 
 def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=False,
-                force=False, delay=1.0, entry_status=None, domain=None):
+                force=False, delay=1.0, entry_status=None, domain=None, reason=None):
     """检测站点是否还活着，写回五类结论。
 
     `force=False` 时只检测到期或从没检测过的站，间隔按结论分级：死站/停放 90 天、
@@ -645,14 +652,18 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
 
     `transient` 不能当死站处理——5xx 和超时多半是维护或网络抖动，判死会误杀。
 
-    `domain` 用于单站复判：判定规则改了之后，要把受影响的站重判一遍，而
-    `--verdict parked` 这种批量筛选会把无关的站也带上。
+    `domain` / `reason` 用于定向复判：判定规则改了之后，要把受影响的站重判一遍。
+    `--verdict parked` 这种批量筛选会把无关的站也带上，`--domain` 又只能一条条来；
+    2026-11-30 修"解析失败判死"那次，就是靠 `--reason non_public_address` 把 507 条
+    被误判的站捞回来重判的。
     """
     set_request_delay(delay)
     today = date.today().isoformat()
     pending = []
     for row in rows(worker, {}):
         if domain and row.get("hostname") != domain:
+            continue
+        if reason and row.get("site_reason") != reason:
             continue
         if entry_status and row.get("entry_status") != entry_status:
             continue
@@ -661,8 +672,7 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             continue
         if not force and current:
             checked = (row.get("site_checked_at") or "")[:10]
-            # 带上原因：同样是 transient，"402 支付墙" 30 天再看，"没应答" 3 天就得看。
-            if health.next_check_at(current, checked, row.get("site_reason")) > today:
+            if health.next_check_at(current, checked) > today:
                 continue
         pending.append(row)
     # 从没检测过的排前面，然后是到期最久的——否则每轮都会重复测同一批。
@@ -681,9 +691,10 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             return row, health.SiteCheck("transient", type(error).__name__)
 
     summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
-               "dead": 0, "escalated": 0, "url_gone": 0, "not_counted": 0}
+               "dead": 0, "escalated": 0, "url_gone": 0, "not_counted": 0, "env_skipped": 0}
     checked_at = datetime.now(UTC).isoformat(timespec="seconds")
     batch = []
+    environment_broken = 0
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for index, (row, result) in enumerate(pool.map(probe, queue), start=1):
             # 连续失败计数在这里累加，判定规则在 health.escalate() 里。
@@ -693,8 +704,8 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             effective, failures = health.escalate(
                 result.verdict, row.get("site_failures"), counted=counted, reason=result.reason)
             summary[effective] = summary.get(effective, 0) + 1
-            # 服务器应答过的 transient（402/400/内容超限/重定向异常）不算失败证据，
-            # 单独计数——不然"为什么这个站没被判死"看不出来。
+            # `transient` 里仍有不算失败证据的：出口代理挂了、策略拦了、URL 不合法。
+            # 单独计数——不然"为什么这个站连续失败三次还没被判死"看不出来。
             if result.verdict == "transient" and not health.counts_as_failure(result.reason):
                 summary["not_counted"] = summary.get("not_counted", 0) + 1
             # 深路径 404 回探根路径后判活的，单独计数——否则"救回多少"看不出来。
@@ -721,6 +732,8 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
                 "checked_at": checked_at,
                 "site_failures": failures,
             })
+            if health.is_environment_failure(result.reason):
+                environment_broken += 1
             print(
                 f"[{index}/{len(queue)}] {row['hostname']:<38} {effective:<10} {result.reason}"
                 + (f" → dead（连续 {failures} 次）" if escalated else ""),
@@ -728,11 +741,21 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             )
             if len(batch) >= 20:
                 if not dry_run:
-                    worker.request("POST", "/sites/checks", json={"items": batch})
+                    if environment_broken >= ENV_FAILURE_RATIO * len(batch):
+                        # 一批里过半是"我们自己这一侧"的失败——本机网络/解析器出毛病了。
+                        # 整批不写回，保留旧结论等下一轮。2026-11-30 那次没有这道防线，
+                        # 507 个活站被写成 dead，还得手工捞回来。
+                        summary["env_skipped"] += len(batch)
+                    else:
+                        worker.request("POST", "/sites/checks", json={"items": batch})
                 batch = []
+                environment_broken = 0
     if batch and not dry_run:
-        worker.request("POST", "/sites/checks", json={"items": batch})
-    summary["written"] = 0 if dry_run else len(queue)
+        if environment_broken >= ENV_FAILURE_RATIO * len(batch):
+            summary["env_skipped"] += len(batch)
+        else:
+            worker.request("POST", "/sites/checks", json={"items": batch})
+    summary["written"] = 0 if dry_run else len(queue) - summary["env_skipped"]
     return summary
 
 
@@ -1205,6 +1228,7 @@ def parser():
     checking.add_argument("--verdict", help="只处理当前结论为指定值的资源（alive/parked/blocked/transient/dead）")
     checking.add_argument("--entry-status", help="只处理入口状态为指定值的资源（found/not_found 等）")
     checking.add_argument("--domain", help="只处理指定宿主名的资源（判定规则改动后复判单站）")
+    checking.add_argument("--reason", help="只处理上次判定原因为指定值的资源（规则改动后定向复判）")
     checking.add_argument("--force", action="store_true", help="忽略复检间隔，全部重测")
     checking.add_argument("--dry-run", action="store_true", help="只检测不写回")
     conditioning = sub.add_parser("check-conditions")
@@ -1327,6 +1351,7 @@ def main():
                 response = check_sites(
                     worker, args.limit, args.workers, args.timeout, args.verdict,
                     args.dry_run, args.force, args.delay, args.entry_status, args.domain,
+                    args.reason,
                 )
             elif args.command == "verify-link":
                 if args.from_submissions:

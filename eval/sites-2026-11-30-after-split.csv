@@ -1,0 +1,119 @@
+﻿id,hostname,website_url,site_verdict,label,note
+1e2be9fa4a8bd4ec6c6d4faebbaaf90d22036ba6c4772547641fb52b398e9dce,copy.ai,https://copy.ai/,alive,alive,取证：dns=ok status=200 正文=8212字  Future proof your business with GTM AI
+a7e457000bd2d461dbc4c6641abe217ba571f9eb0c20f9b9942d6695739150f0,atlassian.com,https://atlassian.com/developer-experience/platform-engineering,alive,alive,取证：dns=ok status=200 正文=22524字  What is Platform Engineering? | Atlassia
+4cb8fb2fe3aadc2c70c1cebbcd558df789e43e63cfffdc3367ec4bb4fcab265a,leadgen.adrianhomelab.com,https://leadgen.adrianhomelab.com/docs,alive,alive,取证：dns=ok status=200 正文=18044字  REST API docs — Romania company data API
+cb75f34ab85addbefb2ac571d874e4a28586939665f8e2a89d12d6872897c26d,clippings.me,https://clippings.me/,alive,alive,取证：dns=ok status=200 正文=3744字  Online Writing Portfolio Website – Creat
+b1cc5380dd61309aae8b295b5bf4d7bef02e0753b3340ef497f0f5ab3df32a8d,hackerparadise.org,https://hackerparadise.org/,alive,alive,人工复核：正文仅 'Hacker Paradise'，SPA 壳，标题正常
+1d4e01324147c1540f3ab2bba5af3146e6676156e74a9decdf73efc3d3079836,azure.microsoft.com,https://azure.microsoft.com/services/functions/,alive,alive,人工复核：深路径 ReadTimeout，根路径 200 / 20416 字
+dd3c7bcda91ed27dd08dfe72d9e03370484637e8376831a6fe69ef4840498748,band.com.br,https://band.com.br/,alive,alive,"取证：dns=ok status=200 正文=13823字  Band › Portal de Notícias, Esporte e Ent"
+c6dde84995bbd1f9faf9791bad1ef882780d22babf4782ee3921cc9d03c17a2e,searchisback.com,https://searchisback.com/,alive,alive,取证：dns=ok status=200 正文=2414字  Search is Back!
+5a220f472441945e27f50aea6f07faa6620f5735da212ac5fcc72737064b0645,khanacademy.org,https://khanacademy.org/computing/computer-programming,blocked,blocked,取证：dns=ok status=200 正文=226字  Client Challenge ｜ 本轮系统判定改为 blocked
+3118d2c22508ac75f646789350aecfe5d4ad4edd36b4095bacb5aef7afad6f59,assoc.drupal.org,https://assoc.drupal.org/jobs,alive,alive,取证：dns=ok status=200 正文=3255字  Careers at the Drupal Association | Drup
+6d8e0acecb291670e8d44f1e6dbd78bfa3f6d05540cc288561ed162ded778ed8,developer.sabre.com,https://developer.sabre.com/,alive,alive,人工复核：正文仅 'Developer Hub'，SPA 壳
+31ed89595d394a556096d65d2b20d339519862d86537c406f11aaafa9ff08a7c,mailbox.org,https://mailbox.org/,alive,alive,取证：dns=ok status=200 正文=6755字  mailbox Suite für Privat- und Geschäftsk
+84d52a76cc808d512a356cea5f99de2706503e94463cbb744f2dc60141fa1098,startupranking.com,https://startupranking.com/,alive,alive,取证：dns=ok status=200 正文=11609字  Startup Ranking: Find the top and new st
+6028bbde08bca975a8b2cb332ec1bf5d644a1b141c86403346afc5050862eb30,griddynamics.com,https://griddynamics.com/services/global-team/write-for-us,alive,alive,取证：dns=ok status=200 正文=13907字  Remote Software Development Teams
+46e29050a171ead3675d3ba05e6d8a493acdd9662cfd2cc603718ff6ce06a115,seoroast.com,https://seoroast.com/,alive,alive,取证：dns=ok status=200 正文=3694字  SEO Roast | Video SEO Audits for SaaS Fo
+2cbe2de92c02e50dc64641f74d2f94adcdece450d2abb191c101e777d9a035fe,seriouspony.com,http://seriouspony.com/,alive,alive,取证：dns=ok status=200 正文=85477字  토토사이트 최신 플랫폼 추천 - 스포츠 베팅 기능 및 혜택 살펴보기
+dfe6573691e5afd50a4acad166d5a233490c6de5b74ee75956a15c0ba76a4eed,chrome.google.com,https://chrome.google.com/webstore/detail/whatfont/jabopobgcpjmedljpbcaablpmlmfcogm,alive,alive,人工复核：transient 那条三次都 200 / 7016 字
+4d1d8be69c9badd16e0f60b8312223d071f067a2c7577b6c7188c7be9c988b29,api.lifestep.io,https://api.lifestep.io/,alive,alive,人工复核：139 字 API 文档首页
+920473429ccae9504db37f07f3bac38e74830ae989faf1d0967d07e5c8a12d38,athensresearch.org,https://athensresearch.org/,alive,alive,取证：dns=ok status=200 正文=21349字  SutbongTV: Trang Web TTBD &amp; Trung Tâ
+0d822b44f2d2beffb674dfdf6b403b965ef9fbbf4b9a839131a0ce546c552ccc,groupcs2.com,https://groupcs2.com/,alive,alive,"取证：dns=ok status=200 正文=1831字  GroupCS2 | IT Consulting, Software Devel"
+44b2d09e7d7edb227fae2882d284e010fe0877bc972e56fed649ad2a5bc8ecb3,deeplearning4j.org,http://deeplearning4j.org/,alive,alive,取证：dns=ok status=200 正文=4477字  Eclipse Deeplearning4j · GitHub
+ee34991cf2863000892d9b6829905eaeacafde98837ba16c096e7fbf650c27fd,parse.ly,https://parse.ly/careers/,alive,alive,取证：dns=ok status=200 正文=1869字  Careers at Parse.ly
+3ec2753ac578c8be847c7a0e2a633c80a90bbe1bbbac79ee244269282624fa79,glama.ai,https://glama.ai/mcp/connectors/com.pourwire/pourwire,alive,alive,取证：dns=ok status=200 正文=5726字  PourWire - MCP Connector | Glama
+3aa9d6462499f0fefe61b33b96de17b0c73ba3cc5d8f545ecb7b848b20151660,addons.mozilla.org,https://addons.mozilla.org/en-US/firefox/addon/visbug/,blocked,blocked,取证：dns=ok status=200 正文=226字  Client Challenge ｜ 本轮系统判定改为 blocked
+95e5829ad0790baabc18927944e88b5822682524380aff4e3646eb1bdf380151,searchfiles.de,https://searchfiles.de/,alive,alive,取证：dns=ok status=200 正文=2321字  Search Files - The Premium File Search E
+a8e4f938f9b5b7a2933f0ca0f411be019d1d28c9d601b8564032f41696a0e951,ia801908.us.archive.org,https://ia801908.us.archive.org/27/items/youtube-S23yie-779k/,parked,parked,取证：dns=ok status=200 正文=1101字 parking:index of / Index of /0/items/youtube-S23yie-779k/
+1d7957be437fadf45dcefdf753dc9b2b6fb71969803cb7aadb3b4d0cdf74c368,shellstorm.org,https://shellstorm.org/,parked,parked,取证：dns=ok status=200 正文=291字 parking:welcome to nginx Welcome to nginx!
+8f22005faf76ad6da73039ef8fae75566ba721062e29c3d3a85dc897b9a861ea,homefinder.com,https://homefinder.com/,alive,alive,人工复核：标题 'Homes for Sale' 说的是房产，不是域名待售；正文 292 字真实内容 ｜ 本轮系统判定改为 alive
+f7bbcb84bc41a3a825c0174aa4e9ed09b6dfa0f8cbd72210ac5bab876a28b661,weightlosstriumph.com,https://weightlosstriumph.com/,parked,transient,取证：dns=ok status=ConnectError 正文=0字  
+99cbd1f86a3ff74759ca5b49aa1dcdf12031cfcf372f7289f43ad83d08948bfc,keyworddiscovery.com,https://keyworddiscovery.com/,alive,alive,人工复核：2233 字，页面写 'Down For Maintenance'，不是停放 ｜ 本轮系统判定改为 alive
+049b3750e90ef61f0260ca096a89edc3f4b42d267bd141e66796babb0c8a58e3,zmok.io,https://zmok.io/,parked,parked,取证：dns=ok status=200 正文=131字 parking:index of / Index of /
+d0a9f4c2a37c9a250ad5e1c02c14a99df4de34f668707fd1b6b81035aabdcaab,blague.xyz,https://blague.xyz/,parked,parked,取证：dns=ok status=200 正文=137字 parking:domain is for sale 
+3f220d940fab83737adbeecde22da337e199a706fd15eba3093ede96ec493251,orbic.ai,https://orbic.ai/,parked,parked,取证：dns=ok status=200 正文=900字 parking:domain for sale Orbic.ai for sale | Spaceship.com
+3b561a89fc1aceb1f8a56b827764f8a0a1da6079fa1e203f58e6da1872943c68,ekotechnology.com,http://ekotechnology.com/environmentalsolutions,parked,parked,人工复核：根路径 200，正文 'This domain may be for sale'
+acb51fed70434b8a021a6a66efa32b16f926fb6950b794e5a983338f987636ab,salestoolsai.top,https://salestoolsai.top/,parked,parked,取证：dns=ok status=200 正文=291字 parking:welcome to nginx Welcome to nginx!
+0f9bbdeee638919517aaa9ba7f4be3cd839e63e6751c2299587934c16f0f9d98,aisupersmart.com,https://aisupersmart.com/ai-tools-directory/,parked,parked,取证：dns=ok status=200 正文=124字 parking:account suspended Account Suspended
+b07c0792c296bff5cb0a6e58b33db74d2b0810c4462b54227610a3e40451b28a,acrion.com,http://acrion.com/,parked,parked,取证：dns=ok status=200 正文=11867字  Acrion.com is For Sale – Buy Premium Dom
+fb9bf4cbf09437103a23f338a7df86f553269fdc9963d9f125ba5d10b804ace7,afternic.com,https://afternic.com/,alive,alive,人工复核：域名交易平台本体，2220 字正常内容 ｜ 本轮系统判定改为 alive
+5f341fb61cf1b2ef7380b803a51643a434e281a93de10af82e495190094e0e4f,gingeroil.com,http://gingeroil.com/,parked,parked,取证：dns=ok status=200 正文=669字 parking:domain for sale gingeroil.com for sale | Spaceship.com
+3dcef2b04498e38c235ec4ea973c3fcece627cf1e3d10756ab8c8d91138f433f,beginners.re,https://beginners.re/RE4B-EN.pdf,parked,parked,取证：dns=ok status=200 正文=999字 parking:index of / Index of /paywall
+c8090ea12564ccc695b9e0c6a195b23b5f88af293bc5d24436a63f149e1058f6,whitebite.github.io,https://whitebite.github.io/Domain-Hunter/,alive,alive,人工复核：GitHub Pages 单页，70 字但有完整标题 ｜ 本轮系统判定改为 alive
+5a484f45edc70396c632e5f258c0fe02553b474d8abf48949e696c5ef60134d2,startuphandbook.co,https://startuphandbook.co/,parked,parked,取证：dns=ok status=200 正文=149字 parking:index of / Index of /
+dd94e33e7c49c92272356480de51a9136fe436364b9f5d531e24a7671e2ac3c6,hoppersroppers.org,https://hoppersroppers.org/training.html,alive,transient,取证：dns=ok status=ConnectError 正文=0字   ｜ 本轮系统判定改为 alive
+16b410edc313f50674a8fba003f00d0f2aa4068bc5233e4df5a985861f07da4f,showmelocal.com,https://showmelocal.com/,blocked,blocked,取证：dns=ok status=200 正文=185字 challenge:checking your browser Security Verification
+95580717d9c36fc5f4b40ef8b6d0e2b6a19faaee94a8c5202a7ac7d7142f55dd,ghcr.io,https://ghcr.io/v2/homebrew/core/pixman/blobs/sha256:2a61150890d26395ae8d8c0afd7423bdea2cfe3cbc7feea24a4450cdd0804fc5,blocked,blocked,取证：dns=ok status=401 正文=72字  
+7b04da1739702c8f17fd882c6686ab9d09643f6d683af7d3766f4a741e251126,toolify.ai,https://toolify.ai/,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+becc46661ff1b84ed5a3a0f43478f57ab3848367cee23ea94badc89a1456e770,gusto.com,https://gusto.com/,blocked,blocked,人工复核：403/403/200，多数拿不到
+86d35bd05f79a178cd4f4fd3255c8ea9a6d3352cfaf572acc20a16d67d52a723,ghcr.io,https://ghcr.io/v2/homebrew/core/pkg-config/blobs/sha256:3ff612c5e44b945c8c0cc6df7d3edb407ca67cddad9c89f9ab99ced494b7a8c2,blocked,blocked,取证：dns=ok status=401 正文=72字  
+002acd41a1cd1a912914968a23761f7f45251860b69cf8167a1132697ea454d8,101.datascience.community,http://101.datascience.community/2014/10/17/data-sources-for-cool-data-science-projects-part-1-guest-post/,blocked,alive,人工复核：三次重探都 200 / 6059 字
+28df1e82a6dd2a82eca5ee0aa29f650ceb354ac0fbcf10d1d8f33b82aabedc75,selefra.io,https://selefra.io/,blocked,blocked,取证：dns=ok status=403 正文=769字 challenge:attention required Attention Required! | Cloudflare
+c24e1f9dbd3e948c9a0ec9b239bb5de37e3a336bd650b3acc65079e8f2c9930b,folkd.com,https://folkd.com/,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+c761678bed64209c060dd2f7a8b2d0dae63bf1fdace9a0a3b97d5f063a5b8eda,getstencil.com,https://getstencil.com/,blocked,blocked,人工复核：首探 200，串行三次全 403——不稳定，按多数
+1b8672c3d0e565be8983a53ee078c6d752b23617dcfe9c7f5d51c0280d577304,quora.com,http://quora.com/How-can-I-start-building-a-recommendation-engine,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+a8b487a0d9d9728f6686a86c8417dce10f2141c18e6bbce8c75a9df9236a5282,docs.solana.com,https://docs.solana.com/developing/clients/jsonrpc-api,blocked,blocked,取证：dns=ok status=429 正文=180字  Vercel Security Checkpoint
+8a7065cbbdd3bfa256e61db41de29ce62d0ab198becb579be3f2d4cbb1aeb1d1,monitorbacklinks.com,https://monitorbacklinks.com/blog/seo/facebook-backlinks,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+a6939a73c745c80007bb67be6f82d06b4a5b7ecfd7e0cd95fc8393e7f39d5c84,coresecurity.com,https://coresecurity.com/core-impact,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+6151db8d29505e1fe2a177819aa71ec85ec03d1768dfc23fb60663af16aec59f,renovarenergy.com,http://renovarenergy.com/home.html,blocked,parked,人工复核：根路径跳到 atom.com/name/RenovarEnergy（域名交易页）403
+0fe648af4d6311bccb738b7ba71c26e5b526926056119a9d210839a40c738c61,careers.quora.com,https://careers.quora.com/,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+89bff1eb95d495ec51aac39d48f1e433e8404d9809ab53fcd31b8c06f1358f92,quora.com,https://quora.com/What-is-the-difference-between-AngularJs-and-Angular-2,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+ac77802acba4fd33fe40a29fe60cb0bb95c7795cb324f61acf23d1d5aa930600,owler.com,https://owler.com/,blocked,blocked,取证：dns=ok status=403 正文=287字  Access Denied
+5c6696180d0bf2302701ada5deb7f3eadd9e25caa72165bf6c5abc450921fcfb,yelp.com,https://yelp.com/developers/documentation/v3,blocked,blocked,人工复核：深路径 404，根路径 403（反爬）
+a70d8c2e04b7ff793160af764b45b3aa34913fd9131a9b36ee667845b8493a1d,trabajoremotochile.com,https://trabajoremotochile.com/,blocked,blocked,取证：dns=ok status=429 正文=180字  Vercel Security Checkpoint
+dccc78ad251240ce79944019ba96539fe63aa9e92e61e6225201108d959adde6,lullabot.com,https://lullabot.com/jobs,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+5a7cf12c934383f553c7645f370da7d5a01c4ad2073d7e28a18f79663bd60d0f,pressbooks.gvsu.edu,https://pressbooks.gvsu.edu/,blocked,blocked,取证：dns=ok status=403 正文=553字  ERROR: The request could not be satisfie
+f1679d2a0ae4f4eb3100136034f7bded292ec40113ca5dea27d957027cffc58b,adsoftheworld.com,https://adsoftheworld.com/,blocked,blocked,取证：dns=ok status=403 正文=27字  403 Forbidden
+a60d1e9a1ab6136f01495e9e4dc916e610f485be090cf8892c072a4266baa05f,baltimorecountymd.gov,http://baltimorecountymd.gov/,blocked,blocked,取证：dns=ok status=403 正文=553字  ERROR: The request could not be satisfie
+e64c98e9c6552cb16471e04a463e0052b7aa9fd46b01f1f1482ec113fbe6c423,tapatalk.com,https://tapatalk.com/,blocked,blocked,取证：dns=ok status=403 正文=16字 challenge:just a moment Just a moment...
+68ee6a09ac9b455b0b7139dcb4720de1225ea3acd15ef65780472734aad9f803,developer.ebay.com,https://developer.ebay.com/,blocked,blocked,取证：dns=ok status=403 正文=207字  Error Page | eBay
+55a245231538c3174ee3664e3901073dc4a92e81f9543b0109046e79461897d0,data.humdata.org,https://data.humdata.org/,alive,blocked,人工复核：202，服务器应答但无正文 ｜ 本轮系统判定改为 alive
+1d93ee30ec5dbb364de8fbbf738178b0dc99fd3aed9ac45fa4209d9924361c0e,ui.glass,https://ui.glass/generator,transient,transient,取证：dns=ok status=ConnectTimeout 正文=0字  
+ec08f74fa73cd3a4ebbad38f8fccbf155ddd95fe8a49aaa8e473adbd9ac37d40,chrome.google.com,https://chrome.google.com/webstore/detail/hackertabdev-developer-ne/ocoipcahhaedjhnpoanfflhbdcpmalmp,transient,alive,人工复核：transient 那条三次都 200 / 7016 字
+8e6b3695382ce00f7d7a3a46aed8023667a0af6adb7b8ef3d2c93d720ef0d0f3,the-eye.eu,https://the-eye.eu/redarcs/,alive,transient,取证：dns=ok status=ConnectError 正文=0字   ｜ 本轮系统判定改为 alive
+e461e9a58e0fadf785a02b16cc4cdc0aaf355bab0eef0710300f59b26c013adc,imagehover.io,http://imagehover.io/,transient,transient,取证：dns=ok status=ReadTimeout 正文=0字  
+55359897e9af586e84fa09d2fc117333e7f59e1d8973da0a44f5d05c7f2f62e4,marketo.com,https://marketo.com/,transient,transient,取证：dns=ok status=ReadTimeout 正文=0字  
+9766e3e22cc189b5b315e315b20c6289f7a2058f8970b22b9f03719011e16d92,aether-x-oracle-production.up.railway.app,https://aether-x-oracle-production.up.railway.app/docs,transient,transient,取证：dns=ok status=ReadTimeout 正文=0字  
+61564f6df7b67af6396fc889d9894adb6c653f9b6e8a944eae8e00f7c396dbb1,milbank.org,https://milbank.org/news/webinar-first-national-primary-care-scorecard-what-it-reveals-and-what-comes-next/,alive,transient,取证：dns=ok status=ConnectError 正文=0字   ｜ 本轮系统判定改为 alive
+9c6323156330cc8ec62203b164e95711ad48d3227bf8de6dff0efd2500802d29,knoxnews.com,https://knoxnews.com/,blocked,blocked,取证：dns=ok status=402 正文=167字  Access Restricted ｜ 本轮系统判定改为 blocked
+aaca4317a742c9f38147236cc668e2db1caa1a2275dc7d73b3448becc1bb4b4a,launched.io,https://launched.io/SubmitStartup,dead,transient,取证：dns=ok status=ConnectError 正文=0字   ｜ 本轮系统判定改为 dead
+d35114a8391a8b1312126745f7ee25a8b9ceb017afc6712038f3c6ba9f3d5dd4,vis.occrp.org,https://vis.occrp.org/,transient,alive,人工复核：三次都 200 / 21703 字
+515c28b85bce6e9492a5e9cf9741bb78a5b09bdd4c62e27b90525992e4e3343c,chadbourne.com,http://chadbourne.com/,transient,transient,取证：dns=ok status=ConnectError 正文=0字  
+0a8580a012f9fece4ad97dfb8a8dc7cae891c486208e4029531c8d3a51b44d18,acnhapi.com,http://acnhapi.com/,transient,transient,取证：dns=ok status=RemoteProtocolError 正文=0字  
+fb297ddb94b99379029db9ff0ec4115b25b3ffe86bf3ba695f47935dc3434117,knoema.com,https://knoema.com/,transient,transient,取证：dns=ok status=530 正文=845字  Origin DNS error | knoema.com | Cloudfla
+380591561a7df2c347180f3d7d04e7a730a793502f731e33a177a71b8e1d5e78,devopsnipp.com,https://devopsnipp.com/,blocked,transient,取证：dns=ok status=520 正文=1055字  devopsnipp.com | 520: Web server is retu ｜ 本轮系统判定改为 blocked
+a8761aecd16be4ba432a7c88e8dcbda157612a7647afaf4d4f2d30d16db48004,bootstrappedchat.com,http://bootstrappedchat.com/,transient,transient,取证：dns=ok status=ReadTimeout 正文=0字  
+66df8b847a0745cf45c02138c88c1e1b2369cbcdd657399e5b5365ccac4f6a6d,browser.ru,https://browser.ru/,transient,transient,取证：dns=ok status=ConnectTimeout 正文=0字  
+955595438c64ba2906242bd7b25508fa24f6f24a3d27d5f7b9526c89ba1a2b9d,grouparoo.com,https://grouparoo.com/,transient,blocked,取证：dns=ok status=402 正文=75字  
+8a2b522fea86ebd95928bd8ed8e329122f3615f9ecf6341e692588b37677f7df,community.forumpromotion.net,https://community.forumpromotion.net/,transient,transient,取证：dns=ok status=526 正文=1004字  forumpromotion.net | 526: Invalid SSL ce
+edc2b0ac4d61f473d0f860d2d8db3734415666a61ac48461c4d6efa2217fc384,drawkit.io,https://drawkit.io/,transient,transient,取证：dns=ok status=ConnectTimeout 正文=0字  
+2466eb0026182e2dc1d5eb0239f4097e8effd64e6b01f698060b92bb7a1407c3,remotejobsclub.com,https://remotejobsclub.com/,transient,transient,取证：dns=ok status=ConnectError 正文=0字  
+2ca9e88fe3d37e0b720c5e42c5fbb78d15c3f5c6164ee1155074602476c302c1,lohud.com,https://lohud.com/,transient,blocked,取证：dns=ok status=402 正文=167字  Access Restricted
+429a2a604ec3ad9945e72e9d18e78d685470234a76a3552a9e77503bdd21ecc2,delawareonline.com,https://delawareonline.com/,transient,blocked,取证：dns=ok status=402 正文=167字  Access Restricted
+eaa8b06704e516b6e33bb07ccf569c15353c6e08cab3e97498cd3cac6e7b87c8,ninjaoutreach.com,https://ninjaoutreach.com/write-for-us,transient,transient,取证：dns=ok status=ReadTimeout 正文=0字  
+26cc37d76161a446f526066447d001d6635112e82c777721c06d0a40f1259f95,wiki.vg,https://wiki.vg/Mojang_API,transient,transient,取证：dns=ok status=ConnectError 正文=0字  
+b83f501c617cadc2e8619a33314723d992b2d1eaa40fd8c39559f78bc693e676,heathweb.com,http://heathweb.com/landfillgas.html,dead,dead,取证：dns=ok status=404 正文=33字  ConnectYourDomain Error | Wix.com
+7a81a26ef4cc27b0ab64ac1932b01ad5d5a228fbfbbd3438104346b13bb849ed,piedmonttelesystems.com,https://piedmonttelesystems.com/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+8b1a930e50f8849f177afb7fe79776338601db09d745c890305d2d53416dc3c1,codeui.co.in,https://codeui.co.in/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+e1d01eded47b52b9d12519bd1e35ae2d706925a00edc40a95b3a10cdf3f78085,forums.seroundtable.com,https://forums.seroundtable.com/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+88e361a66c4a0f8e1d6b5d816dea80a4b803f3b4baa58f77fe925c34813804d9,houstontx.gov,http://houstontx.gov/brownfields/index.html,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+9e2bc073cf6e864ca7bd25e240df04fa6d350ac4ff7d8b08b74c98e2a92742dc,yerbamate.ml,https://yerbamate.ml/LemmyNet/lemmy,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+9d2f76de9694c4b934488ef1142b2aef1b00d749b2b42fc45fbe02f55d5d1709,api.bilbop.org,https://api.bilbop.org/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+1eea734bca290d4cbc5d5cdbf24f3c06c37810568c362e5a95a0f03958c9e7c3,vim.org,http://vim.org/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+5b8b24847d9de35f16adab4cb61b2f15d14d0c430b8aeda68957afee5dcdd437,yangshun.im,http://yangshun.im/#/cs3216-post-mortem,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+3674100a9948b7c5444f32dca8582906a526cf2d15c8c4c837cf1fd504974c36,cinemax.co.ao,https://cinemax.co.ao/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+ae8e2db4b96060727f8d7393f250e66fb5d4b25bacd6648cb32b211de8293c79,cryptoicons.co,http://cryptoicons.co/,dead,dead,取证：dns=ok status=410 正文=8字  
+65aa38255f030b41f7f11fb033d5c558e9e599f9190090b66f1927966e38add5,lonelyplanet.github.io,http://lonelyplanet.github.io/backpack-ui/?path=/story/styles--design-tokens,dead,dead,取证：dns=ok status=404 正文=263字  Site not found &middot; GitHub Pages
+5431d890d1f944e8f403b6896b13527e23c1461090ac42db99437224ed043a4d,pro.ekiten.jp,https://pro.ekiten.jp/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+cb99b138e7f3f7e509519daf387ae17307382ca2dcb10427ea49c08be5c12f5a,blog.freeadstime.org,https://blog.freeadstime.org/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+5e189ed39c379170c1221ada16bdb2498d3297d52f49b8f3c842824e57a7cbf2,weesys.com,http://weesys.com/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+83dc69e23832fa58815fe75481e04aed978374cb48180bb94f5dd22aaf3f2570,cornerstoneeg.com,http://cornerstoneeg.com/,dead,dead,取证：dns=ok status=404 正文=190字  Error Page
+587775172b938cf1ee28c65eb94f737a88dbfd201cdac6549a7e135c8e2f0663,yourfirstpr.github.io,http://yourfirstpr.github.io/,dead,dead,取证：dns=ok status=404 正文=263字  Site not found &middot; GitHub Pages
+2c5e1a31afdbb3b3152dbab2e0f73c7534cb5016b353a075ab88bcccba4ec990,orcid.orgregister,https://orcid.orgregister/,dead,dead,人工复核：URL 是 'orcid.org'+'register' 拼出来的，真站应是 orcid.org
+b67bd1063bf1f5bb0227021d5a63bbd0b339ba3dd91b4cec1555afe855316d7e,signaliz.docs.buildwithfern.com,https://signaliz.docs.buildwithfern.com/signaliz-api-public-docs/introduction,dead,dead,取证：dns=ok status=404 正文=213字  This domain can be yours
+f17f3323ab344a4a3d53bbf6e78cdef31433a1d691d1d12c780d13c78ba0bdb6,turners-cleaning-service-move-in-cleaning-move.business.site,https://turners-cleaning-service-move-in-cleaning-move.business.site/,dead,dead,取证：dns=ok status=404 正文=114字  Error 404 (Not Found)!!1
+ce2978b2e7fd79633120ac46f0c8981d2a1e98f844874975028f1f46fea38511,locomotivemtl.github.io,https://locomotivemtl.github.io/locomotive-scroll/,dead,dead,取证：dns=ok status=404 正文=263字  Site not found &middot; GitHub Pages
+3afb73b64cd30fab1d2977c7737b48f8f8821c52073e18de090dd52234f99050,mcp.aisa.one,https://mcp.aisa.one/mcp`.,dead,dead,人工复核：URL 尾部吃进了反引号和句号（'.../mcp`.'），根路径 404
+9e296d3db1ede8250ec71cabda6b7aba0bd46893483ecc4e6fdc832e52b6e364,datosabiertos.gob.pe,https://datosabiertos.gob.pe/,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+ef2fedd46b27258a956a0ec1d207335f7dff3c438008d94192c01c89a0c39332,docs.aylien.com,https://docs.aylien.com/textapi/#getting-started,dead,dead,取证：dns=fail:gaierror status= 正文=0字  
+049d911bb11ffdca7721c8aa8b3ec4475bd9ac79192862a55c33d270fe1c9ca1,developers.decathlon.com,https://developers.decathlon.com/products/sport-vision,dead,dead,取证：dns=fail:gaierror status= 正文=0字  

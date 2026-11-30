@@ -1522,29 +1522,130 @@ class SiteHealthTest(unittest.TestCase):
         """临时失败 3 天回看，死站 90 天。间隔错了会天天重复测同一批死站。"""
         self.assertEqual(health.next_check_at("transient", "2026-11-30"), "2026-12-03")
         self.assertEqual(health.next_check_at("alive", "2026-11-30"), "2026-12-30")
+        self.assertEqual(health.next_check_at("blocked", "2026-11-30"), "2026-12-14")
         self.assertEqual(health.next_check_at("dead", "2026-11-30"), "2027-02-28")
-
-    def test_answered_transient_is_rechecked_like_alive(self):
-        """402 支付墙三天后不会变，按 3 天复检等于每站每 3 天白探一次。
-
-        实测库里 100 条属于这类，间隔从 3 天拉到 30 天。
-        """
-        for reason in ("download_http_402", "redirect_loop", "asset_too_large"):
-            self.assertEqual(health.next_check_at("transient", "2026-11-30", reason), "2026-12-30", reason)
-
-    def test_real_failure_keeps_the_short_interval(self):
-        """真失败还得 3 天回看——站可能马上就回来，拉长等于放弃抢救。"""
-        for reason in ("download_transport_failure", "http_503", "dns_failure"):
-            self.assertEqual(health.next_check_at("transient", "2026-11-30", reason), "2026-12-03", reason)
-
-    def test_missing_reason_keeps_the_short_interval(self):
-        """原因未知时按真失败处理：老数据没有 site_reason，不能因此集体延后 30 天。"""
-        self.assertEqual(health.next_check_at("transient", "2026-11-30", None), "2026-12-03")
-        self.assertEqual(health.next_check_at("transient", "2026-11-30", ""), "2026-12-03")
 
     def test_status_code_from_error_code(self):
         self.assertEqual(health._status_of("download_http_403"), 403)
         self.assertEqual(health._status_of("dns_failure"), None)
+
+
+class PublicAddressTest(unittest.TestCase):
+    """解析到非公网地址时怎么处理。
+
+    SSRF 防护要求"不能连内网"，但原来实现成"所有地址都必须是公网"——带一条
+    内网 AAAA 的站被整个拒掉，而这些站用 IPv4 明明能开。我们只连一个地址。
+    """
+
+    def resolve(self, addresses):
+        infos = [(2, 1, 6, "", (address, 443, 0, 0)) for address in addresses]
+        with patch("linkmining.downloads.socket.getaddrinfo", return_value=infos):
+            return downloads.public_address("https://example.com/")
+
+    def test_mixed_addresses_pick_the_global_one(self):
+        _parsed, port, address = self.resolve(["fe80::1", "93.184.216.34"])
+        self.assertEqual(address, "93.184.216.34")
+        self.assertEqual(port, 443)
+
+    def test_all_private_is_refused(self):
+        with self.assertRaises(CollectionError) as caught:
+            self.resolve(["127.0.0.1", "10.0.0.5"])
+        self.assertEqual(caught.exception.code, "non_public_address")
+
+
+class FailureVerdictTest(unittest.TestCase):
+    """抓取失败该判哪一类：分界线是**服务器有没有应答**，不是我们顺不顺利。
+
+    这条线划错过一次：402 支付墙、451 法律原因、400、421/423/405/406/444 全都从
+    "其余一律 transient"那个缺口漏进了 `transient`，100 条活站按连续失败的口径
+    一周后会被判成 `dead`，日志上看不出任何异常。
+    """
+
+    def test_answered_refusals_are_blocked(self):
+        """服务器答了话、但拒绝给我们看：站点活着，只是用不了。"""
+        for code in ("download_http_402", "download_http_400", "download_http_451",
+                     "download_http_421", "download_http_405", "download_http_406",
+                     "download_http_423", "download_http_444", "download_http_464",
+                     "download_http_401", "download_http_403", "download_http_429"):
+            self.assertEqual(health.verdict_of_failure(code), "blocked", code)
+            self.assertFalse(health.counts_as_failure(code), code)
+
+    def test_200_we_could_not_read_is_alive(self):
+        """200 拿到了，只是内容超限或编码不认识——站点是活的。"""
+        for code in ("asset_too_large", "unsupported_content_encoding",
+                     "download_http_202", "download_http_203", "download_http_204"):
+            self.assertEqual(health.verdict_of_failure(code), "alive", code)
+
+    def test_no_answer_is_transient(self):
+        """没应答和 5xx 才可能是真的在坏，也只有这些累加失败计数。"""
+        for code in ("download_transport_failure", "dns_failure", "download_http_503",
+                     "download_http_502", "download_http_408"):
+            self.assertEqual(health.verdict_of_failure(code), "transient", code)
+            self.assertTrue(health.counts_as_failure(code), code)
+
+    def test_redirect_trouble_is_blocked(self):
+        """重定向打转是站点配置错，不是站点要死了。"""
+        for code in ("redirect_loop", "redirect_limit", "redirect_without_location"):
+            self.assertEqual(health.verdict_of_failure(code), "blocked", code)
+
+    def test_our_own_failures_never_escalate(self):
+        """出口代理挂了、URL 不合法、解析到非公网地址：既不能给站下结论，也不能当证据。"""
+        for code in ("download_proxy_failure", "proxy_redirect_host_not_allowed",
+                     "invalid_url", "non_public_address"):
+            self.assertEqual(health.verdict_of_failure(code), "transient", code)
+            self.assertFalse(health.counts_as_failure(code), code)
+
+    def test_dns_failure_is_transient_not_dead(self):
+        """解析失败不能直接判死。
+
+        2026-11-30 实测：14 并发跑 579 个站，从第 62 条起解析器开始返回
+        `198.18.2.x`（fake-IP 测试段），505 个站被判 `dead` 写进库——串行重查时全部正常解析。
+        一次解析器抖动就能把一批活站扔进 90 天不复检的桶里。
+        """
+        with patch("linkmining.health.downloads.public_address",
+                   side_effect=CollectionError("non_public_address")):
+            result = health.check_site("https://sinkholed.example/")
+        self.assertEqual(result.verdict, "transient")
+        self.assertEqual(result.reason, "non_public_address")
+        self.assertFalse(health.counts_as_failure(result.reason))
+
+    def test_dns_failure_counts_towards_escalation(self):
+        """真解析不出来要计入失败证据，三次之后照样认死——只是不再一次就判。"""
+        with patch("linkmining.health.downloads.public_address",
+                   side_effect=CollectionError("dns_failure")):
+            result = health.check_site("https://gone.example/")
+        self.assertEqual(result.verdict, "transient")
+        self.assertTrue(health.counts_as_failure(result.reason))
+        self.assertEqual(health.escalate(result.verdict, 2, reason=result.reason), ("dead", 3))
+
+    def test_unknown_code_is_conservative(self):
+        """未知码当"看不清、不算证据"：算失败会让一次代码改动把一批站慢慢判死。"""
+        for code in ("some_new_code", None, "", "download_http_abc"):
+            self.assertEqual(health.failure_rule(code), ("transient", False), code)
+
+    def test_check_site_maps_402_to_blocked(self):
+        """端到端走一遍：抓取层抛 402，结论必须是 blocked。
+
+        只测 `verdict_of_failure` 不够——真正的缺口在 `check_site` 的 if 链上，
+        表写对了但没接进去，库里还是 100 条活站挂着 transient。
+        """
+        with patch("linkmining.health.downloads.public_address",
+                   return_value=(None, None, "1.2.3.4")), \
+             patch("linkmining.health.downloads.fetch",
+                   side_effect=CollectionError("download_http_402")):
+            result = health.check_site("https://paywalled.example/")
+        self.assertEqual(result.verdict, "blocked")
+        self.assertEqual(result.reason, "download_http_402")
+        self.assertEqual(result.http_status, 402)
+
+    def test_check_site_maps_503_to_transient(self):
+        with patch("linkmining.health.downloads.public_address",
+                   return_value=(None, None, "1.2.3.4")), \
+             patch("linkmining.health.downloads.fetch",
+                   side_effect=CollectionError("download_http_503")):
+            result = health.check_site("https://maintenance.example/")
+        self.assertEqual(result.verdict, "transient")
+        self.assertTrue(health.counts_as_failure(result.reason))
 
 
 class DeepUrlTest(unittest.TestCase):
@@ -1767,17 +1868,66 @@ class SiteCheckWiringTest(unittest.TestCase):
         self.assertEqual(summary["url_gone"], 1)
         self.assertEqual(summary["alive"], 1)
 
-    def test_answered_failure_is_not_counted(self):
-        """402 支付墙：站点应答了，计数清零、不升级，并在汇总里单独计数。
+    def test_own_infrastructure_failure_is_not_counted(self):
+        """出口代理挂了不算"站点在变坏"：自己的问题不能把站判死。
 
-        接线漏了的话 `counts_as_failure` 只是躺着的一个函数——库里 65 条活站照旧
-        被判死，而且日志上看不出来。
+        接线漏了的话 `counts_as_failure` 只是躺着的一个函数——代理抖三下，
+        一批站就被连续失败判成 `dead`，而且日志上看不出来。
         """
-        summary, sent = self.run_check(self.row(), "transient", reason="download_http_402")
+        summary, sent = self.run_check(self.row(), "transient", reason="download_proxy_failure")
         self.assertEqual(sent[0]["verdict"], "transient")
         self.assertEqual(sent[0]["site_failures"], 0)
         self.assertEqual(summary["not_counted"], 1)
         self.assertEqual(summary["escalated"], 0)
+
+    def test_blocked_resets_the_counter(self):
+        """402 支付墙现在是 `blocked`：不升级，也不该把计数留着继续涨。"""
+        summary, sent = self.run_check(self.row(), "blocked", reason="download_http_402")
+        self.assertEqual(summary["blocked"], 1)
+        self.assertEqual(summary["escalated"], 0)
+        self.assertEqual(sent[0]["site_failures"], 0)
+
+    def test_batch_of_environment_failures_is_not_written(self):
+        """一批里过半是"我们这一侧"的失败，整批不写回。
+
+        2026-11-30 没有这道防线：14 并发跑 579 个站，从第 62 条起解析器开始返回
+        `198.18.2.x`（fake-IP 测试段），507 个活站被写成 `dead`，事后只能靠 `--reason` 手工捞回来。
+        """
+        rows = [self.row(id=f"{i:064x}", hostname=f"s{i}.example") for i in range(20)]
+        worker = FakeWorker([], resources=rows)
+        with patch("linkmining.cli.health.check_site",
+                   return_value=health.SiteCheck("transient", "non_public_address")):
+            summary = cli.check_sites(worker, limit=20, workers=1, force=True)
+        self.assertEqual(worker.checks, [])
+        self.assertEqual(summary["env_skipped"], 20)
+        self.assertEqual(summary["written"], 0)
+
+    def test_a_few_environment_failures_still_get_written(self):
+        """偶尔一条是代理抖动，照常写回——防线只在"过半"时才拦。"""
+        rows = [self.row(id=f"{i:064x}", hostname=f"s{i}.example") for i in range(20)]
+
+        def probe(url, timeout=10):
+            return health.SiteCheck("transient", "non_public_address") if url.endswith("s0.example") \
+                else health.SiteCheck("alive", "ok")
+
+        worker = FakeWorker([], resources=rows)
+        with patch("linkmining.cli.health.check_site", side_effect=probe):
+            summary = cli.check_sites(worker, limit=20, workers=1, force=True)
+        self.assertEqual(len(worker.checks), 20)
+        self.assertEqual(summary["env_skipped"], 0)
+        self.assertEqual(summary["written"], 20)
+
+    def test_reason_filter_picks_the_affected_batch(self):
+        """规则改了要定向复判：只挑"上次因为 X 被判"的站，别把整类都重测一遍。"""
+        rows = [self.row(site_reason="non_public_address"),
+                self.row(id="b" * 64, hostname="b.example", site_reason="http_404")]
+        worker = FakeWorker([], resources=rows)
+        with patch("linkmining.cli.health.check_site",
+                   return_value=health.SiteCheck("alive", "ok")):
+            summary = cli.check_sites(worker, limit=10, workers=1, force=True,
+                                      dry_run=True, reason="non_public_address")
+        self.assertEqual(summary["queued"], 1)
+        self.assertEqual(summary["alive"], 1)
 
     def test_domain_filter_picks_one_site(self):
         """判定规则改了之后要复判受影响的单站，`--verdict` 这种批量筛会带上无关的站。"""
@@ -1790,24 +1940,23 @@ class SiteCheckWiringTest(unittest.TestCase):
         self.assertEqual(summary["queued"], 1)
         self.assertEqual(summary["alive"], 1)
 
-    def test_scheduling_reads_the_reason(self):
-        """调度要按上次的原因挑间隔，不能只看结论。
+    def test_scheduling_is_driven_by_the_verdict(self):
+        """调度只看结论：`transient`（3 天）早该重看，`blocked`（14 天）还没到期。
 
-        10 天前判的：真失败（3 天间隔）早该重看，402 支付墙（30 天间隔）还没到期。
-        两者结论都是 `transient`，只按结论挑会把 100 条活站每 3 天白探一次。
+        上一轮靠 `site_reason` 分档是因为 402 支付墙被塞在 `transient` 里，只能
+        按原因把它捞出来给长间隔。结论修对之后它们各归各位，调度不需要再看原因。
         """
         ten_days = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S")
 
-        def queued(stored, fresh):
-            worker = FakeWorker([], resources=[self.row(site_checked_at=ten_days, site_reason=stored)])
+        def queued(stored):
+            worker = FakeWorker([], resources=[self.row(site_checked_at=ten_days, site_verdict=stored)])
             with patch("linkmining.cli.health.check_site",
-                       return_value=health.SiteCheck("transient", fresh)):
+                       return_value=health.SiteCheck("alive", "ok")):
                 return cli.check_sites(worker, limit=10, workers=1, dry_run=True)["queued"]
 
-        self.assertEqual(queued("download_transport_failure", "download_transport_failure"), 1)
-        self.assertEqual(queued("download_http_402", "download_http_402"), 0)
-        # 老数据没有 site_reason：按真失败处理，不能因为缺列就集体延后 30 天
-        self.assertEqual(queued(None, "download_transport_failure"), 1)
+        self.assertEqual(queued("transient"), 1)
+        self.assertEqual(queued("blocked"), 0)
+        self.assertEqual(queued("alive"), 0)
 
 
 class EntryConditionsTest(unittest.TestCase):

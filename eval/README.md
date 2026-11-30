@@ -13,16 +13,23 @@ linkmining sample-sites --per-verdict 25 --seed lm --output eval/sites-2026-11-3
 # 2. 标 label 列（人工）
 # 3. 算指标
 linkmining evaluate-sites --input eval/sites-2026-11-30.csv
+
+# 改完判定规则之后重新测量：先把预测列刷成库里当前的值，标签不动
+python eval/refresh.py --input eval/sites-2026-11-30.csv \
+                       --output eval/sites-2026-11-30-after.csv
 ```
 
 抽样由 `sha256(seed:id)` 排序决定，不用 `random`——库不变、seed 不变，谁抽都是同一批。
+
+`refresh.py` 放在这里而不是 `tmp/`：它产出的是**可比的测量结果**，换台机器得能重跑（第一次那 20 条就是放 `tmp/` 丢的）。
 
 ## 文件
 
 | 文件 | 内容 |
 | --- | --- |
 | `sites-2026-11-30.csv` | 118 条样本 + `label`（人工标注）+ `note`（标注依据）。**这是修复前的快照** |
-| `sites-2026-11-30-after.csv` | 同一批样本、同一份 `label`，只把 `site_verdict` 刷新成当天修完规则后的结论 |
+| `sites-2026-11-30-after.csv` | 同一批样本、同一份 `label`，只把 `site_verdict` 刷新成"修完停放正则 + 挑战页标记"后的结论（准确率 0.907） |
+| `sites-2026-11-30-after-split.csv` | 再刷一次，这次是"修完结论分界 + 解析失败不判死"之后（准确率 0.881）。**这一份不可比**——重测窗口撞上本机解析器故障，4 条被环境打回 `transient`，见 [evaluation.md](../docs/evaluation.md) 7.6 |
 | `sites-2026-11-30.evidence.csv` | 取证中间产物：每条的 DNS / HTTP 状态 / 最终地址 / 标题 / 正文字数 / 停放与挑战标记 |
 
 ## 结果（2026-11-30）

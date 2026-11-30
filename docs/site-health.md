@@ -28,23 +28,32 @@
 
 | verdict | 含义 | 典型依据 | 该怎么做 |
 | --- | --- | --- | --- |
-| `alive` | 正常可访问 | 200 + 正常内容 | 30 天后复检 |
+| `alive` | 正常可访问 | 200 + 正常内容；202/204 无正文；内容超限或编码不认识（200 已应答） | 30 天后复检 |
 | `parked` | 域名停放 / 待售 / 未部署 | 200 但内容是停放页、`Index of /`、账号停用 | 90 天后复检，入口标记失效 |
-| `blocked` | 访问受限 | 401/403/429、Cloudflare 挑战页、robots 拒绝 | 14 天后复检，需要住宅 IP |
-| `transient` | 临时失败 | 超时、5xx、连接重置、重定向打转 | **3 天后复检**，不能当死站 |
+| `blocked` | 站点活着但我们拿不到内容 | 401/403/429、Cloudflare/Akamai 挑战页、robots 拒绝、**402 支付墙、451 法律原因、重定向打转** | 14 天后复检，需要住宅 IP 或付费 |
+| `transient` | 没拿到应答 | 超时、连接重置、DNS 失败、5xx | **3 天后复检**，不能当死站 |
 | `dead` | 持续失效 | DNS 无解析、404/410、域名过期 | 90 天后复检，入口直接废弃 |
 
 **`transient` 和 `dead` 必须分开**，这是整个模块最容易出错的地方。5xx 和超时多半是维护或网络抖动，判死会误杀还能用的站——和入口分析阶段"`blocked` 不能当 `no_entry`"是同一个坑。复检间隔也给 `transient` 最短的 3 天，因为它最可能变回来。
+
+**`blocked` 和 `transient` 的分界线是"服务器有没有应答"，不是"我们顺不顺利"。** 这条线 2026-11-30 才划对：402 支付墙、451、400、421/423/405/406/444 原来都落进 `transient`，等于把一个稳定状态当成"可能在恢复"。库里 102 条这么错着，其中 100 条是活站。
 
 ## 3. 判定顺序
 
 ```
 DNS 解析失败 ────────────────────────→ dead
   ↓ 解析成功（IP 留作证据）
-HTTP 401/403/429 ───────────────────→ blocked
-HTTP 404/410 ───────────────────────→ dead
-HTTP 5xx ───────────────────────────→ transient
-超时 / 连接重置 / 重定向打转 ────────→ transient
+robots 拒绝 ────────────────────────→ blocked
+HTTP 404/410（深路径先回探根路径）──→ dead / alive / parked / blocked
+  ↓ 其余失败一律查 FAILURE_CODES
+  2xx（202/203/204 无正文）─────────→ alive
+  4xx（402/400/401/403/429/451…）───→ blocked
+  408 / 5xx ────────────────────────→ transient
+  1xx / 3xx 收尾异常 ───────────────→ transient（看不清）
+  超时 / 连接重置 / DNS 失败 ────────→ transient
+  重定向打转 / 缺 Location ─────────→ blocked
+  内容超限 / 编码不认识 ────────────→ alive（200 已经应答）
+  我们自己的问题（代理、策略、URL）→ transient，但不计失败
   ↓ 200
 内容是挑战页 / WAF 拒绝页 ─────────→ blocked
 内容是停放页 / 待售页 ──────────────→ parked
@@ -55,6 +64,8 @@ HTTP 5xx ───────────────────────�
 ```
 
 `robots_disallowed` 归 `blocked` 而不是 `dead`：robots 拒绝是站点主动设的门槛，不代表站没了。
+
+这张表是代码里的 `FAILURE_CODES` 常量加 `_http_rule()`，**结论和"算不算失败证据"写在同一个元组里**。分开写会重演 2026-11-30 那次：结论改了、计数没改，100 条活站继续按"连续失败"累加，一周后被判死而日志上看不出异常。
 
 ## 4. 阈值与误判防线
 
@@ -89,20 +100,15 @@ r"|\bfor sale\b\s*[|\-–—]\s*[\w-]+\.(com|net|org|io|co|ai)\b"
 ```python
 RECHECK_DAYS = {"dead": 90, "parked": 90, "blocked": 14, "transient": 3, "alive": 30}
 
-def recheck_days(verdict, reason=None):
-    # transient 分两档：真失败 3 天，服务器应答过但用不了的给 30 天
-    if verdict == "transient" and reason and not counts_as_failure(reason):
-        return RECHECK_DAYS["alive"]
+def recheck_days(verdict):
     return RECHECK_DAYS.get(verdict, 30)
 ```
 
 `check-sites` 默认只处理"到期或从没检测过"的站，队列按 `site_checked_at` 升序（从没检测过的排最前），避免每轮重复测同一批。`--force` 忽略间隔全部重测。
 
-**间隔不只看结论，还看原因。** 同样是 `transient`，"没应答 / 5xx" 3 天后就该再看——站可能马上就回来；而"402 支付墙 / `redirect_loop` / `asset_too_large`"是稳定状态，三天后再看结果一模一样。为此把最近一次的 `reason` 投影到 `resources.site_reason`（迁移 `0011_site_reason.sql`，从 `site_checks` 按 `(checked_at, rowid)` 回填），调度时一起读。判定规则仍在 Python，Worker 只存。
+**间隔只看结论。** 这里原来还有一档"按原因挑间隔"：`transient` 里"服务器应答过但用不了"的给 30 天。那是在结论没修对的前提下打的补丁——402 支付墙被塞在 `transient` 里，只能靠原因把它捞出来给长间隔。现在它们已经是 `blocked`，分档跟着结论走：反爬挡住（`blocked` 的 86%）和支付墙都在 14 天这一档。代价是那 100 条从 30 天变回 14 天（约 +5 次/天），换掉一条特例规则。
 
-实测效果：库里 13915 条资源里**正好 100 条**的复检日期从 `2026-12-03` 变成 `2026-12-30`，和 `counts_as_failure` 排除的那 100 条完全重合。省下约 33 次/天的无效请求。
-
-`site_reason` 缺失时按真失败处理（3 天），不能因为老数据没有这一列就集体延后 30 天。不带 `reason` 上报检测结果会把它清空，否则旧的 402 会一直把间隔撑成 30 天。
+`resources.site_reason` 这一列留着（迁移 `0011_site_reason.sql`），但现在**只用于诊断**——`GET /v1/resources` 上能直接看到"为什么它是 blocked"，调度不再读它。
 
 同一站同一天只留一条记录（`id = resource_id:日期`），复检覆盖当天结论，历史按天累积——这样能看出"连续 N 次失败"，而单次失败不足以判死。
 
@@ -129,31 +135,57 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 四个设计点：
 
-- **只有 `transient` 累加，其余一律清零。** `blocked` 是我们被反爬挡在门外（库里 961 条），既没看到站点状态也不能算成功——它打断连续计数，但不下结论。把 `blocked` 算成失败会把 Cloudflare 站点全判死；算成成功又会掩盖真死站。
-- **同样是 `transient`，服务器应答过的那部分不算失败。** 判据只有一条：**服务器有没有应答**。没应答（连接超时/重置、DNS 失败）和 5xx/52x 才是真的在坏；应答了 402、400、`asset_too_large`、`redirect_loop` 说明站点活着，只是我们用不了——这是稳定状态，再等三天也不会变。详见下一节。
+- **只有 `transient` 累加，其余一律清零。** `blocked` 是我们被反爬挡在门外（库里 1070 条），既没看到站点状态也不能算成功——它打断连续计数，但不下结论。把 `blocked` 算成失败会把 Cloudflare 站点全判死；算成成功又会掩盖真死站。
+- **`transient` 里仍有不算失败证据的少数。** 出口代理挂了、策略拦了、URL 不合法——这是我们自己的问题，既不能给站点下结论，也不能当成它在变坏的证据，否则代理抖三下就能把一批站判死。由 `counts_as_failure()` 按 `FAILURE_CODES` 判。
 - **同一天内的重复检测不累加。** 两次相隔五分钟的抓取不是两份独立证据。没有这道防呆，`check-sites --force` 连跑三轮就能把站判死——这是我自己会踩的操作。判断依据是 `site_checked_at` 的日期是否等于今天。
 - **升级后 `reason` 带上原因**：`http_503（连续 3 次失败）`，`evidence` 里存 `escalated_from` 和 `consecutive_failures`。事后回看能分清"一次就判死"和"连续三次才判死"。
 
 阈值 3 对应约一周（复检间隔 3 天）。这个数是拍的：没有真实的"站点恢复时间"分布支撑，样本要等升级真的发生几十次之后才有。
 
-### 服务器应答过的不算失败
+### 结论按"服务器有没有应答"划界
 
-`transient` 原来是个大筐，什么失败都往里扔，然后一视同仁地累加。按库里 577 条 `transient` 逐站取最近一次结论看，**100 条其实是活站**：
+`transient` 原来是个大筐，什么失败都往里扔：没应答的、应答了但拒绝的、应答了但内容读不了的，全在里面，然后一视同仁地累加"连续失败"。按库里 579 条 `transient` 逐条看：
 
-| 原因 | 条数 | 为什么不算失败 |
-| --- | --- | --- |
-| `download_http_402` | 30 | 支付墙。服务器明确要求付费，站点好好的 |
-| `download_http_202` | 16 | 202 无正文（返回了 `{"status":"queued"}`）。应答了，只是没内容 |
-| `download_http_400` | 13 | 服务器拒绝这个请求。站点在，是我们的请求它不收 |
-| `redirect_loop` | 13 | 站点配置错，重定向成环。稳定的错，不是渐进恶化 |
-| `asset_too_large` | 9 | 撞到我们自己的体积上限 |
-| 其余 | 19 | 421/405/444/204/103/451/464/423/406 各一两条，加编码不认识、URL 不合法 |
+| 原因 | 条数 | 该判什么 | 为什么 |
+| --- | --- | --- | --- |
+| `download_transport_failure` | 374 | `transient` | 没应答。真的可能是站点在坏 |
+| `http_503` / `500` / `502` / `52x` | 96 | `transient` | 服务器说自己坏了，先给它三天 |
+| `dns_failure` | 7 | `transient` | 解析不出来，见下面"解析失败也不能判死" |
+| `download_http_402` | 30 | **`blocked`** | 支付墙。服务器明确要求付费，站点好好的 |
+| `download_http_202` | 16 | **`alive`** | 202 无正文（返回 `{"status":"queued"}`），应答了 |
+| `redirect_loop` | 13 | **`blocked`** | 站点配置错，重定向成环。稳定的错，不是渐进恶化 |
+| `download_http_400` | 13 | **`blocked`** | 服务器拒绝这个请求，站点在 |
+| `asset_too_large` | 9 | **`alive`** | 200 拿到了，撞到我们自己的体积上限 |
+| `redirect_limit` | 2 | **`blocked`** | 同 `redirect_loop`，我们放弃了 |
+| `unsupported_content_encoding` | 2 | **`alive`** | 200 拿到了，编码不认识 |
+| 其余 | 17 | 多数 `blocked` | 421/405/444/464/451/423/406/204/103、URL 不合法 |
 
-如果不区分，这 100 条会在一周内被连续三次判成 `dead`——把活站扔进 90 天才复检的桶里，而且日志上看不出任何异常。改法是加一条 `counts_as_failure(reason)`：剥掉 `download_` 前缀后，`http_5xx`、`transport_failure`、`dns_failure` 才算，其余一律不算并**把计数清零**（服务器答了话就是站还活着的证据，连续失败的链断了）。
+判据只有一条：**服务器有没有应答**。应答了说明站点活着，只是我们用不了——这是稳定状态，再等三天结果一模一样；没应答才可能是真的在坏。
 
-`escalate()` 的 `reason` 是必传的关键字参数，没给默认值：默认"算失败"会让 402 支付墙一周后变 `dead`，默认"不算"会让升级机制整个失效，两种都不报错。调用点只有一个，不值得为省一个参数留这个坑。
+改动分两处，缺一不可：
 
-这 100 条的**复检间隔也一起调了**：从 3 天改成 30 天，靠 `resources.site_reason` 投影实现（见第 5 节）。只改计数不改间隔的话，402 支付墙照样每 3 天白探一次。
+1. **结论**（`verdict_of_failure`）：4xx 一律 `blocked`，2xx 一律 `alive`，5xx 和没应答才 `transient`。
+2. **计数**（`counts_as_failure`）：只有 `transient` 才累加。
+
+两者共用 `FAILURE_CODES` 一张表。分开写就会重演这次的错：先只改了计数（"应答过的不算失败"），结论还挂在 `transient` 下，于是 402 支付墙每 3 天被白探一次；再改结论时又得回头删掉按原因分档的补丁。**一个事实，一处定义。**
+
+`escalate()` 的 `reason` 是必传的关键字参数，没给默认值：默认"算失败"会让自己的代理抖三下就把一批站判死，默认"不算"会让升级机制整个失效，两种都不报错。
+
+### 解析失败也不能判死
+
+`check_site` 原来把 `public_address()` 的任何失败都判 `dead`——包括 `non_public_address`（我们的 SSRF 防护拒绝连接）和 `invalid_url`（数据问题）。
+
+2026-11-30 实测踩到了：`check-sites --verdict transient --force` 14 并发跑 579 个站，**从第 62 条起解析器切到 fake-IP 模式**，全部返回 `198.18.2.x`（RFC 2547 测试段）这类非公网地址，505 个站被判成 `dead` 写进库。串行重查时它们全部正常解析，其中 2 条当场抓通 200。
+
+这类事故的代价特别高：`dead` 的复检间隔是 90 天，等于把一批活站从清单里静默移除三个月，而日志上看不出任何异常（每行都写着"dead non_public_address"，看起来像正常结论）。
+
+三道防线：
+
+- **解析失败判 `transient`，不判 `dead`**。真死站交给连续失败升级，跨三个复检周期都解析不出来才认。
+- **`non_public_address` / `invalid_url` 不计入失败证据**（`FAILURE_CODES` 里 `counted=False`）。这是我们自己的问题，不能算站点在变坏。
+- **一批里过半是"我们这一侧"的失败，整批不写回**（`ENV_FAILURE_RATIO = 0.5`，`summary["env_skipped"]` 会报出来）。上一轮那 507 条就是靠这道防线本该被拦住的——它上线前只能事后用 `check-sites --reason non_public_address --force` 手工捞回来。
+
+顺带修掉一个相关的误判：`public_address` 原来要求**所有**解析结果都是公网地址，于是一条内网 AAAA（`fe80::`、`::1`）就能把整个站拒掉。我们只连一个地址，改成"有一个公网的就行"。
 
 
 ## 6. 实测
@@ -162,15 +194,21 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 | verdict | 条数 | 占比 | 变化 |
 | --- | --- | --- | --- |
-| alive | 11733 | 84.3% | −31（挑战页/WAF 页改判 blocked） |
-| blocked | 997 | 7.2% | +36 |
-| dead | 593 | 4.3% | — |
-| transient | 579 | 4.2% | — |
-| parked | 13 | 0.1% | −5（4 条规则误判 + 1 条站点改版） |
+| alive | 11792 | 84.7% | +59 |
+| blocked | 1055 | 7.6% | +58 |
+| dead | 592 | 4.3% | −1 |
+| transient | 463 | 3.3% | −116 |
+| parked | 13 | 0.1% | — |
 
-**`dead` 从 832 降到 593**：修了深路径 404 之后重判 832 条，**227 条其实是活的**（`url_404_site_alive` 216 + `url_410_site_alive` 11），另有 2 条正常抓通、8 条改判 `blocked`、1 条 `parked`、1 条 `transient`。剩下的 `dead` 里 `dns_failure` 476、`http_404` 109、`http_410` 5——这些是根路径也打不开的，真死。
+**`dead` 从 832 降到 592**：修了深路径 404 之后重判 832 条，**229 条其实是活的**（`url_404_site_alive` 218 + `url_410_site_alive` 11），另有 2 条正常抓通、8 条改判 `blocked`、1 条 `parked`、1 条 `transient`。剩下的 `dead` 构成：`dns_failure` 476、`http_404` 111、`http_410` 5——根路径也打不开，真死。
 
-`site_verdict` 现在 13915 条全部有值，没有一条是未知状态。但其中 **2 条只有投影值、没有历史行**（`searchbliss.com`、`mgldev.scripps.edu`，`site_checked_at` 都是 `2026-11-30T02:12:51`，同一批 12254 行里的）：`site_checks` 总行数 13913 而不是 13915。原因是那次批次里这两站的写入没落成，具体机制没查清——`env.DB.batch` 在 D1 上是事务，理论上不该出现部分成功。它们会在 2026-12-03 到期复检时自愈，先记在这里。
+那 476 条 `dns_failure` 是**旧规则**留下的（当时解析失败直接判死）。按现在的规则它们会先当 `transient`、连续三次才认死；存量不动，90 天后复检时自然走新规则。
+
+**`blocked` 涨到 1055、`transient` 降到 463** 是这一轮"结论按服务器有没有应答划界"的直接结果：402 支付墙 16 条、400 9 条、重定向打转 7 条、421/405/423/464/409 各一两条，从 `transient` 挪进了 `blocked`；202/204 和 `asset_too_large` 挪进了 `alive`。`transient` 现在只剩真失败：`download_transport_failure` 223、5xx 与 52x 60、`dns_failure` 2。
+
+`transient` 里还有 **178 条是 `non_public_address`**，不是站点的问题，是本机解析器在那次重测中切到了 fake-IP 模式（全部返回 `198.18.2.x` 测试段地址）。它们的真实状态**无从得知**（整批检测都在同一天，`site_checks` 同一天只留一行，已被坏数据覆盖），所以统一改回 `transient` 等 3 天后重测——"我们没看到"比"站点死了"诚实。事故经过见第 5 节。
+
+`site_verdict` 现在 13915 条全部有值，没有一条是未知状态。此前有 **2 条只有投影值、没有历史行**（`searchbliss.com`、`mgldev.scripps.edu`），`site_checks` 只有 13913 行；2026-11-30 全量重测后这两条也写进去了，现在 13915 行、0 条孤儿投影。当时"批次里两条没落成"的机制仍未查清（`env.DB.batch` 在 D1 上是事务，理论上不该部分成功），但现象已消失。
 
 **先跑的两批抽样**（随机 400 + 全部 467 个有入口的站）作为对照：
 
@@ -187,7 +225,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 `dead` 的构成（抽查 20 条）：DNS 解析失败 10 条（`affiliate.itunes.apple.com`、`forums.adobe.com`、`cs.usfca.edu` 这类子域确实没了）、HTTP 404 9 条（`nodejs.dev` 已迁到 `nodejs.org`）、HTTP 410 1 条（`topcoder.com`）。
 
-`transient` 的构成（577 条，每站取最近一次结论）：**477 条算失败**——`download_transport_failure` 374、`http_503` 32、`http_500` 24、`http_502` 13、`dns_failure` 7、`http_526`/`http_530` 各 7、`http_520` 5；**100 条不算失败**，构成见上一节的表。
+`transient` 的构成（463 条）：`download_transport_failure` 223、5xx 与 52x 60、`dns_failure` 2、**`non_public_address` 178**（本机解析器故障，见第 5 节）。
 
 `parked` 只剩 13 条（占 0.1%）。**停放页在库里本来就少**——这些资源是从搜索结果采来的，搜索引擎不会把停放页排到前面。原来 18 条里有 5 条是误判：`homefinder.com`（卖房子）、`afternic.com`（域名交易平台本体）、`keyworddiscovery.com`（维护公告页）、`whitebite.github.io`（GitHub Pages 单页）四条是规则误伤，`beginners.re` 是站点从 `Index of /paywall` 改版成了真的书站。剩下的 13 条逐条看过，都是真停放/停用。
 
@@ -195,10 +233,10 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 - **深路径 404 会回探根路径，代价是多一次请求**：`website_url` 常常是多年前的内页，404 不代表站点没了。现在 404/410 会再抓一次根路径，按内容判（防止把停放页当活站）。真死的站多花一次请求，值。评估方法与第一次标注发现的其它问题见 [evaluation.md](evaluation.md)。
 - **`blocked` 是"我们读不到"，不是"站点坏了"**：抽样的 4 条 `blocked` 里，1 条挑战页、1 条正常鉴权响应（`ghcr.io` 401）、2 条 403 无法判断。这个类别不能用来说明站点质量。
-- **`transient` 混了不是"抖动"的失败，但已经不再算成站点变坏**：577 条里 374 条传输失败、96 条 5xx（这两类是真抖动，会累加连续失败），另有 100 条是服务器应答过的（30 条支付墙 402、16 条 202、13 条 400、13 条重定向打转、9 条页面过大等），现在不再累加也不升级。**结论标签还是 `transient`**——它们确实不能当 `alive` 用，只是不该被判死。202/203/204 已改成直接判 `alive`。
+- **`blocked` 现在也装"站点自己的政策"**：402 支付墙、451 法律原因、重定向打转都在里面，和"反爬挡住我们"混在一个结论值下。要分清得再拆一类（比如 `restricted`），会牵动下游所有按五类筛站的地方，收益只是查询方便——`site_reason` 已经能区分，没做。
+- **`transient` 里有 178 条是"我们不知道"**：本机解析器切到 fake-IP 模式时判出来的，站点本身可能完全正常。它们的 `site_reason` 是 `non_public_address`，3 天后自动重测。看分布时别把这 178 条当成"站点在变坏"。
 - **`http_status` 和 `final_url` 只在 200 时可靠**：抓取层（`downloads.Download`）现在带 `status` 和 `redirects`，200 走正常返回；非 200 的状态码在异常路径上仍是从 `download_http_403` 这类错误码里正则解析出来的。要精确记录每一次跳转，得把异常路径也改成返回完整响应对象。
 - **停放页的召回在 118 条评估集里是 12/13**，剩下那 1 条是 `renovarenergy.com`：根路径跳到 `atom.com/name/RenovarEnergy`（域名交易页）返回 403，系统判 `blocked`。**这是定义之争**——站点确实被挂了待售，但我们只看到 403。日文、德文的停放页会不会漏判成 `alive` 还没验证过，别当成已解决。
 - **不做垃圾页识别**：关键词堆砌、隐藏链接、大量无关外链都没做，而且是**用数据否掉的**——118 个入口页内联隐藏内容 0 命中，重复整句唯一命中是价格说明（误判）。证据在 [evaluation.md](evaluation.md) 第 6 节，不要重做。
 - **`transient` 的升级要等三个周期**：连续 3 次才降级为 `dead`，所以一个站真的死了，最迟约一周后才会被认出来（复检间隔 3 天）。这是有意的——判早了会误杀维护中的站。阈值没有真实分布支撑，是拍的。
-- **`transient` 的结论标签仍然是一个筐**：402 支付墙、`redirect_loop`、`asset_too_large` 已经不算失败、复检也降到 30 天，但 `verdict` 还是 `transient`。要让 `GET /v1/resources?site_verdict=transient` 直接分出"真抖动"和"用不了"，得拆成两个结论值——那会牵动下游所有按五类筛站的地方，收益只是查询方便，没做。
 - **JS 渲染的空壳页判 alive**：`rn.mobile.ant.design` 返回 200、1619 字节、正文 0 字符，判 `alive`。保守处理，不误杀。

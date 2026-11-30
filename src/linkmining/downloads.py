@@ -132,10 +132,13 @@ def public_address(url):
     except OSError:
         raise CollectionError("dns_failure", retry=True) from None
     addresses = [info[4][0] for info in infos]
-    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+    # 只要有一个公网地址就能连——我们只连一个。原来要求"所有地址都是公网"，
+    # 于是带一条内网 AAAA（`fe80::`、`::1`）的站被整个拒掉，而这些站用 IPv4 明明能开。
+    usable = [address for address in addresses if ipaddress.ip_address(address).is_global]
+    if not usable:
         raise CollectionError("non_public_address")
-    addresses.sort(key=lambda address: ipaddress.ip_address(address).version)
-    return parsed, port, addresses[0]
+    usable.sort(key=lambda address: ipaddress.ip_address(address).version)
+    return parsed, port, usable[0]
 
 
 class PublicConnection(http.client.HTTPConnection):

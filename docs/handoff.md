@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 更新日期 | 2026-11-30 |
-| 基线提交 | `8e52eaa`（Reject whole hosts that can never be a submission target） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条）并接入连续失败升级、按原因分级的复检间隔、118 条评估集（准确率 0.907）；Phase 4 条件识别已落地（628 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（六层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
+| 基线提交 | `cf4b4e2`（Measure verdict accuracy on 118 labelled sites） |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（628 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（六层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) · [质量评估](evaluation.md) |
 
 ## 1. 一页速览
@@ -169,12 +169,17 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 3. ~~多入口独立存储与证据链~~ **已做（2026-11-30）**：迁移 `0005_multi_entry.sql`，
    `discover_entries` 保留全部候选，`--retry-found` 回填 457 个资源、621 条入口（后续涨到 628）、100% 带锚文本证据。
 4. ~~Phase 2 网站清洗~~ **部分完成（2026-11-30）**：五类判定 + 复检间隔 + `site_checks` 表已落地，
-   全量 13915 条实测（alive 11764）；464 个有入口的站里 463 个 alive，没有死站。
+   全量 13915 条实测（alive 11792）；464 个有入口的站里 463 个 alive，没有死站。
    ~~连续失败计数转 `dead`~~ **已做（2026-11-30）**：`resources.site_failures`（迁移 0010）+ `health.escalate()`，
    连续 3 次 `transient` 降为 `dead`；同一天重复检测不累加（否则 `--force` 连跑三轮就能判死）；
-   `blocked` 打断计数但不下结论。**服务器应答过的 `transient` 也不算失败**——402 支付墙 30 条、400 13 条、
-   `asset_too_large` 9 条、`redirect_loop` 13 条等共 100 条是活站，按老口径一周后会被误判成 `dead`；
-   这 100 条的**复检间隔也从 3 天改成 30 天**（`resources.site_reason` 投影，迁移 0011）。
+   `blocked` 打断计数但不下结论。~~服务器应答过的 `transient` 不算失败~~ **已彻底改掉（2026-11-30）**：
+   结论本身按"服务器有没有应答"划界，`FAILURE_CODES` 一张表同时给出结论和"算不算失败证据"——
+   4xx → `blocked`、2xx → `alive`、5xx 与没应答才是 `transient`。分布因此变成
+   alive 11792 / blocked 1055 / dead 592 / transient 463 / parked 13。
+   **同一次改动还修了一个更危险的东西**：`public_address()` 失败原来一律判 `dead`，而 14 并发下
+   解析器会切到 fake-IP（返回 `198.18.2.x` 测试段），**507 个活站被判死写进库**。现在解析失败判
+   `transient` 交给连续升级，并且一批里过半是本机失败就整批不写回（`ENV_FAILURE_RATIO`）。
+   复盘见 [site-health.md](site-health.md) 第 5 节。
    ~~可重复的有效性评估集~~ **已做（2026-11-30）**：`sample-sites`（分层抽样，sha256 排序可复算）+
    `evaluate-sites`（混淆矩阵 + 每类 P/R）。**扩到 118 条并算出准确率**：修复前 0.856、修复后 0.907，
    `dead` 25/25 全对。标注结果进仓库 `eval/`（第一次的 20 条放在 `tmp/` 被 gitignore，丢了）。
@@ -188,8 +193,8 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    隐藏，不解析 `<style>` 就看不到），重复整句唯一命中是价格说明（误判）。结构特征判不了"低价值目录站"，
    差别在语义。证据留在 evaluation.md 第 6 节。
 5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
-   alive 11764、blocked 961、dead 593、transient 579、parked 18（深路径 404 修完后重判）。
-   467 个有入口的站全部 alive。
+   alive 11792、blocked 1055、dead 592、transient 463、parked 13（深路径 404 + 结论分界修完后重判）。
+   464 个有入口的站里 463 个 alive。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
 7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 六层分级（53/321/68/116/69/1）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
 8. **Phase 4 剩余：条件变化的复检**：现在 78% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停），但还没有「到期重判」的机制（`conditioned_at` 有，没有 due 查询）。
