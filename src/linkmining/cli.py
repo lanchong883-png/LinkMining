@@ -691,7 +691,8 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             return row, health.SiteCheck("transient", type(error).__name__)
 
     summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
-               "dead": 0, "escalated": 0, "url_gone": 0, "not_counted": 0, "env_skipped": 0}
+               "dead": 0, "escalated": 0, "url_gone": 0, "not_counted": 0, "env_skipped": 0,
+               "tls_unverified": 0}
     checked_at = datetime.now(UTC).isoformat(timespec="seconds")
     batch = []
     environment_broken = 0
@@ -718,6 +719,9 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             evidence["consecutive_failures"] = failures
             if escalated:
                 evidence["escalated_from"] = result.verdict
+            # 证书没过校验、降级抓到的内容：结论照给，但要能数出来有多少条。
+            if evidence.get("tls_unverified"):
+                summary["tls_unverified"] += 1
             batch.append({
                 "id": row["id"],
                 "verdict": effective,
@@ -1064,6 +1068,46 @@ def verify_submitted(worker, target, due_days=14, workers=4, timeout=12, dry_run
     return summary
 
 
+def reconcile_sites(worker, dry_run=False, limit=None):
+    """把库里存着的结论按**现行规则**重算，找出规则切换留下的不自洽记录。
+
+    判定规则改过之后，旧结论不会自己变成新规则的形状。2026-11-30 那次：
+    "解析失败直接判死"改成"解析失败判 transient、连续三次才认死"，但库里 476 条
+    `dead` + `dns_failure` + 连续失败 0 次的记录还在——这个组合在现行规则下
+    不可能出现，而 `dead` 的复检间隔是 90 天，等于让这 476 个站静默消失三个月。
+
+    这条命令**不联网**：它只做账目对平（结论与计数的组合是否自洽），不做重判。
+    重判要等网络恢复后走 `check-sites --reason ...`，那是另一件事。
+    """
+    plan = []
+    counts = {}
+    for row in rows(worker, {}):
+        verdict = row.get("site_verdict")
+        if not verdict:
+            continue
+        reason = row.get("site_reason") or ""
+        failures = row.get("site_failures") or 0
+        new_verdict, new_failures, changed = health.reconcile(verdict, reason, failures)
+        if not changed:
+            continue
+        key = (verdict, reason, failures, new_verdict, new_failures)
+        counts[key] = counts.get(key, 0) + 1
+        plan.append({
+            "id": row["id"],
+            "verdict": new_verdict,
+            "reason": reason,
+            "site_failures": new_failures,
+            # 只更新投影，不写 site_checks：没有新检测，就不能覆盖那天留下的取证。
+            "reconciled": True,
+        })
+    if limit:
+        plan = plan[:limit]
+    if plan and not dry_run:
+        for start in range(0, len(plan), 100):
+            worker.request("POST", "/sites/checks", json={"items": plan[start:start + 100]})
+    return {"changed": len(plan), "groups": counts, "written": 0 if dry_run else len(plan)}
+
+
 def sample_sites(worker, per_verdict=10, seed="lm", output=None, entry_status=None):
     """按结论分层抽样，导出一份待标注的 CSV。
 
@@ -1277,6 +1321,9 @@ def parser():
     sampling.add_argument("--output", type=Path, default=Path("site-sample.csv"))
     evaluating = sub.add_parser("evaluate-sites")
     evaluating.add_argument("--input", type=Path, required=True, help="填好 label 列的 CSV")
+    reconciling = sub.add_parser("reconcile-sites")
+    reconciling.add_argument("--dry-run", action="store_true", help="只报不自洽的记录，不写回")
+    reconciling.add_argument("--limit", type=int, help="本次最多修多少条")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -1389,6 +1436,14 @@ def main():
                                         args.output, args.entry_status)
             elif args.command == "evaluate-sites":
                 response = evaluate_sites(args.input)
+            elif args.command == "reconcile-sites":
+                result = reconcile_sites(worker, args.dry_run, args.limit)
+                for (old, reason, failures, new, new_failures), count in sorted(
+                        result["groups"].items(), key=lambda item: -item[1]):
+                    print(f"{count:5} 条  {old}/{failures} 次失败 → {new}/{new_failures} 次失败  ({reason})")
+                print(json.dumps({"changed": result["changed"], "written": result["written"]},
+                                 ensure_ascii=False))
+                return 0
             elif args.command == "submissions":
                 result = list_submissions(worker, {
                     "status": args.status, "resource_id": args.resource_id, "entry_id": args.entry_id,

@@ -336,6 +336,51 @@ class ParsingTest(unittest.TestCase):
             page = downloads.fetch("https://cert.example/", robots=False)
         self.assertEqual(page.body, b"<html>ok</html>")
         self.assertEqual(attempts, [False, True])
+        # 降级必须留痕：静默降级等于我们对一批站悄悄不校验证书，
+        # 谁也不知道哪些结论是在这个前提下得出的。
+        self.assertTrue(page.tls_unverified)
+
+    def test_verified_fetch_is_not_flagged(self):
+        """正常校验通过的抓取不能被标成降级——否则这个标记就没有区分力。"""
+        class FakeHeaders:
+            @staticmethod
+            def get_all(name):
+                return []
+
+        class FakeResponse:
+            status = 200
+            headers = FakeHeaders()
+
+            def getheader(self, name, default=None):
+                return "text/html" if name == "Content-Type" else default
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=0):
+                return b"<html>ok</html>"
+
+        class FakeConnection:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, *args, **kwargs):
+                pass
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                pass
+
+        target = urlsplit("https://good.example/")
+        with patch.object(downloads, "public_address", return_value=(target, 443, "1.2.3.4")), \
+                patch.object(downloads, "PublicConnection", FakeConnection):
+            page = downloads.fetch("https://good.example/", robots=False)
+        self.assertFalse(page.tls_unverified)
 
     def test_github_web_search_and_repository(self):
         def respond(request):
@@ -1552,6 +1597,56 @@ class PublicAddressTest(unittest.TestCase):
             self.resolve(["127.0.0.1", "10.0.0.5"])
         self.assertEqual(caught.exception.code, "non_public_address")
 
+    def test_fake_ip_range_is_its_own_code(self):
+        """整段解析到 `198.18.0.0/15` = 本机代理在拦流量，不是 URL 数据有问题。
+
+        2026-11-30：14 并发跑 579 个站，从第 62 条起解析器切到 fake-IP，全部返回
+        `198.18.2.x`。原来这种情况和"数据里写了内网地址"共用一个 `non_public_address`，
+        日志上分不出是"这一条脏"还是"整批被代理拦了"，505 个站被误判成 `dead`。
+        """
+        with self.assertRaises(CollectionError) as caught:
+            self.resolve(["198.18.2.43", "198.18.2.44"])
+        self.assertEqual(caught.exception.code, "dns_intercepted")
+        # 混着真公网地址时照常连——代理常常只拦一部分
+        _parsed, _port, address = self.resolve(["198.18.2.43", "93.184.216.34"])
+        self.assertEqual(address, "93.184.216.34")
+
+    def test_fake_ip_is_an_environment_failure(self):
+        """fake-IP 必须计入环境故障，否则批级防线看不见它。"""
+        self.assertEqual(health.verdict_of_failure("dns_intercepted"), "transient")
+        self.assertFalse(health.counts_as_failure("dns_intercepted"))
+        self.assertTrue(health.is_environment_failure("dns_intercepted"))
+
+
+class TrustedContextTest(unittest.TestCase):
+    """TLS 校验上下文必须同时装上 certifi 和系统证书库。
+
+    只装系统库时，`example.com`（Cloudflare 2026 签发链）握手会失败在**我们这一侧**，
+    然后被 `fetch` 当成"站点证书不可信"降级成 `verify_mode=CERT_NONE` 重试——对所有
+    这类站点等于关掉证书校验。这不是判定错误，是安全问题。
+    """
+
+    def test_loads_both_stores(self):
+        import certifi
+
+        context = downloads._trusted_context()
+
+        def names(ctx):
+            return {dict(item[0] for item in cert.get("subject", ())).get("commonName", "")
+                    for cert in ctx.get_ca_certs()}
+
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        certifi_names = names(ssl.create_default_context(cafile=certifi.where()))
+        system_names = names(ssl.create_default_context())
+        # 并集必须覆盖两边各自独有的证书
+        self.assertTrue((certifi_names - system_names) <= names(context))
+        self.assertTrue((system_names - certifi_names) <= names(context))
+
+    def test_builds_a_fresh_context_each_call(self):
+        """上下文不是线程安全的，14 并发共用一个可能互相踩。"""
+        self.assertIsNot(downloads._trusted_context(), downloads._trusted_context())
+
 
 class FailureVerdictTest(unittest.TestCase):
     """抓取失败该判哪一类：分界线是**服务器有没有应答**，不是我们顺不顺利。
@@ -1814,6 +1909,68 @@ class AnsweredFailureTest(unittest.TestCase):
         self.assertEqual(
             health.escalate("transient", 2, counted=False, reason="download_http_402"),
             ("transient", 2))
+
+
+class ReconcileTest(unittest.TestCase):
+    """规则改过之后，旧结论不会自己变成新规则的形状。
+
+    2026-11-30 之前"解析失败直接判死"，留下 476 条 `dead` + `dns_failure` + 连续失败
+    **0** 次。这个组合在现行规则下不可能出现，而 `dead` 的复检间隔是 90 天——不修就是
+    让 476 个站静默消失三个月。`reconcile` 只做账目对平，不联网、不重判。
+    """
+
+    def test_dead_by_dns_failure_without_evidence_becomes_transient(self):
+        """旧规则一次解析失败就判死，现行规则要跨三个复检周期。"""
+        self.assertEqual(health.reconcile("dead", "dns_failure", 0), ("transient", 0, True))
+
+    def test_dead_with_three_failures_stays_dead(self):
+        """真攒够三次的不能改回去——那是有证据的结论。"""
+        self.assertEqual(health.reconcile("dead", "transport_failure", 3), ("dead", 3, False))
+
+    def test_terminal_reasons_stay_dead(self):
+        """404/410 是服务器明确说"这个地址没有"，不靠连续失败升级，不该被动。"""
+        for reason in ("http_404", "http_410", "no_url"):
+            self.assertEqual(health.reconcile("dead", reason, 0), ("dead", 0, False), reason)
+
+    def test_answered_failures_are_reruled_and_lose_the_count(self):
+        """402 支付墙现在算 `blocked`（服务器答了话），计数也必须归零。
+
+        这正是 `FAILURE_CODES` 一张表管两件事的意义：结论改了、计数没改，
+        就会重演"100 条活站挂在 transient 下、一周后被连续失败判死"那次。
+        """
+        self.assertEqual(
+            health.reconcile("transient", "download_http_402", 2), ("blocked", 0, True))
+
+    def test_success_paths_are_left_alone(self):
+        """`ok` / `challenge_page` 不是失败码，结论就是当时看到的那个。"""
+        for verdict, reason in (("alive", "ok"), ("blocked", "challenge_page"),
+                                ("parked", "domain_for_sale"), ("alive", "url_404_site_alive")):
+            self.assertEqual(health.reconcile(verdict, reason, 0), (verdict, 0, False), reason)
+
+    def test_transient_past_threshold_is_escalated(self):
+        """反过来也要修：攒够三次还挂着 transient 的，应该已经是 dead。"""
+        self.assertEqual(health.reconcile("transient", "http_503", 3), ("dead", 3, True))
+
+    def test_cli_writes_projection_only(self):
+        """重算不能伪造一条检测记录——`site_checks` 是历史，没检测就不能覆盖。"""
+        resource = {"id": "b" * 64, "hostname": "x.example", "website_url": "https://x.example",
+                    "site_verdict": "dead", "site_reason": "dns_failure", "site_failures": 0}
+        worker = FakeWorker([], resources=[resource])
+        result = cli.reconcile_sites(worker)
+        self.assertEqual(result["changed"], 1)
+        self.assertEqual(len(worker.checks), 1)
+        sent = worker.checks[0]
+        self.assertEqual(sent["verdict"], "transient")
+        self.assertTrue(sent["reconciled"])
+        self.assertNotIn("checked_at", sent)
+
+    def test_cli_dry_run_writes_nothing(self):
+        resource = {"id": "b" * 64, "hostname": "x.example", "website_url": "https://x.example",
+                    "site_verdict": "dead", "site_reason": "dns_failure", "site_failures": 0}
+        worker = FakeWorker([], resources=[resource])
+        result = cli.reconcile_sites(worker, dry_run=True)
+        self.assertEqual(result["changed"], 1)
+        self.assertEqual(worker.checks, [])
 
 
 class SiteCheckWiringTest(unittest.TestCase):

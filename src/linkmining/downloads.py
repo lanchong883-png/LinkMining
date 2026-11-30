@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
+import certifi
 import httpx
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -115,6 +116,14 @@ class Download:
     status: int = 200
     # 跳转经过的地址（不含最终地址）。Phase 5 要判断链接是否被重定向到别处。
     redirects: tuple[str, ...] = ()
+    # 这次抓取关掉了证书校验。证书过期/自签名的站，浏览器给警告但内容仍是公开的，
+    # 所以降级重试一次——但**必须留下痕迹**：静默降级等于我们对一批站悄悄不校验
+    # 证书，谁也不知道哪些结论是在这个前提下得出的。
+    tls_unverified: bool = False
+
+
+# fake-IP 代理的地址段（RFC 2547 基准测试段）。见 `public_address()` 里的说明。
+_FAKE_IP_PREFIX = "198.18."
 
 
 def public_address(url):
@@ -132,13 +141,41 @@ def public_address(url):
     except OSError:
         raise CollectionError("dns_failure", retry=True) from None
     addresses = [info[4][0] for info in infos]
+    # `198.18.0.0/15` 是 RFC 2547 的基准测试段，`is_global` 对它返回 False，
+    # 所以下面那道 `usable` 已经能把它拦下——但拦完只会报 `non_public_address`，
+    # **和"数据里写了个内网地址"分不开**。而本机出口的 TUN 客户端在 fake-IP 模式下
+    # 会把**每个**域名都解析到这个段（2026-11-30：579 个站里 505 个被这样判成 `dead`）。
+    #
+    # 单独给一个码是为了让日志一眼看出"整批都在 fake-IP 里"= 本机代理在拦流量，
+    # 而不是逐条去查 URL 数据；也让 `--reason dns_intercepted` 能定向重判这一批。
+    # 判据是**全部**地址都落在这一段——混着返回真公网地址时照常连。
+    if addresses and all(address.startswith(_FAKE_IP_PREFIX) for address in addresses):
+        raise CollectionError("dns_intercepted")
     # 只要有一个公网地址就能连——我们只连一个。原来要求"所有地址都是公网"，
     # 于是带一条内网 AAAA（`fe80::`、`::1`）的站被整个拒掉，而这些站用 IPv4 明明能开。
     usable = [address for address in addresses if ipaddress.ip_address(address).is_global]
     if not usable:
         raise CollectionError("non_public_address")
-    usable.sort(key=lambda address: ipaddress.ip_address(address).version)
     return parsed, port, usable[0]
+
+
+def _trusted_context():
+    """建立一个**新**的校验上下文，同时装载 certifi 与系统证书库。
+
+    为什么不能只靠 `ssl.create_default_context()`：
+    Windows 上它读的是注册表里的 `ROOT` 存储，而某些根证书（新签发的中转 CA）
+    要等系统更新才进来；`example.com` 现在挂在 `Cloudflare TLS Issuing ECC CA 3`
+    下面，这个中间证书的根在两边库都没有，于是 TLS 握手在**我们这一侧**失败——
+    不是站点证书有问题。2026-11-30 之前 `fetch` 把这种失败当成"站点证书不可信"
+    降级成 `verify_mode=CERT_NONE` 重试，等于对所有这类站点都不再校验证书。这是
+    安全漏洞，不只是判定错误。
+
+    certifi 和系统库互相不覆盖：certifi 更新快但缺企业内网根，系统库有内网根但
+    更新慢。两个都装，取并集。`load_verify_locations` 是加不是替换，所以顺序无关。
+    """
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    return context
 
 
 class PublicConnection(http.client.HTTPConnection):
@@ -155,7 +192,8 @@ class PublicConnection(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.create_connection((self.address, self.port), self.timeout)
         if self.tls:
-            context = ssl.create_default_context()
+            # 每次新建上下文：上下文不是线程安全的，14 并发共用一个可能互相踩。
+            context = _trusted_context()
             if self.insecure:
                 # 证书过期/自签名的站，浏览器给警告但内容仍是公开的。抓正文时降级一次，
                 # 由 fetch 记录降级事实，而不是直接放弃整个站点。
@@ -181,7 +219,7 @@ def approved_proxy(url):
 def proxy_download(url, proxy, headers):
     """Use an explicitly approved platform egress proxy for configured public hosts."""
     try:
-        with httpx.Client(proxy=proxy, trust_env=False, verify=ssl.create_default_context(), timeout=15) as client:
+        with httpx.Client(proxy=proxy, trust_env=False, verify=_trusted_context(), timeout=15) as client:
             with client.stream("GET", url, headers=headers) as response:
                 if response.is_redirect:
                     location = response.headers.get("location")
@@ -295,7 +333,8 @@ def fetch(url, validators=None, robots=True, timeout=15):
                         next_url = urljoin(current, location)
                         break
                     if response.status == 304:
-                        return Download(b"", current, "", unchanged=True, redirects=tuple(chain))
+                        return Download(b"", current, "", unchanged=True, redirects=tuple(chain),
+                                        tls_unverified=insecure)
                     if response.status != 200:
                         delay = response.getheader("Retry-After") or ""
                         raise CollectionError(f"download_http_{response.status}",
@@ -310,7 +349,8 @@ def fetch(url, validators=None, robots=True, timeout=15):
                         raise CollectionError("asset_too_large")
                     return Download(body, current, response.getheader("Content-Type", ""),
                                     response.getheader("ETag"), response.getheader("Last-Modified"),
-                                    status=response.status, redirects=tuple(chain))
+                                    status=response.status, redirects=tuple(chain),
+                                    tls_unverified=insecure)
             except ssl.SSLCertVerificationError:
                 if insecure:
                     raise CollectionError("tls_verification_failed") from None

@@ -455,6 +455,21 @@ async function recordSiteChecks(env: Env, request: Request) {
     const verdict: string = item.verdict;
     const stamp = typeof item.checked_at === "string" && item.checked_at ? item.checked_at : new Date().toISOString();
     const reason = typeof item.reason === "string" ? item.reason.slice(0, 200) : null;
+    // 规则切换后的账目对平（Python 侧 `reconcile-sites`）：只改 resources 上的投影，
+    // **不写 site_checks**。那是一次真实的检测历史，没有新检测就不能覆盖它——
+    // 否则 `checked_at` 那天留下的取证会被一条"重算结论"替换掉，等于伪造记录。
+    if (item.reconciled === true) {
+      statements.push(env.DB.prepare(
+        "UPDATE resources SET site_verdict=?, site_failures=?, site_reason=? WHERE id=?",
+      ).bind(
+        verdict,
+        typeof item.site_failures === "number" && item.site_failures > 0
+          ? Math.min(Math.round(item.site_failures), 999) : 0,
+        reason,
+        resourceId,
+      ));
+      continue;
+    }
     // 同一天同一站只留一条：复检覆盖当天结论，历史按天累积，复检时能看出"连续失败"。
     statements.push(env.DB.prepare(
       `INSERT OR REPLACE INTO site_checks

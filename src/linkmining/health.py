@@ -180,6 +180,9 @@ FAILURE_CODES = {
     "download_proxy_failure": ("transient", False),
     "invalid_url": ("transient", False),
     "non_public_address": ("transient", False),
+    # 解析结果整段落在 fake-IP 段（198.18.0.0/15）：本机代理在拦流量，不是域名没了。
+    # 和 `non_public_address` 同类——我们的问题，给不出站点结论，也不算它在变坏。
+    "dns_intercepted": ("transient", False),
 }
 
 
@@ -231,7 +234,7 @@ def counts_as_failure(reason):
 # 这些失败说明**我们这一侧**出了问题，不是站点的：出口代理挂了、策略拦了、
 # 解析器返回了非公网地址。单条无所谓（判 transient、不计失败），但一批里占比过高
 # 就是本机网络坏了——2026-11-30 那次 579 个站里有 507 个是这么来的。
-ENVIRONMENT_CODES = frozenset({"non_public_address", "download_proxy_failure",
+ENVIRONMENT_CODES = frozenset({"non_public_address", "dns_intercepted", "download_proxy_failure",
                                "proxy_redirect_host_not_allowed"})
 
 
@@ -270,6 +273,49 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
         count += 1
         return ("dead" if count >= threshold else "transient"), count
     return verdict, 0
+
+
+# 这些原因本身就是"站点/页面确实没了"，不靠连续失败升级得到。
+# 404/410 是服务器明确说"这个地址没有"，`no_url` 是数据里压根没网址。
+TERMINAL_DEAD = frozenset({"http_404", "http_410", "no_url"})
+
+
+def is_failure_code(reason):
+    """这个 reason 是不是一次抓取失败（而不是"抓到了、内容是 X"）。"""
+    code = (reason or "").removeprefix("download_")
+    return code in FAILURE_CODES or code.startswith("http_")
+
+
+def reconcile(verdict, reason, failures=0, threshold=FAILURE_THRESHOLD):
+    """按现行规则重算库里存着的结论，返回 (结论, 计数, 是否改动)。
+
+    库里的结论可能是旧规则写的。2026-11-30 之前"解析失败直接判死"，留下 476 条
+    `dead` + `dns_failure` + 连续失败 **0** 次——现行规则里这个组合不可能出现：
+    `dns_failure` 判 `transient` 并计数，要跨三个复检周期才升级成 `dead`。
+
+    不修的话它们要等 90 天（`dead` 的复检间隔）才走新规则，期间等于把 476 个站
+    从清单里静默移除三个月。这正是上一轮那条事故的同一类代价，只是发生在规则切换时。
+
+    三种情况：
+      1. 终局原因（404/410/no_url）→ `dead`、计数归零。
+      2. 失败码 → 结论和计数由 `FAILURE_CODES` 决定，计数只有 0 或 >=阈值两种合法值。
+      3. 成功路径的原因（`ok` / `challenge_page` / `domain_for_sale` / `url_404_site_alive`…）
+         → 结论就是当时看到的那个，只要求计数为 0。
+
+    只改**可以证明**不自洽的记录，不做"顺手重判"：重判要联网，而 `reconcile` 的
+    意义正是在网络不可用时也能把账做平。
+    """
+    count = _counter(failures)
+    if reason in TERMINAL_DEAD:
+        expected = ("dead", 0)
+    elif is_failure_code(reason):
+        if not counts_as_failure(reason):
+            expected = (verdict_of_failure(reason), 0)
+        else:
+            expected = ("dead" if count >= threshold else "transient", count)
+    else:
+        expected = (verdict, 0)
+    return expected[0], expected[1], expected != (verdict, count)
 
 
 @dataclass
@@ -466,6 +512,11 @@ def check_site(url, timeout=10):
         html = page.body.decode("utf-8", "replace") if page.body else ""
     kind, evidence = classify_content(html, page.url or url)
     evidence["bytes"] = len(page.body)
+    # 证书没过校验、降级抓到的内容。结论照给（内容可能是真的），但必须留痕：
+    # 2026-11-30 之前这里静默降级，谁也不知道哪些 `alive` 是在不校验证书的前提下
+    # 得出的。根因是系统证书库缺 Cloudflare 新根，见 `downloads._trusted_context`。
+    if getattr(page, "tls_unverified", False):
+        evidence["tls_unverified"] = True
 
     if kind == "challenge":
         return SiteCheck("blocked", "challenge_page", dns_ok=True, address=address, http_status=200,

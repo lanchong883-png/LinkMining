@@ -80,6 +80,10 @@ linkmining evaluate-sites --input eval/sites-2026-11-30.csv
 # 定向复判（改了判定规则之后）
 linkmining check-sites --domain example.com --force          # 单站
 linkmining check-sites --reason non_public_address --force   # 上次因某个原因判的那批
+
+# 账目对平（改了规则之后，把旧结论按新规则重算；不联网）
+linkmining reconcile-sites --dry-run                         # 先看有哪些不自洽
+linkmining reconcile-sites                                   # 写回投影，不动 site_checks
 ```
 
 采集退出码：`0` 队列已处理完；`2` 有失败或待完成任务（按 `report` 里的 ID 调 `resume`）。

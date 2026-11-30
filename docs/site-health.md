@@ -187,6 +187,43 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 顺带修掉一个相关的误判：`public_address` 原来要求**所有**解析结果都是公网地址，于是一条内网 AAAA（`fe80::`、`::1`）就能把整个站拒掉。我们只连一个地址，改成"有一个公网的就行"。
 
+**fake-IP 现在有自己的错误码 `dns_intercepted`**。`198.18.0.0/15` 是 RFC 2547 的基准测试段，`is_global` 对它返回 False，所以上面那道 `usable` 其实已经拦下了——但拦完只报 `non_public_address`，和"URL 数据里写了个内网地址"分不开。分开之后日志一眼能看出"整批都在 fake-IP 里 = 本机代理在拦流量"，`--reason dns_intercepted` 也能定向重判这一批。判据是**全部**地址都落在这一段：混着真公网地址时照常连。
+
+### 证书库不全，导致静默关掉证书校验
+
+这一轮还查出另一个更隐蔽的问题，起因是本地复测时 `example.com` 握手失败：
+
+| 证书库 | 结果 |
+| --- | --- |
+| 系统库（`ssl.create_default_context()`） | 失败，`unable to get local issuer certificate` |
+| certifi | 通过 |
+| 两者并集 | 通过 |
+
+`example.com` 现在挂在 `Cloudflare TLS Issuing ECC CA 3` 下面，根证书只在 certifi 里有，Windows 的系统 `ROOT` 存储要等系统更新才进。而 `PublicConnection.connect()` 只用了 `ssl.create_default_context()`——**我们这一侧证书库不全**，不是站点证书有问题。
+
+真正的危害不在握手失败，在失败之后：`fetch` 把任何 `SSLCertVerificationError` 都当成"站点证书不可信"，降级成 `verify_mode=CERT_NONE` 重试一次。于是对所有这类站点，我们都在**不校验证书**的前提下抓内容，而且**没有任何记录**。这不是判定错误，是安全漏洞。
+
+改了三处：
+
+1. `_trusted_context()`：同时装系统库和 certifi，取并集（两者互不覆盖——certifi 更新快但缺企业内网根，系统库有内网根但更新慢）。每次新建上下文，不共享：上下文不是线程安全的，14 并发共用一个可能互相踩。
+2. `Download.tls_unverified`：降级后必须留痕。`check-sites` 汇总里多一个 `tls_unverified` 计数，`evidence` 里也多一个标记——结论照给（内容可能是真的），但要知道有多少条是在这个前提下得出的。
+3. 库内实测**没有一条** `tls_verification_failed`，说明这个降级路径从未把站判死，只影响校验强度。存量不需要修。
+
+### 规则切换后的账目对平
+
+判定规则改过之后，旧结论不会自己变成新规则的形状。`dns_failure` 从"判 `dead`"改成"判 `transient`、三次才认死"之后，库里留下 **476 条 `dead` + `dns_failure` + 连续失败 0 次**——这个组合在现行规则下不可能出现，而 `dead` 的复检间隔是 90 天，等于让这 476 个站静默消失三个月。
+
+`reconcile-sites` 专门做这件事，**不联网**：
+
+```bash
+linkmining reconcile-sites --dry-run   # 先看有哪些不自洽
+linkmining reconcile-sites             # 写回
+```
+
+重算规则在 `health.reconcile()`，只改**可以证明**不自洽的记录：终局原因（404/410/no_url）保持 `dead`；失败码的结论和计数由 `FAILURE_CODES` 决定；成功路径的原因（`ok`、`challenge_page`、`domain_for_sale`）不动。全库跑下来只有那 476 条命中，没有误伤。
+
+写回时带 `reconciled: true`，Worker 只更新 `resources` 上的投影，**不写 `site_checks`**——那是一次真实的检测历史，没有新检测就不能覆盖它，否则那天留下的取证会被一条"重算结论"替换掉，等于伪造记录。`site_checked_at` 也不动，所以复检间隔不会被重置。
+
 
 ## 6. 实测
 
@@ -196,15 +233,17 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 | --- | --- | --- | --- |
 | alive | 11792 | 84.7% | +59 |
 | blocked | 1055 | 7.6% | +58 |
-| dead | 592 | 4.3% | −1 |
-| transient | 463 | 3.3% | −116 |
+| transient | 939 | 6.7% | −116，再 +476（账目对平） |
+| dead | 116 | 0.8% | −1，再 −476（账目对平） |
 | parked | 13 | 0.1% | — |
 
 **`dead` 从 832 降到 592**：修了深路径 404 之后重判 832 条，**229 条其实是活的**（`url_404_site_alive` 218 + `url_410_site_alive` 11），另有 2 条正常抓通、8 条改判 `blocked`、1 条 `parked`、1 条 `transient`。剩下的 `dead` 构成：`dns_failure` 476、`http_404` 111、`http_410` 5——根路径也打不开，真死。
 
-那 476 条 `dns_failure` 是**旧规则**留下的（当时解析失败直接判死）。按现在的规则它们会先当 `transient`、连续三次才认死；存量不动，90 天后复检时自然走新规则。
+那 476 条 `dns_failure` 是**旧规则**留下的（当时解析失败直接判死），已经在 `reconcile-sites` 里改回 `transient`、计数 0。现在 `dead` 只剩 116 条，全部是根路径也打不开的 404/410——这些是服务器明确说"这个地址没有"，有证据的结论。
 
-**`blocked` 涨到 1055、`transient` 降到 463** 是这一轮"结论按服务器有没有应答划界"的直接结果：402 支付墙 16 条、400 9 条、重定向打转 7 条、421/405/423/464/409 各一两条，从 `transient` 挪进了 `blocked`；202/204 和 `asset_too_large` 挪进了 `alive`。`transient` 现在只剩真失败：`download_transport_failure` 223、5xx 与 52x 60、`dns_failure` 2。
+**`blocked` 涨到 1055、`transient` 先降到 463** 是这一轮"结论按服务器有没有应答划界"的直接结果：402 支付墙 16 条、400 9 条、重定向打转 7 条、421/405/423/464/409 各一两条，从 `transient` 挪进了 `blocked`；202/204 和 `asset_too_large` 挪进了 `alive`。
+
+之后账目对平又把 476 条旧规则的 `dns_failure` 从 `dead` 挪回 `transient`，所以现在是 **939 条 `transient`**：`download_transport_failure` 223、5xx 与 52x 60、`dns_failure` 478（476 条旧规则 + 2 条新规则）、`non_public_address` 178。
 
 `transient` 里还有 **178 条是 `non_public_address`**，不是站点的问题，是本机解析器在那次重测中切到了 fake-IP 模式（全部返回 `198.18.2.x` 测试段地址）。它们的真实状态**无从得知**（整批检测都在同一天，`site_checks` 同一天只留一行，已被坏数据覆盖），所以统一改回 `transient` 等 3 天后重测——"我们没看到"比"站点死了"诚实。事故经过见第 5 节。
 
@@ -225,7 +264,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 `dead` 的构成（抽查 20 条）：DNS 解析失败 10 条（`affiliate.itunes.apple.com`、`forums.adobe.com`、`cs.usfca.edu` 这类子域确实没了）、HTTP 404 9 条（`nodejs.dev` 已迁到 `nodejs.org`）、HTTP 410 1 条（`topcoder.com`）。
 
-`transient` 的构成（463 条）：`download_transport_failure` 223、5xx 与 52x 60、`dns_failure` 2、**`non_public_address` 178**（本机解析器故障，见第 5 节）。
+`transient` 的构成（939 条）：`download_transport_failure` 223、5xx 与 52x 60、`dns_failure` 478、**`non_public_address` 178**（本机解析器故障，见第 5 节）。新跑的批次里同类失败会记成 `dns_intercepted`，与"URL 数据写错"分开。
 
 `parked` 只剩 13 条（占 0.1%）。**停放页在库里本来就少**——这些资源是从搜索结果采来的，搜索引擎不会把停放页排到前面。原来 18 条里有 5 条是误判：`homefinder.com`（卖房子）、`afternic.com`（域名交易平台本体）、`keyworddiscovery.com`（维护公告页）、`whitebite.github.io`（GitHub Pages 单页）四条是规则误伤，`beginners.re` 是站点从 `Index of /paywall` 改版成了真的书站。剩下的 13 条逐条看过，都是真停放/停用。
 
@@ -234,7 +273,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 - **深路径 404 会回探根路径，代价是多一次请求**：`website_url` 常常是多年前的内页，404 不代表站点没了。现在 404/410 会再抓一次根路径，按内容判（防止把停放页当活站）。真死的站多花一次请求，值。评估方法与第一次标注发现的其它问题见 [evaluation.md](evaluation.md)。
 - **`blocked` 是"我们读不到"，不是"站点坏了"**：抽样的 4 条 `blocked` 里，1 条挑战页、1 条正常鉴权响应（`ghcr.io` 401）、2 条 403 无法判断。这个类别不能用来说明站点质量。
 - **`blocked` 现在也装"站点自己的政策"**：402 支付墙、451 法律原因、重定向打转都在里面，和"反爬挡住我们"混在一个结论值下。要分清得再拆一类（比如 `restricted`），会牵动下游所有按五类筛站的地方，收益只是查询方便——`site_reason` 已经能区分，没做。
-- **`transient` 里有 178 条是"我们不知道"**：本机解析器切到 fake-IP 模式时判出来的，站点本身可能完全正常。它们的 `site_reason` 是 `non_public_address`，3 天后自动重测。看分布时别把这 178 条当成"站点在变坏"。
+- **`transient` 里有 178 条是"我们不知道"**：本机解析器切到 fake-IP 模式时判出来的，站点本身可能完全正常。它们的 `site_reason` 是 `non_public_address`（旧码，存量没改），3 天后自动重测。看分布时别把这 178 条当成"站点在变坏"。
 - **`http_status` 和 `final_url` 只在 200 时可靠**：抓取层（`downloads.Download`）现在带 `status` 和 `redirects`，200 走正常返回；非 200 的状态码在异常路径上仍是从 `download_http_403` 这类错误码里正则解析出来的。要精确记录每一次跳转，得把异常路径也改成返回完整响应对象。
 - **停放页的召回在 118 条评估集里是 12/13**，剩下那 1 条是 `renovarenergy.com`：根路径跳到 `atom.com/name/RenovarEnergy`（域名交易页）返回 403，系统判 `blocked`。**这是定义之争**——站点确实被挂了待售，但我们只看到 403。日文、德文的停放页会不会漏判成 `alive` 还没验证过，别当成已解决。
 - **不做垃圾页识别**：关键词堆砌、隐藏链接、大量无关外链都没做，而且是**用数据否掉的**——118 个入口页内联隐藏内容 0 命中，重复整句唯一命中是价格说明（误判）。证据在 [evaluation.md](evaluation.md) 第 6 节，不要重做。
