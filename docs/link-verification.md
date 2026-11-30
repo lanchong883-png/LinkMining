@@ -72,7 +72,7 @@
 
 **这里有个我写错过的记录**：上一轮说「顺带补上了 `resource_entries.http_status` 的空缺」，实际只给 `Download` 加了字段，写入路径一直没接——查库时 `http_status` 还是 0/621。这一轮才把 `_attach_page` 接到入口分析的三条路径（首页 / 深挖 / sitemap）上，并重跑 467 个已 found 的资源回填：**574/628 条入口有状态码和最终地址**，其余 54 条是这次重抓失败的。
 
-回填还顺带发现 205 条入口地址会被重定向，比如 `weebly.com/signup` 跳到 `app.squareup.com/signup`——正好印证它根本不是投稿页。
+回填还顺带发现 205 条入口地址抓回来的字符串和原地址不同，但**只有 25 条真的换了 host 或路径**（其余是末尾斜杠和 `www.` 规范化）。真换了的比如 `weebly.com/signup` 跳到 `app.squareup.com/signup`、`tutsplus.com/write-for-us` 跳到 `/teach`——正好印证前一个根本不是投稿页。
 
 ## 6. 用法
 

@@ -17,7 +17,7 @@
 
 **当前最大风险**：入口分析已全量跑完，**13915 条资源全部有结论，pending 清零**，但**命中率在长尾衰减**。最后这 5711 条先抽 300 条验算，found 8 条（2.7%）；全量实跑 found 140 条（2.45%），低于前 8104 条的 4.0%。也就是说继续扩查询的边际收益已经很薄——**下一步应该往 Phase 2 走，而不是继续堆资源**。
 
-七态分布（合计 13915）：`not_found` 8153 / `no_entry` 2695 / `blocked` 1426 / `dead` 834 / `found` 467 / `disallowed` 340。入口表 621 行覆盖 457 个资源，平均 1.36 条；其中 **38 个站真的有多个不同 URL 的入口**（如 `aiagentslisting.com` 同时有 `/write-for-us` 和 `/submit`），另有 112 个站是同一个 URL 对应多种能力（`/submit` 同时算 product 和 directory），不是真多入口。
+七态分布（合计 13915）：`not_found` 8153 / `no_entry` 2695 / `blocked` 1426 / `dead` 834 / `found` 467 / `disallowed` 340。入口表 628 行覆盖 464 个资源、446 个不同入口地址，平均 1.35 条；其中 **38 个站真的有多个不同 URL 的入口**（如 `aiagentslisting.com` 同时有 `/write-for-us` 和 `/submit`），另有 112 个站是同一个 URL 对应多种能力（`/submit` 同时算 product 和 directory），不是真多入口。
 
 **Google 侧只到 17/30——搜索引擎自动采集在当前出口 IP 下被全线拦截**（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 降级、Brave 429 转人机验证），补剩下 13 组需要 SerpAPI key 或住宅 IP，不是代码问题。其次是远端 Cloudflare 部署（A9）完全没做。`not_found` 8153 条已用三种手段验证过，这批站大多真没有投稿入口，不要再挖。核验方法与证据强度分级见 [retrospective.md](retrospective.md)，入口分析细节见 [entry-discovery.md](entry-discovery.md)。
 
@@ -94,7 +94,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 **仍然存在的精度差距**（不是解析错误，是范围未做）：
 
-- **63.3% 的资源只有域名根路径**：入口识别已全量跑完，`found` 467 条有主入口（`resource_entries` 621 行）；其余 8153 条 `not_found` 说明入口不在首页，深挖与 sitemap 实测收益分别只有 0/120 和 1/120，不再投入。
+- **63.3% 的资源只有域名根路径**：入口识别已全量跑完，`found` 467 条有主入口（`resource_entries` 628 行）；其余 8153 条 `not_found` 说明入口不在首页，深挖与 sitemap 实测收益分别只有 0/120 和 1/120，不再投入。
 - **28 组同站多资源**：同一站点在不同证据下仍会拆条（如 `neilpatel.com/blog` 两条），差异来自 `source_page_url`/`target_url` 不同，属"同站不同入口"，是否合并取决于 Phase 2 的入口识别结果。
 - **38 条可疑路径**是核验脚本的粗正则误报（`/api/search`、`cartviral` 含 `cart`），人工抽查后确认多为合法的 API 文档或社区页，未做进一步过滤。
 - **`openaddict.com` 有 104 条来源**，XLSX 单元格放不下，导出时压成"总数 + 前 5 条"，完整证据链只在 CSV。
@@ -139,8 +139,8 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - **查询覆盖扩到 38 组，资源 +78%，边际收益递减**：GitHub 跑满 20 组（网页通道，不需凭证），Google 补到 17 组（原 10 + Brave 抢到 7 组）。资源 7801 → 13915、独立 hostname 6962 → 11560、记录 13982 → 53480。**实测只有 1.78 倍，不是先前推算的 3–4 倍**——新查询大量指向已采过的同一批站。最后一批 5711 条的入口命中率掉到 2.45%（前 8104 条是 4.0%），继续扩查询不划算。
 - **扩大输入的噪声已处理（411 条改判）**：新增 `NON_OPPORTUNITY_SUFFIXES` 整域规则（内容平台 reddit/quora/medium/stackoverflow、应用商店 chrome store/addons/apps.microsoft、包注册表 ghcr.io/npmjs/pypi/hub.docker、商品市场 amazon/ebay/rapidapi），按 host 后缀匹配而不是按路径——问题出在整个站，`/r/IMadeThis/` 和根路径一样都不是提交入口。已入库的 411 条改判 `no_entry` + `dropped`（`entry_reason='non_opportunity_host'`），新采集的在映射阶段直接隔离。**注意 `amazon.com` 后缀会连带拦掉 `aws.amazon.com`（18 条 AWS 文档），这是期望行为。**
 - **入口分析已全量跑完（13915 条，pending 清零）**：最终 found 467（3.4%）、no_entry 2695（已 dropped）、dead 834（已 dropped）、not_found 8153、blocked 1426、disallowed 340。全量分三轮：8104 条 5.7 小时 + 5711 条约 1 小时（16 并发）+ blocked 重跑。**重跑把 444 条清出 `blocked`，其中 37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
-- **多入口的"多"要分清两种**：`resource_entries` 621 行覆盖 457 个资源，但其中只有 **38 个站是不同 URL 的多入口**（`aiagentslisting.com` 的 `/write-for-us` + `/submit`），另外 112 个站是同一 URL 命中两种能力（`/submit` 同时算 product 和 directory）。后者不是重复写入——能力和用途确实不同（投稿 vs 提交产品）——但如果要统计"一个站有几个入口"，必须按 `count(distinct entry_url)` 数，不能按行数。
-- **证据链已到入口页状态这一层**：`evidence` 存了 `anchor_text`/`matched_path`/`source_page`/`method`，621 行 100% 有锚文本；`http_status` 与 `final_url` 已接通并回填 **574/628**（205 条会被重定向，`weebly.com/signup` → `app.squareup.com/signup` 这类）。页面内容指纹（`page_hash`）仍未做（列不存在），所以还判断不了"站点改版后入口是否变化"。
+- **多入口的"多"要分清两种**：`resource_entries` 628 行覆盖 464 个资源，但其中只有 **38 个站是不同 URL 的多入口**（`aiagentslisting.com` 的 `/write-for-us` + `/submit`），另外 112 个站是同一 URL 命中两种能力（`/submit` 同时算 product 和 directory）。后者不是重复写入——能力和用途确实不同（投稿 vs 提交产品）——但如果要统计"一个站有几个入口"，必须按 `count(distinct entry_url)` 数，不能按行数。
+- **证据链已到入口页状态这一层**：`evidence` 存了 `anchor_text`/`matched_path`/`source_page`/`method`，627/628 行有锚文本；`http_status` 与 `final_url` 已接通并回填 **574/628**。205 条的最终地址字符串和入口地址不同，但**只有 25 条真的换了 host 或路径**（`weebly.com/signup` → `app.squareup.com/signup`、`tutsplus.com/write-for-us` → `/teach`），其余是末尾斜杠与 `www.` 规范化——"字符串不同"不等于"跳到别处了"。页面内容指纹（`page_hash`）仍未做（列不存在），所以还判断不了"站点改版后入口是否变化"。
 - **目录站详情页被当成独立资源，造成 2355 次重复抓取**：13915 条资源只对应 11560 个独立 hostname，3279 条资源位于多页站点上（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57、`marketingtoolslist.com` 44）。根因是资源身份含 `target_url`，而「在哪能留外链」这个目标下一个目录站只需判定一次。这同时放大了 `not_found` 的占比。修法是给目录详情页加归并层，不要动资源身份（改了要全量重放）。
 - **剩余 10% 误判是语义问题**：卖 guest post 的服务页（`linkdr.com/guest-post-service`）和收 guest post 的投稿页路径几乎一样、都有表单。要区分得看正文商业性质（价格、"from $X"、"marketplace"），或者交给模型，属 Phase 2。
 - **`blocked` 剩 943 条（12.1%），瓶颈是出口 IP 不是工具**：响应高度一致——`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、标题 `Just a moment...`，即 Cloudflare Managed Challenge。实测 `curl_cffi` 换 TLS 指纹 20 条只救回 4 条，`patchright`（Playwright 隐身补丁）5 条过 2 条且 10–17 秒/站。在拿到住宅代理前，这批不该反复重试。
@@ -163,28 +163,29 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 2. ~~跑新增 5811 条 `pending` 的入口分析~~ **已做（2026-11-30）**：先 `--dry-run --limit 300`
    抽验（found 2.7%），再全量跑，found 140 条，pending 清零。命中率低于前批的 4.0%。
 3. ~~多入口独立存储与证据链~~ **已做（2026-11-30）**：迁移 `0005_multi_entry.sql`，
-   `discover_entries` 保留全部候选，`--retry-found` 回填 457 个资源、621 条入口、100% 带锚文本证据。
+   `discover_entries` 保留全部候选，`--retry-found` 回填 457 个资源、621 条入口（后续涨到 628）、100% 带锚文本证据。
 4. ~~Phase 2 网站清洗~~ **部分完成（2026-11-30）**：五类判定 + 复检间隔 + `site_checks` 表已落地，
    全量 13915 条实测（alive 11535）；467 个有入口的站全部 alive。**还剩**：垃圾页识别（关键词堆砌、隐藏链接）、
    连续失败计数转 `dead`、可重复的有效性评估集。
 5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
    alive 11535、blocked 953、dead 832、transient 578、parked 17。467 个有入口的站全部 alive。
-6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到、复检调度。
-7. **Phase 4 剩余：条件变化的复检**：现在 77% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停）。
-8. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
+6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
+7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 六层分级（53/321/68/116/69/1）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
+8. **Phase 4 剩余：条件变化的复检**：现在 78% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停），但还没有「到期重判」的机制（`conditioned_at` 有，没有 due 查询）。
+9. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。
-9. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
+10. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
    需要用户提供测试 Worker / D1 / R2。
-10. **拆分 `backlink list` 并归并目录详情页**：13915 条资源只对应 11560 个独立 hostname，
+11. **拆分 `backlink list` 并归并目录详情页**：13915 条资源只对应 11560 个独立 hostname，
    3279 条资源位于多页站点上、2355 次重复抓取（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57）。
    一个目录站只需要判定一次。
-11. **`not_found` 8153 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
+12. **`not_found` 8153 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
    常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
    收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 1426 条需要住宅 IP，
    换 TLS 指纹只救回 4/20，也先放着。
-12. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
-13. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
-14. **加 mypy**，把类型检查补到 Python 侧。
+13. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
+14. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
+15. **加 mypy**，把类型检查补到 Python 侧。
 
 ## 8. 踩过的坑
 
@@ -199,5 +200,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - **改 `map_record` 的返回结构会连带改资源身份**：`identifier` 一改，旧库里的资源全部对不上，必须重放。重放时 `low_host_diversity_page` 这类"解析阶段判定"的 issue 无法从 `records.original` 重算，要沿用原值，否则会把 224 条页面相关性隔离静默放行。
 - **绝不在整页 HTML 里做引擎子串搜索**：判断论坛时搜 `"mybb"`，会命中 Google 页面的 base64 乱码 `oa3mybb+rs4` 和 BBB 的字段名 `ismybbbredesignenabled`，把商家页全判成论坛。只用 meta generator、明确的 DOM 标记和路径指纹。
 - **"先判性质再找入口"会两头落空**：企业站带博客会被判成媒体站，平台站带社区会被判成论坛。正确顺序是先找入口，再据入口反推性质。
+- **`INSERT OR REPLACE` 在 SQLite 里是先删后插**：`analyzeResources` 原来用 `DELETE` + `INSERT OR REPLACE` 写入口表，重跑一次就把 Phase 4 判出来的 `cost`/`registration`/`fields_json`/`condition_evidence` 全清成 NULL——628 行只剩 4 行。改成 `ON CONFLICT(id) DO UPDATE` 只更新自己负责的列。**任何"这张表还有别的列由别的流程写"的场景都不能用 `INSERT OR REPLACE`。**
+- **"最终地址和原地址字符串不同"不等于"跳到别处了"**：回填 `final_url` 后统计出 205 条不同，一度写成"205 条会被重定向"；按 host+path 比只有 25 条，其余是末尾斜杠和 `www.` 规范化。统计跳转要归一化后再比。
 - **`/signup` 不能当作论坛特征**：所有 SaaS 都有，非论坛站绝不能尝试 `forum_post`。
 - `npm --prefix worker run dev` 的输出被管道缓冲，别等日志，直接探 `http://127.0.0.1:8787/v1/health`（无 token 返 401 即为就绪）。

@@ -6,7 +6,7 @@
 
 | 断链 | 表现 |
 | --- | --- |
-| 清单 | `plan` 每次都把已提交的混在待办里，621 行里那几十行已经做过的会一直被当成"还没做" |
+| 清单 | `plan` 每次都把已提交的混在待办里，628 行里那几十行已经做过的会一直被当成"还没做" |
 | 验证 | `verify-link` 只能手工喂来源页和目标地址，因为不知道投过哪些站、投在哪个页面 |
 | 复检 | 没有提交时间，就没有复检间隔的依据——不知道"这条是上周投的还是三个月前投的" |
 
@@ -115,6 +115,6 @@ ON CONFLICT(id) DO UPDATE SET entry_url=..., method=..., score=..., evidence=...
 DELETE FROM resource_entries WHERE resource_id=? AND id NOT IN (?, ?, ...)
 ```
 
-`ON CONFLICT DO UPDATE` 只更新分析负责的列，条件列原样保留。已重跑 `check-conditions --retry-cost all` 全量恢复。
+`ON CONFLICT DO UPDATE` 只更新分析负责的列，条件列原样保留。已重跑 `check-conditions --retry-cost all` 全量恢复：628 条里 623 条写入成功（5 条抓取失败），free 85 / paid 49 / unknown 490，清单回到 53/321/68/116/69/1——和丢失前一致（入口从 621 涨到 628，各层多的几条来自新增入口）。
 
 **教训**：`INSERT OR REPLACE` 在 SQLite 里等于删除重建，任何"这张表还有别的列由别的流程写"的场景都不能用它。项目里还有几处 `INSERT OR REPLACE`（`site_checks`、`resource_entries` 的历史写法），只有"整行都由同一条语句产生"的地方才安全。

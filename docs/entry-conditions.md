@@ -5,7 +5,7 @@
 | 实现日期 | 2026-11-30 |
 | 代码 | `src/linkmining/conditions.py`、`check-conditions` 命令、迁移 `0007_entry_conditions.sql` |
 | 数据 | `resource_entries` 加 7 列：`cost`、`price_hint`、`registration`、`reciprocal`、`fields_json`、`condition_evidence`、`conditioned_at` |
-| 实测 | 621 条入口：free 70、paid 53、unknown 493、抓取失败 5 |
+| 实测 | 628 条入口：free 85、paid 49、unknown 490、抓取失败 4 |
 
 ## 1. 为什么需要
 
@@ -89,30 +89,30 @@ paid submission
 
 ## 5. 实测
 
-**621 条入口全部判定**，两轮：首轮 10 并发约 12 分钟；规则收紧后用 `--retry-cost unknown` 和 `--retry-cost free` 重判存量。
+**628 条入口全部判定**，三轮：首轮 10 并发约 12 分钟；规则收紧后用 `--retry-cost unknown` 和 `--retry-cost free` 重判存量；第三轮因写回路径的 bug 丢过一次数据，全量重跑恢复（见 [submission-tracking.md](submission-tracking.md) 第 8 节）。
 
 | cost | 条数 | 占比 |
 | --- | --- | --- |
-| unknown | 479 | 77.1% |
-| free | 83 | 13.4% |
-| paid | 54 | 8.7% |
-| 抓取失败 | 5 | 0.8% |
+| unknown | 490 | 78.0% |
+| free | 85 | 13.5% |
+| paid | 49 | 7.8% |
+| 抓取失败（无结论） | 4 | 0.6% |
 
 | registration | 条数 |
 | --- | --- |
-| unknown | 587 |
+| unknown | 595 |
 | required | 20 |
 | none | 9 |
 
 | reciprocal | 条数 |
 | --- | --- |
-| unknown | 588 |
+| unknown | 596 |
 | required | 27 |
 | none | 1 |
 
-- **可直接执行（免费且不要求互链）78 条**，比收紧前的 63 条多 15 条
-- 免费档里 **19 条同时有付费档**（`paid_option`），6 条免费档当前暂停（`suspended`）
-- 免费入口的能力分布：`directory` 42、`product` 35、`article` 5、`forum` 1
+- **可直接执行（免费且不要求互链）80 条**
+- 免费档里 **21 条同时有付费档**（`paid_option`），6 条免费档当前暂停（`suspended`）
+- 免费入口的能力分布：`directory` 42、`product` 36、`article` 6、`forum` 1
 
 ### 重判的效果
 
@@ -122,7 +122,7 @@ paid submission
 
 ## 6. 局限
 
-- **unknown 仍占 77%**：抽样 80 条 unknown 分桶后看清了原因，**不是语言问题**——非英文站只占 2%，多语言规则的天花板就在那里（加了中文/日文/法文/德文词后实测命中 2 条，全是误判：命中的是页面里介绍别人的法语文案）。
+- **unknown 仍占 78%**：抽样 80 条 unknown 分桶后看清了原因，**不是语言问题**——非英文站只占 2%，多语言规则的天花板就在那里（加了中文/日文/法文/德文词后实测命中 2 条，全是误判：命中的是页面里介绍别人的法语文案）。
   - 49% 的页面含 `free` 字样，但绝大多数是 `Free Account`、`Free Plan`、`Free Trial`
   - 25% 的页面完全没有费用信号——大多数入口页根本不写费用
   - 16% 是抓取失败，重抓能回收
