@@ -192,6 +192,37 @@ async function analyzeResources(env: Env, request: Request) {
       status,
       item.id,
     ));
+
+    // 入口按 (resource, url, capability) 一行。重跑先清空该资源的旧入口，
+    // 否则站点改版后失效的入口会一直留着，看起来像还可用。
+    statements.push(
+      env.DB.prepare("DELETE FROM resource_entries WHERE resource_id=?").bind(item.id),
+    );
+    const entries = Array.isArray(item.entries) ? item.entries : [];
+    // 取到局部变量：闭包里访问 item.id 会丢掉前面 typeof 的收窄，tsc 报 unknown。
+    const resourceId: string = item.id;
+    entries.slice(0, 24).forEach((raw, index) => {
+      const entry = raw as Record<string, unknown>;
+      if (!entry || typeof entry.url !== "string" || typeof entry.capability !== "string") return;
+      const url = entry.url.slice(0, 2000);
+      if (!url) return;
+      const capability: string = entry.capability;
+      // id 用 resource + capability：一个资源的一种能力只留一条，换 URL 时替换而不是堆积。
+      statements.push(env.DB.prepare(
+        `INSERT OR REPLACE INTO resource_entries
+          (id, resource_id, entry_url, capability, method, score, evidence, is_primary, verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+      ).bind(
+        `${resourceId}:${capability}`.slice(0, 128),
+        resourceId,
+        url,
+        capability.slice(0, 32),
+        typeof entry.method === "string" ? entry.method.slice(0, 24) : "homepage",
+        typeof entry.score === "number" ? entry.score : 0,
+        entry.evidence ? JSON.stringify(entry.evidence).slice(0, 4000) : null,
+        index === 0 ? 1 : 0,
+      ));
+    });
   }
   await env.DB.batch(statements);
   return response({ updated: statements.length });

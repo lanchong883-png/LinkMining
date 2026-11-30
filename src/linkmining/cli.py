@@ -429,7 +429,8 @@ def export(worker, filters, output, kind):
 
 
 def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not_found=False,
-                    dry_run=False, delay=1.0, timeout=8, workers=4, deep=False, sitemap=False):
+                    dry_run=False, delay=1.0, timeout=8, workers=4, deep=False, sitemap=False,
+                    retry_found=False):
     """抓首页判定提交入口，结果批量写回。
 
     只有 `no_entry`（站点性质决定没有入口）才会把资源置为 dropped。抓取失败记 `blocked`、
@@ -449,6 +450,10 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     # 已有的 not_found 也要能重跑，否则新加的深挖逻辑对存量数据无效。
     if retry_not_found:
         statuses.append("not_found")
+    # 回填多入口：已 found 的资源重抓一次，把同一站上的其它入口补齐。
+    # 这类重跑不允许改结论，见下面写回处的过滤。
+    if retry_found:
+        statuses.append("found")
     queue = []
     for status in statuses:
         if status == "pending":
@@ -487,6 +492,10 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
             if not ok:
                 continue
             verdict["entry_reason"] = f"深挖 {target} 发现入口；入口页{why}"
+            # 证据里的来源页要改成真正找到入口的那一页，否则回溯时会指错页面。
+            for item in verdict.get("entries", []):
+                item["evidence"]["method"] = "deep"
+                item["evidence"]["source_page"] = target
             return verdict
         return None
 
@@ -533,6 +542,19 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
                         "entry_status": "found",
                         "entry_reason": f"sitemap 命中 {target}；入口页{why}",
                         "submission_url": target,
+                        "entries": [
+                            {
+                                "capability": capability,
+                                "url": target,
+                                "score": 0,
+                                "evidence": {
+                                    "anchor_text": "",
+                                    "matched_path": urlsplit(target).path or "/",
+                                    "source_page": f"{origin}/sitemap.xml",
+                                    "method": "sitemap",
+                                },
+                            }
+                        ],
                         "status": "active",
                     }
             return None
@@ -583,6 +605,12 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     batch = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for row, verdict in pool.map(probe, queue):
+            # 回填模式下这次只关心入口本身。站点临时抽风/改版会让重抓判成
+            # not_found 或 blocked，那不是新结论，不该把原来的 found 覆盖掉。
+            if retry_found and verdict["entry_status"] != "found":
+                summary["checked"] += 1
+                summary["kept"] = summary.get("kept", 0) + 1
+                continue
             verdict["id"] = row["id"]
             summary["checked"] += 1
             summary[verdict["entry_status"]] = summary.get(verdict["entry_status"], 0) + 1
@@ -624,6 +652,8 @@ def parser():
     analyzing.add_argument("--retry-blocked", action="store_true", help="重试之前抓取失败的资源")
     analyzing.add_argument("--retry-not-found", action="store_true",
                            help="重跑首页没找到入口的资源（配合 --deep 下探子页）")
+    analyzing.add_argument("--retry-found", action="store_true",
+                           help="重跑已找到入口的资源，补齐同一站上的其它入口（不改已有结论）")
     analyzing.add_argument("--dry-run", action="store_true", help="只分析不写回")
     analyzing.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
     analyzing.add_argument("--timeout", type=float, default=8.0, help="单站抓取超时（秒）")
@@ -684,6 +714,7 @@ def main():
                     worker, args.limit, args.category, args.retry_blocked,
                     args.retry_not_found, args.dry_run,
                     args.delay, args.timeout, args.workers, args.deep, args.sitemap,
+                    args.retry_found,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")

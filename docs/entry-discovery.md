@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 分析日期 | 2026-11-27 |
-| 数据基线 | 7801 个资源，其中 4937 条（63.3%）只有域名根路径，`submission_url` 100% 为空 |
+| 分析日期 | 2026-11-27（2026-11-30 补全量收尾与多入口，见 5.2.1） |
+| 数据基线 | 7801 → 13915 个资源；入口分析已全量跑完，`pending` 归零，`found` 467、入口 621 行 |
 | 结论 | 不是"入口藏得深"，而是**多数资源本身不是外链机会**；剩下的是入口不在首页 |
 
 ## 1. 三层原因
@@ -220,6 +220,87 @@
 能力分布（按 `capabilities` 数组统计，一条资源可同时具备多种能力，故合计大于站点数）：article 161、directory 90、product 85、comment 32、profile 30、forum 23、blog 2、page 1（首轮 289 条口径）。
 
 站点性质分布（`site_kind`，每条资源唯一）：editorial 160、directory 87、forum 23、profile_site 16、platform 3（首轮 289 条口径）。
+
+### 5.2.1 全量收尾：pending 清零与多入口
+
+查询覆盖扩到 38 组后新增 5711 条 `pending`。先抽 300 条 `--dry-run` 验算命中率：
+
+| 抽样 300 条 | found | not_found | no_entry | blocked | dead | disallowed |
+| --- | --- | --- | --- | --- | --- | --- |
+| 条数 | 8（2.7%） | 198 | 43 | 27 | 16 | 8 |
+
+命中率 **2.7%，低于前 8104 条的 4.0%**——后 25 组查询是长尾，质量在衰减。全量实跑结果与抽样吻合：
+5711 条里 found 140（2.45%）。跑完 `pending` 归零，13915 条资源全部有结论。
+
+**七态终态（合计 13915）**：
+
+| entry_status | 条数 | 占比 | status |
+| --- | --- | --- | --- |
+| `not_found` | 8153 | 58.6% | `initial` |
+| `no_entry` | 2695 | 19.4% | `dropped` |
+| `blocked` | 1426 | 10.2% | `initial` |
+| `dead` | 834 | 6.0% | `dropped` |
+| `found` | 467 | 3.4% | `active` |
+| `disallowed` | 340 | 2.4% | `initial` |
+
+#### 多入口：候选一直在，只是被丢掉了
+
+改造前 `resources.submission_url` 一站只存一个入口。根因不在抓取，在 `find_entry`：
+
+```python
+best, best_score = None, 0
+for anchor in soup.find_all("a", href=True):
+    ...
+    if score > best_score:
+        best, best_score = target, score
+return best, best_score          # 其余候选直接丢弃
+```
+
+一个站同时有 `/write-for-us`、`/submit`、`/register` 是常态，这三个分属 article、product、profile
+三种能力，取最高分等于把另外两个入口扔掉。改法是拆成三层：
+
+- `_collect()` 收集全部候选，返回 `{capability: (url, score, anchor_text, matched_path)}`
+- `discover()` 保持原签名，取 `ranked[0]`（41 项入口用例不受影响）
+- `discover_entries()` 返回全部候选，给写库用
+
+落库用迁移 `0005_multi_entry.sql` 的 `resource_entries`，按 (资源, URL, 能力) 一行，
+唯一索引 `(resource_id, entry_url, capability)`，重跑走 `INSERT OR REPLACE`。
+`resources.submission_url` 保留为 `is_primary=1` 那行的投影，所以既有查询、导出、报告代码不用改
+——回填后核对主入口与 `submission_url` **不一致 0 条**。
+
+回填用 `--retry-found`（只补入口，不改已有结论；重抓判成 `not_found` 的 10 条保留原结论）：
+
+| 指标 | 数值 |
+| --- | --- |
+| 入口行数 | 621 |
+| 覆盖资源 | 457 |
+| 平均每资源 | 1.36 条 |
+| 不同 URL 的多入口站 | **38** |
+| 同 URL 多能力（`/submit` 既是 product 又是 directory） | 112 |
+| 带锚文本证据 | 621 / 621 = 100% |
+
+**统计"一个站有几个入口"必须用 `count(distinct entry_url)`**，按行数会把 112 个同 URL 多能力的站算成多入口。
+
+真多入口的例子（不同 URL、不同能力，各自有用）：
+
+| 站点 | 入口 |
+| --- | --- |
+| `aiagentslisting.com` | article → `/write-for-us`；product → `/submit` |
+| `enterpriseleague.com` | article → `/blog/write-for-us/`；profile → `/register` |
+| `lovemydress.net` | article → `/submissions`；profile → `/register` |
+| `allbusiness.com` | article → `/guest-post-overview`；profile → `/business-directory` |
+
+#### 证据链只到锚文本这一层
+
+`evidence` 存 `anchor_text`、`matched_path`、`source_page`、`method`，能回溯"这条入口是凭什么判出来的"：
+
+```json
+{"anchor_text": "SUBMIT A GUEST POST", "matched_path": "/guest-blog-post-form/",
+ "source_page": "https://amraandelma.com/", "method": "homepage"}
+```
+
+还差两列：`http_status` 和 `final_url` 目前为空，因为 `downloads.Download` 不带状态码；
+`page_hash` 也没做，所以还判断不了"站点改版后入口有没有变"。这两项是 Phase 5 复检的前提。
 
 ### 5.3 精度：为什么必须验证入口页
 

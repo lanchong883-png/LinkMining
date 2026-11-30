@@ -390,13 +390,18 @@ def _same_site(target_host, page_host):
 
 
 def find_entry(html, base_url, capability, soup=None, rule=None):
-    """在页面链接里找指定能力的入口，返回 (url, score)。"""
+    """在页面链接里找指定能力的入口。
+
+    返回 (url, score, anchor_text, matched_path)。后两项是证据：判定这条链接是入口的依据，
+    存进 resource_entries.evidence 之后，结论可以回溯到具体锚文本和路径规则，
+    而不是只留一句"首页发现入口"。
+    """
     rule = rule or ENTRY_RULES.get(capability)
     if not rule:
-        return None, 0
+        return None, 0, "", ""
     soup = soup or BeautifulSoup(html, "html.parser")
     page_host = (urlsplit(base_url).hostname or "").removeprefix("www.")
-    best, best_score = None, 0
+    best, best_score, best_text, best_path = None, 0, "", ""
     for anchor in soup.find_all("a", href=True):
         text = anchor.get_text(" ", strip=True)[:120]
         target = normalize_url(urljoin(base_url, anchor["href"].strip()))
@@ -409,7 +414,8 @@ def find_entry(html, base_url, capability, soup=None, rule=None):
         score = _score(text, parsed.path or "/", rule, parsed.query)
         if score > best_score:
             best, best_score = target, score
-    return best, best_score
+            best_text, best_path = text, parsed.path or "/"
+    return best, best_score, best_text, best_path
 
 
 def _classify_without_entry(paths, lowered_html, soup, category, hostname=""):
@@ -586,8 +592,16 @@ def sitemap_candidates(xml_text, base_url, limit=4):
     return picked
 
 
-def discover(html, base_url, category=""):
-    """返回 (site_kind, primary_capability, entry_url, score, capabilities)。"""
+def _collect(html, base_url, category=""):
+    """收集站内所有候选入口。
+
+    返回 (kind_hint, found, ranked, paths, soup)：
+      found  {capability: (url, score, anchor_text, matched_path)}，只含真的拿到 URL 的候选
+      ranked 按证据强度排好序的 [(capability, 同上四元组), ...]
+
+    一个站同时有 /write-for-us、/submit、/register 是常态。这些入口分属不同能力，
+    全都留着；只取最高分会把另外两个入口直接丢掉——这正是"一站只存一个入口"的根因。
+    """
     soup = BeautifulSoup(html, "html.parser")
     paths = _paths(soup, base_url)
     lowered = html[:400_000].lower()
@@ -610,38 +624,64 @@ def discover(html, base_url, category=""):
         rule = ENTRY_RULES[capability]
         if capability == "profile" and listing_site:
             rule = {**rule, "self_serve": False}
-        entry, score = find_entry(html, base_url, capability, soup=soup, rule=rule)
-        if entry and score >= 2:
-            found[capability] = (entry, score)
+        candidate = find_entry(html, base_url, capability, soup=soup, rule=rule)
+        if candidate[0] and candidate[1] >= 2:
+            found[capability] = candidate
 
     # 评论区在具体文章页上，首页只能确认"这站有评论系统"。
     if COMMENT_SIGNAL.search(lowered):
-        found.setdefault("comment", (None, 0))
+        found.setdefault("comment", (None, 0, "", ""))
 
-    if found:
-        # 文档站/企业站的注册是产品开户，不是外链机会。这类站只接受内容投放类能力，
-        # 否则 docs.appgoat.ai 会因为一个指向 dash 子域的 "Create a free account" 被判成
-        # 有 profile 入口。
-        if kind_hint in NO_OPPORTUNITY_KINDS:
-            found = {name: value for name, value in found.items() if name in CONTENT_CAPABILITIES}
-        if found:
-            # 先按证据强度排序，同分再按能力价值排序。"Start your blog" 指向 /signup 时，
-            # blog 得 3 分（路径+锚文本），profile 只有 2 分（仅路径），blog 才是主能力。
-            ranked = sorted(
-                found.items(),
-                key=lambda item: (-item[1][1], CAPABILITY_ORDER.index(item[0])),
-            )
-            capability, (entry, score) = ranked[0]
-            ordered = [name for name, _ in ranked]
-            return _kind_for(capability, paths, soup), capability, entry, score, ordered
+    if not found:
+        return kind_hint, {}, [], paths, soup
+
+    # 文档站/企业站的注册是产品开户，不是外链机会。这类站只接受内容投放类能力，
+    # 否则 docs.appgoat.ai 会因为一个指向 dash 子域的 "Create a free account" 被判成
+    # 有 profile 入口。
+    if kind_hint in NO_OPPORTUNITY_KINDS:
+        found = {name: value for name, value in found.items() if name in CONTENT_CAPABILITIES}
+    if not found:
+        return kind_hint, {}, [], paths, soup
+
+    # 先按证据强度排序，同分再按能力价值排序。"Start your blog" 指向 /signup 时，
+    # blog 得 3 分（路径+锚文本），profile 只有 2 分（仅路径），blog 才是主能力。
+    ranked = sorted(
+        found.items(),
+        key=lambda item: (-item[1][1], CAPABILITY_ORDER.index(item[0])),
+    )
+    return kind_hint, found, ranked, paths, soup
+
+
+def discover(html, base_url, category=""):
+    """返回 (site_kind, primary_capability, entry_url, score, capabilities)。"""
+    kind_hint, _found, ranked, paths, soup = _collect(html, base_url, category)
+    if ranked:
+        capability, candidate = ranked[0]
+        ordered = [name for name, _ in ranked]
+        return _kind_for(capability, paths, soup), capability, candidate[0], candidate[1], ordered
 
     # 入口没找到才查平台白名单：这些站的创建流程在登录后，通用规则抓不到。
     # 反过来做会覆盖掉能抓准的站（betalist 的 /submit 本来能直接找到）。
+    hostname = (urlsplit(base_url).hostname or "").removeprefix("www.")
     platform_caps = list(PLATFORM_CAPABILITIES.get(hostname, []))
     if platform_caps:
         return "platform", platform_caps[0], None, 0, platform_caps
 
     return kind_hint, "none", None, 0, []
+
+
+def discover_entries(html, base_url, category=""):
+    """返回该页面上全部可用入口：[(capability, url, score), ...]，按证据强度排序。
+
+    和 discover 的差别只在于不丢候选。comment 这类只有信号、没有具体 URL 的能力
+    不进这个列表——没有 URL 就写不进 resource_entries。
+    """
+    _kind, _found, ranked, _paths, _soup = _collect(html, base_url, category)
+    return [
+        (capability, candidate[0], candidate[1])
+        for capability, candidate in ranked
+        if candidate[0]
+    ]
 
 
 # 入口页自身必须能证明自己是入口。首页的锚文本只是候选，不是证据。
@@ -752,8 +792,42 @@ def analyze(html, base_url, category=""):
     - `not_found`：站点可能有入口，只是首页没找到 → 保留，待深挖 footer/子页
     把后者当放弃会误杀真正有入口的站。
     """
-    kind, capability, entry, score, capabilities = discover(html, base_url, category)
+    kind_hint, found, ranked, paths, soup = _collect(html, base_url, category)
+    if ranked:
+        capability, candidate = ranked[0]
+        entry, score = candidate[0], candidate[1]
+        kind = _kind_for(capability, paths, soup)
+        capabilities = [name for name, _ in ranked]
+    else:
+        # 入口没找到才查平台白名单：这些站的创建流程在登录后，通用规则抓不到。
+        # 反过来做会覆盖掉能抓准的站（betalist 的 /submit 本来能直接找到）。
+        hostname = (urlsplit(base_url).hostname or "").removeprefix("www.")
+        platform_caps = list(PLATFORM_CAPABILITIES.get(hostname, []))
+        if platform_caps:
+            kind, capability, entry, score, capabilities = (
+                "platform", platform_caps[0], None, 0, platform_caps
+            )
+        else:
+            kind, capability, entry, score, capabilities = kind_hint, "none", None, 0, []
     encoded = json.dumps(capabilities, ensure_ascii=False) if capabilities else None
+
+    # 全部候选入口，按证据强度排序。写库时一个站可以有多行，
+    # 第一行是 is_primary。没有 URL 的能力（comment 只有信号）不进来。
+    entries = [
+        {
+            "capability": name,
+            "url": candidate[0],
+            "score": candidate[1],
+            "evidence": {
+                "anchor_text": candidate[2],
+                "matched_path": candidate[3],
+                "source_page": base_url,
+                "method": "homepage",
+            },
+        }
+        for name, candidate in ranked
+        if candidate[0]
+    ]
 
     if entry:
         return {
@@ -763,6 +837,7 @@ def analyze(html, base_url, category=""):
             "entry_status": "found",
             "entry_reason": f"{kind} 首页发现 {capability} 入口（路径+锚文本匹配，score={score}）",
             "submission_url": entry,
+            "entries": entries,
             "status": "active",
         }
     if capabilities:

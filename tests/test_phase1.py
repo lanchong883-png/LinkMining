@@ -1124,5 +1124,71 @@ class CloudIntegrationTest(unittest.TestCase):
             self.assertEqual(post("abandoned", "dropped").status_code, 400)
 
 
+class MultiEntryTest(unittest.TestCase):
+    """一个站上的多个入口要各自独立保存，不能只留最高分那一条。
+
+    改造前 find_entry 用 `best, best_score` 只留最高分，`/write-for-us` 和 `/submit`
+    同时存在时必然丢掉一个。入口分属不同能力，丢掉的恰恰是最有用的那条。
+    """
+
+    MULTI = """
+    <html><body>
+      <a href="/write-for-us">Write for us</a>
+      <a href="/submit">Submit your product</a>
+      <a href="/about">About</a>
+    </body></html>
+    """
+
+    def test_discover_entries_keeps_every_candidate(self):
+        found = entries.discover_entries(self.MULTI, "https://example-dir.com/")
+        urls = {url for _, url, _ in found}
+        self.assertIn("https://example-dir.com/write-for-us", urls)
+        self.assertIn("https://example-dir.com/submit", urls)
+        self.assertGreaterEqual(len(found), 2)
+
+    def test_discover_still_returns_single_primary(self):
+        """discover 的签名和行为不能变：41 项既有入口用例都靠它。"""
+        kind, capability, entry, score, capabilities = entries.discover(
+            self.MULTI, "https://example-dir.com/"
+        )
+        self.assertEqual(entry, "https://example-dir.com/write-for-us")
+        self.assertEqual(capability, "article")
+        self.assertEqual(score, 3)
+        self.assertIn("product", capabilities)
+
+    def test_entries_carry_evidence(self):
+        """证据要能回答"凭什么判这条是入口"，只留一句 reason 回溯不了。"""
+        verdict = entries.analyze(self.MULTI, "https://example-dir.com/")
+        self.assertEqual(verdict["entry_status"], "found")
+        first = verdict["entries"][0]
+        self.assertEqual(first["capability"], "article")
+        self.assertEqual(first["evidence"]["anchor_text"], "Write for us")
+        self.assertEqual(first["evidence"]["matched_path"], "/write-for-us")
+        self.assertEqual(first["evidence"]["source_page"], "https://example-dir.com/")
+        self.assertEqual(first["evidence"]["method"], "homepage")
+
+    def test_primary_entry_matches_submission_url(self):
+        """submission_url 是主入口的投影，两者不一致会让导出和报告对不上。"""
+        verdict = entries.analyze(self.MULTI, "https://example-dir.com/")
+        self.assertEqual(verdict["entries"][0]["url"], verdict["submission_url"])
+
+    def test_same_url_two_capabilities(self):
+        """`/submit` 同时满足 product 和 directory 是正常的：能力不同、用途不同。
+
+        这两条会各存一行，统计"一个站有几个入口"时必须按 distinct URL 数，
+        按行数会把它们当成两个入口。
+        """
+        html = """
+        <html><body>
+          <a href="/submit">Submit your product</a>
+          <a href="/pricing">Pricing</a>
+        </body></html>
+        """
+        found = entries.discover_entries(html, "https://tools.example.net/")
+        urls = {url for _, url, _ in found}
+        self.assertEqual(urls, {"https://tools.example.net/submit"})
+        self.assertGreaterEqual(len(found), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
