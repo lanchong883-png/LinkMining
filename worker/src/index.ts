@@ -454,6 +454,7 @@ async function recordSiteChecks(env: Env, request: Request) {
     const resourceId: string = item.id;
     const verdict: string = item.verdict;
     const stamp = typeof item.checked_at === "string" && item.checked_at ? item.checked_at : new Date().toISOString();
+    const reason = typeof item.reason === "string" ? item.reason.slice(0, 200) : null;
     // 同一天同一站只留一条：复检覆盖当天结论，历史按天累积，复检时能看出"连续失败"。
     statements.push(env.DB.prepare(
       `INSERT OR REPLACE INTO site_checks
@@ -465,7 +466,7 @@ async function recordSiteChecks(env: Env, request: Request) {
       resourceId,
       stamp,
       verdict,
-      typeof item.reason === "string" ? item.reason.slice(0, 200) : null,
+      reason,
       item.dns_ok ? 1 : 0,
       typeof item.address === "string" ? item.address.slice(0, 64) : null,
       typeof item.http_status === "number" ? item.http_status : null,
@@ -474,13 +475,16 @@ async function recordSiteChecks(env: Env, request: Request) {
       typeof item.content_kind === "string" ? item.content_kind.slice(0, 24) : null,
       item.evidence ? JSON.stringify(item.evidence).slice(0, 4000) : null,
     ));
+    // site_reason 是最近一次的投影，只给复检调度用（按原因分级间隔）。
+    // 判定规则仍在 Python：Worker 只存，改阈值和分档不用动这里。
     statements.push(env.DB.prepare(
-      "UPDATE resources SET site_verdict=?, site_checked_at=?, site_failures=? WHERE id=?",
+      "UPDATE resources SET site_verdict=?, site_checked_at=?, site_failures=?, site_reason=? WHERE id=?",
     ).bind(
       verdict,
       stamp,
       typeof item.site_failures === "number" && item.site_failures > 0
         ? Math.min(Math.round(item.site_failures), 999) : 0,
+      reason,
       resourceId,
     ));
   }

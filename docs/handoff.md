@@ -39,7 +39,7 @@
 | `src/linkmining/evaluation.py` | 分层抽样与分类指标（混淆矩阵、每类 P/R） | `sample-sites` / `evaluate-sites`；见 [质量评估](evaluation.md) |
 | `worker/migrations/0009_submissions.sql` | 提交执行记录（`submissions` 表，入口唯一） | `submit-record` / `submissions` 命令；见 [提交记录](submission-tracking.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 300 行；`analyzeResources` 同时写 `resources` 与 `resource_entries` |
-| `worker/migrations/` | D1 迁移 | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表 |
+| `worker/migrations/` | D1 迁移（0001–0011） | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表；`0011_site_reason.sql` 把最近一次检测原因投影到资源上（复检间隔按原因分级） |
 | `config/queries.toml` | 查询、分页、页面相关性阈值、请求间隔、`github_api` | 30 组 Google + 20 组 GitHub |
 
 ## 3. 已完成并验证
@@ -172,7 +172,8 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    ~~连续失败计数转 `dead`~~ **已做（2026-11-30）**：`resources.site_failures`（迁移 0010）+ `health.escalate()`，
    连续 3 次 `transient` 降为 `dead`；同一天重复检测不累加（否则 `--force` 连跑三轮就能判死）；
    `blocked` 打断计数但不下结论。**服务器应答过的 `transient` 也不算失败**——402 支付墙 30 条、400 13 条、
-   `asset_too_large` 9 条、`redirect_loop` 13 条等共 100 条是活站，按老口径一周后会被误判成 `dead`。
+   `asset_too_large` 9 条、`redirect_loop` 13 条等共 100 条是活站，按老口径一周后会被误判成 `dead`；
+   这 100 条的**复检间隔也从 3 天改成 30 天**（`resources.site_reason` 投影，迁移 0011）。
    ~~可重复的有效性评估集~~ **已做（2026-11-30）**：`sample-sites`（分层抽样，sha256 排序可复算）+
    `evaluate-sites`（混淆矩阵 + 每类 P/R）。第一次标注 20 条就查出**`dead` 里 352 条（42%）是深路径 404**
    ——`unctad.org` 的老内页没了、站点好好的，原来直接判死。已改成回探根路径再下结论，202/203/204 判 alive。

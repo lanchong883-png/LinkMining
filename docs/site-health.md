@@ -79,9 +79,21 @@ r"|\bfor sale\b.{0,20}\b(\.com|\.net|\.org|\.io|\.co)\b"
 
 ```python
 RECHECK_DAYS = {"dead": 90, "parked": 90, "blocked": 14, "transient": 3, "alive": 30}
+
+def recheck_days(verdict, reason=None):
+    # transient 分两档：真失败 3 天，服务器应答过但用不了的给 30 天
+    if verdict == "transient" and reason and not counts_as_failure(reason):
+        return RECHECK_DAYS["alive"]
+    return RECHECK_DAYS.get(verdict, 30)
 ```
 
 `check-sites` 默认只处理"到期或从没检测过"的站，队列按 `site_checked_at` 升序（从没检测过的排最前），避免每轮重复测同一批。`--force` 忽略间隔全部重测。
+
+**间隔不只看结论，还看原因。** 同样是 `transient`，"没应答 / 5xx" 3 天后就该再看——站可能马上就回来；而"402 支付墙 / `redirect_loop` / `asset_too_large`"是稳定状态，三天后再看结果一模一样。为此把最近一次的 `reason` 投影到 `resources.site_reason`（迁移 `0011_site_reason.sql`，从 `site_checks` 按 `(checked_at, rowid)` 回填），调度时一起读。判定规则仍在 Python，Worker 只存。
+
+实测效果：库里 13915 条资源里**正好 100 条**的复检日期从 `2026-12-03` 变成 `2026-12-30`，和 `counts_as_failure` 排除的那 100 条完全重合。省下约 33 次/天的无效请求。
+
+`site_reason` 缺失时按真失败处理（3 天），不能因为老数据没有这一列就集体延后 30 天。不带 `reason` 上报检测结果会把它清空，否则旧的 402 会一直把间隔撑成 30 天。
 
 同一站同一天只留一条记录（`id = resource_id:日期`），复检覆盖当天结论，历史按天累积——这样能看出"连续 N 次失败"，而单次失败不足以判死。
 
@@ -132,7 +144,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 `escalate()` 的 `reason` 是必传的关键字参数，没给默认值：默认"算失败"会让 402 支付墙一周后变 `dead`，默认"不算"会让升级机制整个失效，两种都不报错。调用点只有一个，不值得为省一个参数留这个坑。
 
-**没做的一件事**：这 100 条仍然是 `transient`，复检间隔还是 3 天——402 支付墙三天后不会变，等于每站每 3 天白探一次。改成"应答过但用不了"给 30 天需要把最近一次的 `reason` 投影到 `resources` 上，负载上（约 33 次/天）不值得，先记在这里。
+这 100 条的**复检间隔也一起调了**：从 3 天改成 30 天，靠 `resources.site_reason` 投影实现（见第 5 节）。只改计数不改间隔的话，402 支付墙照样每 3 天白探一次。
 
 
 ## 6. 实测
@@ -179,5 +191,5 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 - **停放页召回偏低**：只认英文和少量中文句式。日文、德文的停放页会漏判成 `alive`。
 - **不做垃圾页识别**：关键词堆砌、隐藏链接、大量无关外链都没做，而且是**用数据否掉的**——118 个入口页内联隐藏内容 0 命中，重复整句唯一命中是价格说明（误判）。证据在 [evaluation.md](evaluation.md) 第 6 节，不要重做。
 - **`transient` 的升级要等三个周期**：连续 3 次才降级为 `dead`，所以一个站真的死了，最迟约一周后才会被认出来（复检间隔 3 天）。这是有意的——判早了会误杀维护中的站。阈值没有真实分布支撑，是拍的。
-- **应答过但用不了的 100 条仍按 3 天复检**：402 支付墙三天后不会变，等于每站每 3 天白探一次（约 33 次/天）。要按原因给 30 天，得把最近一次的 `reason` 投影到 `resources` 上，负载上不值得，先留着。
+- **`transient` 的结论标签仍然是一个筐**：402 支付墙、`redirect_loop`、`asset_too_large` 已经不算失败、复检也降到 30 天，但 `verdict` 还是 `transient`。要让 `GET /v1/resources?site_verdict=transient` 直接分出"真抖动"和"用不了"，得拆成两个结论值——那会牵动下游所有按五类筛站的地方，收益只是查询方便，没做。
 - **JS 渲染的空壳页判 alive**：`rn.mobile.ant.design` 返回 200、1619 字节、正文 0 字符，判 `alive`。保守处理，不误杀。

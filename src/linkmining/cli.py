@@ -656,7 +656,8 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             continue
         if not force and current:
             checked = (row.get("site_checked_at") or "")[:10]
-            if health.next_check_at(current, checked) > today:
+            # 带上原因：同样是 transient，"402 支付墙" 30 天再看，"没应答" 3 天就得看。
+            if health.next_check_at(current, checked, row.get("site_reason")) > today:
                 continue
         pending.append(row)
     # 从没检测过的排前面，然后是到期最久的——否则每轮都会重复测同一批。

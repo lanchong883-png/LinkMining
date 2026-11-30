@@ -122,7 +122,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/system-design.md](docs/system-design.md) | 系统设计与数据模型 |
 | [docs/implementation-plan.md](docs/implementation-plan.md) | 里程碑、任务清单与 A1–A9 验收矩阵 |
 | [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、七态判定 |
-| [docs/site-health.md](docs/site-health.md) | 站点存活与性质检测：五类结论、复检间隔、连续失败升级、停放页误判防线 |
+| [docs/site-health.md](docs/site-health.md) | 站点存活与性质检测：五类结论、复检间隔（按结论与原因分级）、连续失败升级、停放页误判防线 |
 | [docs/evaluation.md](docs/evaluation.md) | 判定质量评估：分层抽样、混淆矩阵、第一次标注发现的系统性问题 |
 | [docs/entry-conditions.md](docs/entry-conditions.md) | 入口提交条件：费用、注册、互链、六条判定防线、到期复检 |
 | [docs/link-verification.md](docs/link-verification.md) | 链接验证：存在性、rel 标记、落点与跳转链 |

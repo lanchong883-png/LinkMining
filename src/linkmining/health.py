@@ -399,12 +399,24 @@ def check_site(url, timeout=10):
                      elapsed_ms=elapsed, content_kind=kind, evidence=evidence)
 
 
-def next_check_at(verdict, checked_at):
-    """按结论给下次复检时间（ISO 日期）。"""
+def recheck_days(verdict, reason=None):
+    """这个结论该隔几天再看。
+
+    `transient` 分两档：真失败（没应答、5xx）3 天，因为站可能马上就回来；
+    服务器应答过但用不了的（402 支付墙、`redirect_loop`、`asset_too_large`）
+    给 30 天——那 100 条是稳定状态，三天后再看一遍结果一模一样，纯白探。
+    """
+    if verdict == "transient" and reason and not counts_as_failure(reason):
+        return RECHECK_DAYS["alive"]
+    return RECHECK_DAYS.get(verdict, 30)
+
+
+def next_check_at(verdict, checked_at, reason=None):
+    """按结论（和上次的原因）给下次复检时间（ISO 日期）。"""
     from datetime import date, timedelta
 
     try:
         base = date.fromisoformat(checked_at[:10])
     except (TypeError, ValueError):
         base = date.today()
-    return (base + timedelta(days=RECHECK_DAYS.get(verdict, 30))).isoformat()
+    return (base + timedelta(days=recheck_days(verdict, reason))).isoformat()

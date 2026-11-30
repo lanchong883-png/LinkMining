@@ -1214,6 +1214,25 @@ class CloudIntegrationTest(unittest.TestCase):
                 "id": target, "verdict": "alive"}]})
             self.assertEqual(fetch(target)["site_failures"], 0)
 
+    def import_one(self, client, worker=None):
+        """跑一遍真实导入链路，建一个唯一域名的资源，返回 (worker, 资源行, 域名)。
+
+        入口表、条件、站点检测这些接口都只 UPDATE 已有资源，没有"建资源"的入口，
+        所以需要资源的用例得自己走一遍流水线。`fetch` 打桩，不出网。
+        """
+        worker = worker or cli.Worker(client, os.environ["LINKMINING_TEST_URL"],
+                                      os.environ["LINKMINING_TOKEN"])
+        _, config = cli.configuration(Path("config/queries.toml"))
+        host = f"{uuid.uuid4().hex}.com"
+        url = f"https://index.example/{uuid.uuid4().hex}.csv"
+        body = f"Website,Price\nhttps://{host},free\n".encode()
+        run = cli.start(worker, "import", config, [cli.job("import", {
+            "channel": "google", "query": "example", "results": [{"link": url}]})])
+        with patch("linkmining.cli.fetch", return_value=Download(body, url, "text/csv", etag='"v1"')):
+            cli.work(worker, SearchProviders(client), run)
+        resource, = list(cli.rows(worker, {"domain": host}))
+        return worker, resource, host
+
     def test_entries_filter_by_conditioned_before(self):
         """到期复检靠这个筛选：只取上次判定早于某天的入口。
 
@@ -1224,16 +1243,7 @@ class CloudIntegrationTest(unittest.TestCase):
         with httpx.Client(timeout=15, trust_env=False) as client:
             base = os.environ["LINKMINING_TEST_URL"]
             headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
-            worker = cli.Worker(client, base, os.environ["LINKMINING_TOKEN"])
-            _, config = cli.configuration(Path("config/queries.toml"))
-            host = f"{uuid.uuid4().hex}.com"
-            url = f"https://index.example/{uuid.uuid4().hex}.csv"
-            body = f"Website,Price\nhttps://{host},free\n".encode()
-            run = cli.start(worker, "import", config, [cli.job("import", {
-                "channel": "google", "query": "example", "results": [{"link": url}]})])
-            with patch("linkmining.cli.fetch", return_value=Download(body, url, "text/csv", etag='"v1"')):
-                cli.work(worker, SearchProviders(client), run)
-            resource, = list(cli.rows(worker, {"domain": host}))
+            worker, resource, host = self.import_one(client)
             target = f"{resource['id']}:guest_post"
             unchecked = f"{resource['id']}:directory"
 
@@ -1266,6 +1276,34 @@ class CloudIntegrationTest(unittest.TestCase):
             # 没判过条件的入口不算"到期"——否则每轮复检都会把它们捞出来重跑一遍
             self.assertNotIn(unchecked, all_entries({"conditioned_before": today}))
             self.assertNotIn(target, all_entries({"conditioned_before": yesterday}))
+
+    def test_site_reason_is_persisted(self):
+        """复检调度按上次的原因挑间隔，原因得真的落库。
+
+        只存 verdict 的话，402 支付墙和连接超时在调度眼里一模一样，只能给同一个
+        间隔——实测库里 100 条活站会因此每 3 天白探一次。
+        """
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            base = os.environ["LINKMINING_TEST_URL"]
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+            worker, resource, host = self.import_one(client)
+
+            def post(verdict, reason):
+                return client.post(base + "/v1/sites/checks", headers=headers, json={"items": [{
+                    "id": resource["id"], "verdict": verdict, "reason": reason}]})
+
+            def stored():
+                row, = list(cli.rows(worker, {"domain": host}))
+                return row["site_reason"], row["site_verdict"]
+
+            self.assertEqual(post("transient", "download_http_402").status_code, 200)
+            self.assertEqual(stored(), ("download_http_402", "transient"))
+            # 换结论时原因要跟着换，不能留着上一次的
+            self.assertEqual(post("alive", "ok").status_code, 200)
+            self.assertEqual(stored(), ("ok", "alive"))
+            # 不带原因时清空，否则旧的 402 会一直把复检间隔撑成 30 天
+            self.assertEqual(post("transient", None).status_code, 200)
+            self.assertEqual(stored(), (None, "transient"))
 
     def test_submissions_upsert_keeps_the_first_submitted_at(self):
         """一个入口一行。改成 approved 不能把首次提交时间推后——复检间隔按它算。"""
@@ -1444,6 +1482,24 @@ class SiteHealthTest(unittest.TestCase):
         self.assertEqual(health.next_check_at("transient", "2026-11-30"), "2026-12-03")
         self.assertEqual(health.next_check_at("alive", "2026-11-30"), "2026-12-30")
         self.assertEqual(health.next_check_at("dead", "2026-11-30"), "2027-02-28")
+
+    def test_answered_transient_is_rechecked_like_alive(self):
+        """402 支付墙三天后不会变，按 3 天复检等于每站每 3 天白探一次。
+
+        实测库里 100 条属于这类，间隔从 3 天拉到 30 天。
+        """
+        for reason in ("download_http_402", "redirect_loop", "asset_too_large"):
+            self.assertEqual(health.next_check_at("transient", "2026-11-30", reason), "2026-12-30", reason)
+
+    def test_real_failure_keeps_the_short_interval(self):
+        """真失败还得 3 天回看——站可能马上就回来，拉长等于放弃抢救。"""
+        for reason in ("download_transport_failure", "http_503", "dns_failure"):
+            self.assertEqual(health.next_check_at("transient", "2026-11-30", reason), "2026-12-03", reason)
+
+    def test_missing_reason_keeps_the_short_interval(self):
+        """原因未知时按真失败处理：老数据没有 site_reason，不能因此集体延后 30 天。"""
+        self.assertEqual(health.next_check_at("transient", "2026-11-30", None), "2026-12-03")
+        self.assertEqual(health.next_check_at("transient", "2026-11-30", ""), "2026-12-03")
 
     def test_status_code_from_error_code(self):
         self.assertEqual(health._status_of("download_http_403"), 403)
@@ -1681,6 +1737,25 @@ class SiteCheckWiringTest(unittest.TestCase):
         self.assertEqual(sent[0]["site_failures"], 0)
         self.assertEqual(summary["not_counted"], 1)
         self.assertEqual(summary["escalated"], 0)
+
+    def test_scheduling_reads_the_reason(self):
+        """调度要按上次的原因挑间隔，不能只看结论。
+
+        10 天前判的：真失败（3 天间隔）早该重看，402 支付墙（30 天间隔）还没到期。
+        两者结论都是 `transient`，只按结论挑会把 100 条活站每 3 天白探一次。
+        """
+        ten_days = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S")
+
+        def queued(stored, fresh):
+            worker = FakeWorker([], resources=[self.row(site_checked_at=ten_days, site_reason=stored)])
+            with patch("linkmining.cli.health.check_site",
+                       return_value=health.SiteCheck("transient", fresh)):
+                return cli.check_sites(worker, limit=10, workers=1, dry_run=True)["queued"]
+
+        self.assertEqual(queued("download_transport_failure", "download_transport_failure"), 1)
+        self.assertEqual(queued("download_http_402", "download_http_402"), 0)
+        # 老数据没有 site_reason：按真失败处理，不能因为缺列就集体延后 30 天
+        self.assertEqual(queued(None, "download_transport_failure"), 1)
 
 
 class EntryConditionsTest(unittest.TestCase):
