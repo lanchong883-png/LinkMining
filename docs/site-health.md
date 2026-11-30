@@ -183,7 +183,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 - **解析失败判 `transient`，不判 `dead`**。真死站交给连续失败升级，跨三个复检周期都解析不出来才认。
 - **`non_public_address` / `invalid_url` 不计入失败证据**（`FAILURE_CODES` 里 `counted=False`）。这是我们自己的问题，不能算站点在变坏。
-- **一批里过半是"我们这一侧"的失败，整批不写回**（`ENV_FAILURE_RATIO = 0.5`，`summary["env_skipped"]` 会报出来）。上一轮那 507 条就是靠这道防线本该被拦住的——它上线前只能事后用 `check-sites --reason non_public_address --force` 手工捞回来。
+- **一批里过半是"我们这一侧"的失败，整批不写回**（`ENV_FAILURE_RATIO = 0.5`，`summary["env_skipped"]` 会报出来）。这道防线是事后补的：事故发生时还没有它，那 507 条只能靠 `check-sites --reason non_public_address --force` 手工捞回来。上线当天它就拦下了一批——重跑时 60 条全是环境失败，一条都没写回。
 
 顺带修掉一个相关的误判：`public_address` 原来要求**所有**解析结果都是公网地址，于是一条内网 AAAA（`fe80::`、`::1`）就能把整个站拒掉。我们只连一个地址，改成"有一个公网的就行"。
 
