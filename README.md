@@ -70,6 +70,7 @@ linkmining verify-link --source SRC --target DST         # 已发布链接还在
 linkmining plan --output submission-plan.xlsx            # 六层清单，已提交的自动排除
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
+linkmining verify-link --from-submissions --target https://mysite.com --due-days 14  # 按记录复检
 ```
 
 采集退出码：`0` 队列已处理完；`2` 有失败或待完成任务（按 `report` 里的 ID 调 `resume`）。

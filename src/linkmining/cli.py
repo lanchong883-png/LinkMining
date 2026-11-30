@@ -8,7 +8,7 @@ import time
 import tomllib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -941,6 +941,64 @@ def list_submissions(worker, filters):
     return worker.request("GET", "/submissions", params=params)
 
 
+def is_stale(checked_at, due_days, now=None):
+    """上次验证是不是已经过了复检间隔。没有记录算过期（从没验过）。
+
+    `checked_at` 是 SQLite 的 `datetime('now')`，UTC、不带时区。
+    """
+    if not checked_at:
+        return True
+    try:
+        stamp = datetime.strptime(str(checked_at)[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return True
+    return (now or datetime.now(UTC).replace(tzinfo=None)) - stamp >= timedelta(days=due_days)
+
+
+def submitted_pairs(worker, target):
+    """从已收录的记录里取出待复检的 (收录页, 我们的站) 对。
+
+    只有 `approved` 且有 `published_url` 的记录才有链接可验——`submitted` 还没收录，
+    `rejected`/`removed` 没有链接。这不是"漏了"，是这三种状态本来就没有可验的对象。
+    """
+    records = list_submissions(worker, {"status": "approved"}).get("items", [])
+    pairs, no_url = [], []
+    for record in records:
+        published = record.get("published_url")
+        if not published:
+            no_url.append(record.get("entry_id") or "")
+            continue
+        pairs.append((published, target))
+    return pairs, no_url, len(records)
+
+
+def verify_submitted(worker, target, due_days=14, workers=4, timeout=12, dry_run=False, delay=0.5):
+    """按提交记录复检：只验「已收录」且到了复检日子的那些。
+
+    之前 `verify-link` 只能手工喂地址——记录表建好之后这一步才有依据：
+    收录页从 `published_url` 取，间隔从 `submitted_at` / 上次验证时间算。
+    没到期的跳过，避免每天重抓同一批页面。
+    """
+    pairs, no_url, approved = submitted_pairs(worker, target)
+    latest = worker.request("GET", "/link-checks/latest").get("items", [])
+    seen = {(item["source_url"], item["target_url"]): item.get("checked_at") for item in latest}
+    due = [pair for pair in pairs if is_stale(seen.get(pair), due_days)]
+    if due:
+        summary = verify_links(worker, due, workers, timeout, dry_run, delay)
+    else:
+        summary = {"checked": 0, "dofollow": 0, "nofollow": 0, "missing": 0,
+                   "unreachable": 0, "written": 0}
+    summary.update({
+        "approved": approved,               # 已收录的记录数
+        "pairs": len(pairs),                # 其中有收录页地址的
+        "due": len(due),                    # 到期需要复检的
+        "skipped_fresh": len(pairs) - len(due),
+        "missing_published_url": len(no_url),
+        "due_days": due_days,
+    })
+    return summary
+
+
 TIER_FILL = {
     "ready": "E2EFDA",      # 浅绿
     "likely": "DDEBF7",     # 浅蓝
@@ -976,7 +1034,7 @@ def export_plan(worker, output):
     sheet = book.active
     sheet.title = "可执行清单"
     sheet.append(["下一步", "站点", "能力", "入口 URL", "费用", "价格", "注册", "互链",
-                  "表单字段", "要网址", "主入口", "理由"])
+                  "表单字段", "要网址", "主入口", "理由", "入口 ID"])
 
     for entry, tier, reason in items:
         sheet.append([
@@ -992,12 +1050,14 @@ def export_plan(worker, output):
             "是" if entry.asks_for_url else "",
             "是" if entry.is_primary else "",
             reason,
+            # 入口 ID 放在最后一列：填完表要拿它跑 submit-record，否则得回库里查。
+            entry.entry_id,
         ])
 
     for cell in sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E79")
-    for index, width in enumerate([16, 30, 12, 62, 10, 10, 10, 10, 26, 8, 8, 34], start=1):
+    for index, width in enumerate([16, 30, 12, 62, 10, 10, 10, 10, 26, 8, 8, 34, 50], start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
     for row in sheet.iter_rows(min_row=2):
@@ -1065,6 +1125,10 @@ def parser():
     verifying.add_argument("--source", help="来源页地址（哪篇文章/哪个目录页挂着这条链接）")
     verifying.add_argument("--target", help="被链接的地址（我们的站）")
     verifying.add_argument("--input", type=Path, help="CSV：source,target 两列")
+    verifying.add_argument("--from-submissions", action="store_true",
+                           help="从「已收录」的提交记录里取来源页，需配合 --target")
+    verifying.add_argument("--due-days", type=int, default=14,
+                           help="复检间隔（天），未到期的跳过；仅 --from-submissions 使用")
     verifying.add_argument("--limit", type=int, default=500, help="本次最多验证多少条")
     verifying.add_argument("--workers", type=int, default=4, help="并发数")
     verifying.add_argument("--timeout", type=float, default=12.0, help="单页抓取超时（秒）")
@@ -1161,16 +1225,25 @@ def main():
                     args.dry_run, args.force, args.delay, args.entry_status,
                 )
             elif args.command == "verify-link":
-                if args.input:
-                    pairs = read_link_pairs(args.input)
-                elif args.source and args.target:
-                    pairs = [(args.source, args.target)]
+                if args.from_submissions:
+                    if not args.target:
+                        raise SystemExit("--from-submissions 需要 --target 指定我们的站")
+                    response = verify_submitted(
+                        worker, args.target, args.due_days, args.workers, args.timeout,
+                        args.dry_run, args.delay,
+                    )
                 else:
-                    raise SystemExit("verify-link 需要 --input，或同时给 --source 和 --target")
-                response = verify_links(
-                    worker, pairs[:args.limit], args.workers, args.timeout,
-                    args.dry_run, args.delay,
-                )
+                    if args.input:
+                        pairs = read_link_pairs(args.input)
+                    elif args.source and args.target:
+                        pairs = [(args.source, args.target)]
+                    else:
+                        raise SystemExit(
+                            "verify-link 需要 --input、--from-submissions，或同时给 --source 和 --target")
+                    response = verify_links(
+                        worker, pairs[:args.limit], args.workers, args.timeout,
+                        args.dry_run, args.delay,
+                    )
             elif args.command == "plan":
                 response = export_plan(worker, args.output)
             elif args.command == "submit-record":

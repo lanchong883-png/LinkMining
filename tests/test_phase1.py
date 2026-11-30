@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -1165,6 +1166,28 @@ class CloudIntegrationTest(unittest.TestCase):
             for verdict in ("valid", "DOFOLLOW", ""):
                 self.assertEqual(post(verdict).status_code, 400, verdict)
 
+    def test_latest_link_checks_returns_one_row_per_pair(self):
+        """复检调度只关心"上次什么时候看的"。同一条链接验过多次要只回一行。
+
+        同一秒内验多次时 `checked_at` 完全相同，用 JOIN MAX(checked_at) 会返回多行，
+        "上次看的结论"就成了歧义。这里连着写三次验证这个边界。
+        """
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            base = os.environ["LINKMINING_TEST_URL"]
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+            source = f"https://source-{uuid.uuid4().hex}.example/post"
+            for verdict in ("dofollow", "nofollow", "missing"):
+                client.post(base + "/v1/link-checks", headers=headers, json={"items": [{
+                    "source_url": source, "target_url": "https://target.example/",
+                    "verdict": verdict, "found": verdict != "missing",
+                }]})
+            items = client.get(base + "/v1/link-checks/latest", headers=headers,
+                               params={"source_url": source}).json()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["source_url"], source)
+        # 最后写的那次胜出：同一秒内按 rowid 取最后一行。
+        self.assertEqual(items[0]["verdict"], "missing")
+
     def test_submissions_upsert_keeps_the_first_submitted_at(self):
         """一个入口一行。改成 approved 不能把首次提交时间推后——复检间隔按它算。"""
         with httpx.Client(timeout=15, trust_env=False) as client:
@@ -1819,15 +1842,23 @@ class SubmissionCsvTest(unittest.TestCase):
 class FakeWorker:
     """只回答 /entries 和 /submissions，用来验证 CLI 侧的校验与载荷。"""
 
-    def __init__(self, entries):
+    def __init__(self, entries, submissions=(), latest=()):
         self.entries = entries
+        self.submissions = list(submissions)
+        self.latest = list(latest)
         self.posted = []
 
     def request(self, method, path, *, params=None, json=None, **kwargs):
         if method == "GET" and path == "/entries":
             return {"items": self.entries, "after": None}
         if method == "GET" and path == "/submissions":
-            return {"items": [], "count": 0}
+            items = self.submissions
+            status = (params or {}).get("status")
+            if status:
+                items = [item for item in items if item.get("status") == status]
+            return {"items": items, "count": len(items)}
+        if method == "GET" and path == "/link-checks/latest":
+            return {"items": self.latest, "count": len(self.latest)}
         if method == "POST" and path == "/submissions":
             self.posted.extend(json["items"])
             return {"recorded": len(json["items"])}
@@ -1883,6 +1914,89 @@ class SubmissionRecordTest(unittest.TestCase):
         worker = FakeWorker(entries)
         cli.submit_record(worker, [{"entry_id": item["id"], "status": "submitted"} for item in entries])
         self.assertEqual(len(worker.posted), 120)
+
+
+class PlanExportTest(unittest.TestCase):
+    """导出清单：已提交的不出现，入口 ID 在表里——否则填完表没法记提交。"""
+
+    def row(self, entry_id, hostname, url):
+        return {"id": entry_id, "hostname": hostname, "entry_url": url, "capability": "directory",
+                "cost": "free", "price_hint": None, "registration": "unknown",
+                "reciprocal": "unknown", "site_verdict": "alive", "fields_json": '["title", "url"]',
+                "condition_evidence": '{"has_form": true}', "is_primary": 1}
+
+    def test_submitted_rows_are_skipped_and_id_is_exported(self):
+        worker = FakeWorker(
+            [self.row("r1:directory", "done.example", "https://done.example/submit"),
+             self.row("r2:directory", "todo.example", "https://todo.example/submit")],
+            submissions=[{"entry_id": "r1:directory"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "plan.xlsx"
+            summary = cli.export_plan(worker, output)
+            sheet = load_workbook(output).active
+            rows = list(sheet.iter_rows(values_only=True))
+        self.assertEqual(summary["entries"], 1)
+        self.assertEqual(summary["already_submitted"], 1)
+        self.assertEqual(rows[0][-1], "入口 ID")
+        self.assertEqual([row[1] for row in rows[1:]], ["todo.example"])
+        self.assertEqual(rows[1][-1], "r2:directory")
+
+
+class SubmissionDueTest(unittest.TestCase):
+    """按记录复检：只验「已收录 + 有收录页地址 + 到了复检日子」的那些。"""
+
+    def test_missing_or_broken_timestamp_is_stale(self):
+        self.assertTrue(cli.is_stale(None, 14))
+        self.assertTrue(cli.is_stale("", 14))
+        self.assertTrue(cli.is_stale("not a date", 14))
+
+    def test_recent_check_is_not_due(self):
+        now = datetime(2026, 11, 30, 12, 0, 0)
+        self.assertFalse(cli.is_stale("2026-11-29 12:00:00", 14, now=now))
+
+    def test_old_check_is_due(self):
+        now = datetime(2026, 11, 30, 12, 0, 0)
+        self.assertTrue(cli.is_stale("2026-11-01 12:00:00", 14, now=now))
+
+    def test_boundary_counts_as_due(self):
+        now = datetime(2026, 11, 30, 12, 0, 0)
+        self.assertTrue(cli.is_stale("2026-11-16 12:00:00", 14, now=now))
+
+    def test_only_approved_with_published_url(self):
+        worker = FakeWorker([], submissions=[
+            {"entry_id": "r1:article", "status": "approved", "published_url": "https://a.example/post"},
+            {"entry_id": "r2:article", "status": "approved", "published_url": None},
+            {"entry_id": "r3:article", "status": "submitted", "published_url": None},
+        ])
+        pairs, no_url, approved = cli.submitted_pairs(worker, "https://oursite.example")
+        self.assertEqual(pairs, [("https://a.example/post", "https://oursite.example")])
+        self.assertEqual(no_url, ["r2:article"])
+        self.assertEqual(approved, 2)
+
+    def test_fresh_pairs_are_skipped(self):
+        worker = FakeWorker([], submissions=[
+            {"entry_id": "r1:article", "status": "approved", "published_url": "https://a.example/post"},
+            {"entry_id": "r2:article", "status": "approved", "published_url": "https://b.example/post"},
+        ], latest=[
+            {"source_url": "https://a.example/post", "target_url": "https://oursite.example",
+             "checked_at": datetime.now(UTC).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")},
+        ])
+        with patch("linkmining.cli.verify_links",
+                   return_value={"checked": 1, "dofollow": 1, "nofollow": 0, "missing": 0,
+                                 "unreachable": 0, "written": 1}) as mocked:
+            summary = cli.verify_submitted(worker, "https://oursite.example", due_days=14)
+        self.assertEqual(mocked.call_args[0][1], [("https://b.example/post", "https://oursite.example")])
+        self.assertEqual(summary["pairs"], 2)
+        self.assertEqual(summary["due"], 1)
+        self.assertEqual(summary["skipped_fresh"], 1)
+
+    def test_nothing_due_does_not_call_the_verifier(self):
+        worker = FakeWorker([], submissions=[], latest=[])
+        with patch("linkmining.cli.verify_links") as mocked:
+            summary = cli.verify_submitted(worker, "https://oursite.example")
+        mocked.assert_not_called()
+        self.assertEqual(summary["checked"], 0)
 
 
 if __name__ == "__main__":

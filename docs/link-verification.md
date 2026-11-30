@@ -84,9 +84,15 @@ python -m linkmining.cli verify-link \
 
 # 批量：CSV 两列，认表头也认无表头
 python -m linkmining.cli verify-link --input links.csv --workers 4
+
+# 按提交记录复检：只验「已收录 + 有收录页地址 + 到了复检日子」的
+python -m linkmining.cli verify-link --from-submissions \
+  --target https://mysite.example/ --due-days 14
 ```
 
 输出每条的 `verdict`、`rel`、`destination`，写进 `link_checks`。同一对 (来源, 目标) 每次验证新增一行，**不覆盖**——「这次 dofollow、下次被改成 nofollow」这件事本身就是要观测的信号。
+
+`--from-submissions` 从 `submissions` 表里取 `approved` 且有 `published_url` 的记录当来源页，目标统一用 `--target`。到期判断取 `/v1/link-checks/latest`（每个 pair 最近一次验证），没到 `--due-days` 的跳过，避免每天重抓同一批页面。见 [submission-tracking.md](submission-tracking.md)。
 
 ## 7. 局限
 
@@ -94,4 +100,4 @@ python -m linkmining.cli verify-link --input links.csv --workers 4
 - **只认 HTML 里的 `<a href>`**：JS 注入的链接、`<link>` 标签、图片外链都抓不到。目录站常见 JS 渲染，这类站会误判 `missing`。
 - **落点只跟第一条**：同页多链时只对第一条抓目标地址。多链指向同一目标，落点结论通用；但如果多链指向不同 URL（比如一条指首页一条指内页），落点只反映第一条。
 - **`missing` 不等于「被删」**：可能是 JS 渲染、可能是页面结构变了、也可能是链接挪到了分页。判 `missing` 时应该人工看一眼再下结论。
-- **没有复检调度**：`link_checks` 存了历史，但没有「多久之后自动再验一次」的机制。这一步要等有真实发布记录、知道失效频率之后才定间隔，现在拍脑袋定天数没有依据。
+- **复检调度只到「按天跳过期」这一层**：`--from-submissions --due-days N` 能跳过没到期的，但没有"每天自动跑一次"的机制（要 cron 或 Workers Cron Trigger），间隔也是拍的 14 天——真实失效频率还不知道。等有几十条收录记录再按实测调。

@@ -309,6 +309,28 @@ async function recordSubmissions(env: Env, request: Request) {
   return response({ recorded: items.length });
 }
 
+async function latestLinkChecks(env: Env, params: URLSearchParams) {
+  // 每个 (来源页, 目标) 只要最近一次。复检调度问的是"这条链接上次什么时候看的"，
+  // 不需要全部历史——历史留在 link_checks 里，要看趋势再按 pair 查。
+  //
+  // 用相关子查询取 id 而不是 JOIN MAX(checked_at)：同一秒内验两次时
+  // checked_at 完全相同，JOIN 会返回两行，"上次什么时候看的"就成了歧义。
+  const conditions = ["1=1"];
+  const values: Scalar[] = [];
+  const source = params.get("source_url");
+  if (source) { conditions.push("lc.source_url = ?"); values.push(source); }
+  const { results } = await env.DB.prepare(
+    `SELECT lc.source_url, lc.target_url, lc.verdict, lc.destination, lc.checked_at
+       FROM link_checks lc
+      WHERE lc.id = (SELECT l2.id FROM link_checks l2
+                      WHERE l2.source_url = lc.source_url AND l2.target_url = lc.target_url
+                      ORDER BY l2.checked_at DESC, l2.rowid DESC LIMIT 1)
+        AND ${conditions.join(" AND ")}
+      ORDER BY lc.checked_at DESC LIMIT 2000`,
+  ).bind(...values).all();
+  return response({ items: results, count: results.length });
+}
+
 async function submissions(env: Env, params: URLSearchParams) {
   const conditions = ["1=1"];
   const values: Scalar[] = [];
@@ -499,6 +521,7 @@ async function dispatch(request: Request, env: Env) {
   if (path.join("/") === "v1/entries" && method === "GET") return entries(env, url.searchParams);
   if (path.join("/") === "v1/entries/conditions" && method === "POST") return recordConditions(env, request);
   if (path.join("/") === "v1/link-checks" && method === "POST") return recordLinkChecks(env, request);
+  if (path.join("/") === "v1/link-checks/latest" && method === "GET") return latestLinkChecks(env, url.searchParams);
   if (path.join("/") === "v1/submissions" && method === "POST") return recordSubmissions(env, request);
   if (path.join("/") === "v1/submissions" && method === "GET") return submissions(env, url.searchParams);
   if (path.join("/") === "v1/resources/analysis" && method === "POST") return analyzeResources(env, request);

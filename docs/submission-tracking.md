@@ -72,7 +72,15 @@ linkmining submissions --status no_reply
 ## 6. 和清单、验证的关系
 
 - `plan` 会拉一遍 `submissions`，把有记录的入口从待办里排除，并在输出里报 `already_submitted`。清单是待办，不是全量——混在一起时"还剩多少要做"这个问题永远算不准。
-- `verify-link` 目前仍需手工给来源页和目标地址。下一步是从 `approved` 记录里直接取 `published_url` 批量复检，间隔按 `submitted_at` 算。
+- `verify-link --from-submissions` 直接按记录复检：
+
+  ```bash
+  linkmining verify-link --from-submissions --target https://oursite.com --due-days 14
+  ```
+
+  只验 `approved` 且有 `published_url` 的记录（其余三种状态没有链接可验），来源页取 `published_url`，目标取 `--target`。没到 `--due-days` 的跳过——上次验证时间从 `/v1/link-checks/latest` 取，那是"每个 (来源页, 目标) 最近一次验证"。
+
+  `latest` 用相关子查询取 id，不是 `JOIN MAX(checked_at)`：同一秒内验两次时时间戳完全相同，JOIN 会返回两行，"上次看的结论"就成了歧义。这个边界不是假设——集成测试库里同一条链接 8 行记录只有 2 个不同时间戳，JOIN 确实会多返。
 
 ## 7. 局限
 
