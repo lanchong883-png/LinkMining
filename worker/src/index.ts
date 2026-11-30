@@ -219,6 +219,44 @@ async function recordConditions(env: Env, request: Request) {
   return response({ updated: items.length });
 }
 
+async function recordLinkChecks(env: Env, request: Request) {
+  const { body } = await json(request);
+  const items = body && (body as { items?: unknown }).items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > 200) throw new ApiError(400, "invalid_link_checks");
+  const verdicts = new Set(["dofollow", "nofollow", "missing", "unreachable"]);
+  const statements: Statement[] = [];
+  for (const raw of items) {
+    const item = raw as Record<string, unknown>;
+    if (!item || typeof item.source_url !== "string" || typeof item.target_url !== "string") {
+      throw new ApiError(400, "invalid_link_checks");
+    }
+    if (typeof item.verdict !== "string" || !verdicts.has(item.verdict)) throw new ApiError(400, "invalid_link_checks");
+    const pick = (key: string, limit = 2000) => (typeof item[key] === "string" ? (item[key] as string).slice(0, limit) : null);
+    // 每次验证存一行，不覆盖：同一条链接可能这次 dofollow、下次被改成 nofollow。
+    statements.push(env.DB.prepare(
+      `INSERT INTO link_checks
+        (id, source_url, target_url, verdict, found, link_count, dofollow_count,
+         rel_values, destination, target_final_url, redirect_hops, evidence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      pick("source_url")!,
+      pick("target_url")!,
+      item.verdict,
+      item.found ? 1 : 0,
+      typeof item.link_count === "number" ? item.link_count : 0,
+      typeof item.dofollow_count === "number" ? item.dofollow_count : 0,
+      Array.isArray(item.rel_values) ? JSON.stringify(item.rel_values).slice(0, 500) : null,
+      pick("destination", 64),
+      pick("target_final_url"),
+      typeof item.redirect_hops === "number" ? item.redirect_hops : 0,
+      item.evidence ? JSON.stringify(item.evidence).slice(0, 4000) : null,
+    ));
+  }
+  await env.DB.batch(statements);
+  return response({ created: items.length });
+}
+
 async function analyzeResources(env: Env, request: Request) {
   const { body } = await json(request);
   const items = body && (body as { items?: unknown }).items;
@@ -367,6 +405,7 @@ async function dispatch(request: Request, env: Env) {
   if (path.join("/") === "v1/resources" && method === "GET") return resources(env, url.searchParams);
   if (path.join("/") === "v1/entries" && method === "GET") return entries(env, url.searchParams);
   if (path.join("/") === "v1/entries/conditions" && method === "POST") return recordConditions(env, request);
+  if (path.join("/") === "v1/link-checks" && method === "POST") return recordLinkChecks(env, request);
   if (path.join("/") === "v1/resources/analysis" && method === "POST") return analyzeResources(env, request);
   if (path.join("/") === "v1/sites/checks" && method === "POST") return recordSiteChecks(env, request);
   if (path[0] === "v1" && path[1] === "runs") {

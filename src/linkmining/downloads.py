@@ -110,6 +110,11 @@ class Download:
     etag: str | None = None
     last_modified: str | None = None
     unchanged: bool = False
+    # 状态码和跳转链。fetch 只在 200 时返回，所以 status 恒为 200；
+    # 保留它是为了让调用方拿到"确认过的 200"，而不是自己假设。
+    status: int = 200
+    # 跳转经过的地址（不含最终地址）。Phase 5 要判断链接是否被重定向到别处。
+    redirects: tuple[str, ...] = ()
 
 
 def public_address(url):
@@ -234,6 +239,7 @@ def fetch(url, validators=None, robots=True, timeout=15):
     # httpx 自带 cookie jar 所以能过，裸 http.client 不会——206 条 `redirect_limit`
     # 大部分栽在这里。cookie 按 host 隔离，不跨站传递。
     cookies: dict[str, dict[str, str]] = {}
+    chain: list[str] = []
     for _ in range(REDIRECT_HOPS):
         # 循环检测要放在请求之前：206 条 `redirect_limit` 里有相当一部分是
         # http→https→www 之间来回跳，跑满次数只是浪费请求，结论其实早就有了。
@@ -254,6 +260,7 @@ def fetch(url, validators=None, robots=True, timeout=15):
             result = proxy_download(current, proxy, headers)
             if isinstance(result, Download):
                 return result
+            chain.append(current)
             current = result
             continue
         parsed, port, address = public_address(current)
@@ -285,7 +292,7 @@ def fetch(url, validators=None, robots=True, timeout=15):
                         next_url = urljoin(current, location)
                         break
                     if response.status == 304:
-                        return Download(b"", current, "", unchanged=True)
+                        return Download(b"", current, "", unchanged=True, redirects=tuple(chain))
                     if response.status != 200:
                         delay = response.getheader("Retry-After") or ""
                         raise CollectionError(f"download_http_{response.status}",
@@ -299,7 +306,8 @@ def fetch(url, validators=None, robots=True, timeout=15):
                     if len(body) > MAX_BYTES:
                         raise CollectionError("asset_too_large")
                     return Download(body, current, response.getheader("Content-Type", ""),
-                                    response.getheader("ETag"), response.getheader("Last-Modified"))
+                                    response.getheader("ETag"), response.getheader("Last-Modified"),
+                                    status=response.status, redirects=tuple(chain))
             except ssl.SSLCertVerificationError:
                 if insecure:
                     raise CollectionError("tls_verification_failed") from None
@@ -312,9 +320,9 @@ def fetch(url, validators=None, robots=True, timeout=15):
                 raise CollectionError("invalid_url") from None
             finally:
                 connection.close()
+        chain.append(current)
         current = next_url
     raise CollectionError("redirect_limit")
-
 
 def format_for(url, data, hinted=""):
     mime = data.content_type.lower().split(";")[0]

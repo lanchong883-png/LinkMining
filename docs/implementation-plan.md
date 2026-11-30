@@ -67,7 +67,7 @@
 - [~] **Phase 2** 站点存活与性质检测已落地（R2-01）：DNS / HTTP / 内容三层判定，五类结论 `alive`/`parked`/`blocked`/`transient`/`dead`，`check-sites` 批量命令、迁移 0006、`site_checks` 按天留历史 + `resources.site_verdict` 投影，复检间隔按结论分级（3/14/30/90 天）。**全量 13915 条已跑完**：alive 11535（82.9%）、blocked 953、dead 832、transient 578、parked 17；**467 个有入口的站全部活着**（见 [site-health.md](site-health.md)）。**未完成**：垃圾页识别（关键词堆砌、隐藏链接）、连续失败计数转 `dead`（R2-02）、可重复的有效性评估集。
 - [~] **Phase 3** 入口识别已落地：8 类站点性质、9 种能力、七态结论、入口页验证、`analyze-entries` 批量命令、迁移 0003/0004/0005（见 [entry-discovery.md](entry-discovery.md)）。**多入口已可独立存储**：`resource_entries` 按 (资源, URL, 能力) 存行，`discover_entries` 保留全部候选，621 行入口 100% 带锚文本证据，`submission_url` 降级为主入口投影。**未完成**：按类型的 Precision/Recall 评估样本（R3-01）、`http_status` 与 `page_hash` 两列证据（抓取层不返回状态码）。
 - [~] **Phase 4** 条件识别已落地（R4-01）：`conditions.read_conditions` 判费用（free/paid/unknown）、注册、互链、表单字段，迁移 0007、`check-conditions` 命令。**621 条入口全判定**：free 83、paid 54、unknown 479，可直接执行 78 条（见 [entry-conditions.md](entry-conditions.md)）。**未完成**：条件变化的复检（同一入口会从免费转收费或暂停免费档）。多语言方向已用数据否掉——非英文站只占 unknown 的 2%，加词后实测 0 精度。
-- [ ] **Phase 5** 实现存在性、rel 属性、重定向和索引信号观测；保存证据并验证链接变更复检（R5-01）。
+- [~] **Phase 5** 链接验证核心已落地（R5-01）：`verify.verify_link` 判存在性（按 host+path 匹配，忽略跟踪参数）、`rel` 标记（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留而不是只取第一条。迁移 0008 的 `link_checks` 每次验证存一行保留历史，`verify-link` 支持单条与 CSV 批量。**`verdict`（链接在不在、算不算数）与 `destination`（落点能不能打开）分开记**——合成一个字段会把「目标站 403」误报成「链接没了」。抓取层补 `status` 与 `redirects`，顺带填上 Phase 3 遗留的 `http_status` 空缺（见 [link-verification.md](link-verification.md)）。**未完成**：索引信号观测（Google 在当前出口全线拦截，需付费通道）、JS 渲染页的链接、复检调度。
 - [ ] **Phase 6** 校准评分和置信度；配置增量发现、定期复检与最终筛选；上线管理界面并按数据收益接入更多来源（R6-01、R6-02）。
 
 Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布需保留历史结果和原始数据，数据库迁移前完成备份与恢复验证。
@@ -88,7 +88,7 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 
 | 项 | 命令 / 方式 | 结果 |
 | --- | --- | --- |
-| 离线用例 | `python -m unittest discover -s tests -q` | 80 项通过（5 项集成跳过） |
+| 离线用例 | `python -m unittest discover -s tests -q` | 112 项通过（6 项集成跳过） |
 | 静态检查 | `ruff check src tests` / `npx tsc --noEmit` | 均通过 |
 | D1 迁移 | `migrate:local` | 0001–0004 应用成功 |
 | 入口发现全量 | `analyze-entries` 跑完 7801 条 | `found` 326（4.2%） |

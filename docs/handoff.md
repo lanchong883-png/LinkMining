@@ -4,14 +4,14 @@
 | --- | --- |
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `8e52eaa`（Reject whole hosts that can never be a submission target） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条），剩垃圾页与评估集；Phase 4 条件识别已落地（621 条入口）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
-| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条），剩垃圾页与评估集；Phase 4 条件识别已落地（621 条入口）；Phase 5 链接验证已落地（存在性 / rel / 落点）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
+| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) |
 
 ## 1. 一页速览
 
 **已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔）→ 判断入口要不要钱、要不要注册、要不要互链。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
 
-**还不能做的事**：判断链接是不是 Dofollow、识别垃圾页、链接打分排序、管理界面。这些是 Phase 2 剩余与 Phase 5–6。
+**还不能做的事**：识别垃圾页、观测索引信号、链接打分排序、复检调度、管理界面。这些是 Phase 2 剩余与 Phase 5 剩余、Phase 6。
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
@@ -32,6 +32,7 @@
 | `src/linkmining/entries.py` | 站点性质判定、按能力发现提交入口、入口页验证、放弃判定 | `_collect` 收集全部候选，`discover` 取主入口，`discover_entries` 返回全部；见 [入口发现分析](entry-discovery.md) |
 | `src/linkmining/health.py` | 站点存活与性质检测：DNS/HTTP/内容三层，五类结论，复检间隔 | `check-sites` 命令；见 [站点健康](site-health.md) |
 | `src/linkmining/conditions.py` | 入口提交条件：费用、注册、互链、表单字段 | `check-conditions` 命令；见 [入口条件](entry-conditions.md) |
+| `src/linkmining/verify.py` | 已发布链接验证：存在性、rel 标记、落点与跳转链 | `verify-link` 命令；见 [链接验证](link-verification.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 300 行；`analyzeResources` 同时写 `resources` 与 `resource_entries` |
 | `worker/migrations/` | D1 迁移 | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表 |
 | `config/queries.toml` | 查询、分页、页面相关性阈值、请求间隔、`github_api` | 30 组 Google + 20 组 GitHub |
@@ -41,12 +42,12 @@
 ### 自动化测试
 
 ```bash
-python -m unittest discover -s tests -v                 # 98 项离线
+python -m unittest discover -s tests -v                 # 112 项离线
 LINKMINING_TEST_URL=http://127.0.0.1:8788 \
-  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 103 项
+  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 118 项
 ```
 
-103 项全通过（98 离线 + 5 集成），其中 5 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认、存活结论只认五类。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），`MultiEntryTest` 5 项覆盖多入口保留、`discover` 签名不变、证据字段、主入口与 `submission_url` 一致、同 URL 多能力，`SiteHealthTest` 9 项覆盖停放页宽严、挑战页优先、占位页、账号停用、复检间隔与状态码解析，`EntryConditionsTest` 18 项覆盖免费/付费/注册/互链判定、`$1` 噪声、站名与表单选项误判、`suspended` 与 `paid_option`，抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+118 项全通过（112 离线 + 6 集成），其中 6 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认、存活结论只认五类、链接结论只认四类。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），`MultiEntryTest` 5 项覆盖多入口保留、`discover` 签名不变、证据字段、主入口与 `submission_url` 一致、同 URL 多能力，`SiteHealthTest` 9 项覆盖停放页宽严、挑战页优先、占位页、账号停用、复检间隔与状态码解析，`LinkVerifyTest` 11 项覆盖同页多链、rel 多值、跟踪参数、www 归一与落点分离，`LinkPairCsvTest` 3 项覆盖输入解析，`EntryConditionsTest` 18 项覆盖免费/付费/注册/互链判定、`$1` 噪声、站名与表单选项误判、`suspended` 与 `paid_option`，抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
 
 **集成测试必须用隔离实例**，否则测试数据会写进本地开发库（本轮核验时发现库里混入了 `example` 查询产生的假资源，已清理）：
 
@@ -166,21 +167,22 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    连续失败计数转 `dead`、可重复的有效性评估集。
 5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
    alive 11535、blocked 953、dead 832、transient 578、parked 17。467 个有入口的站全部 alive。
-6. **Phase 4 剩余：条件变化的复检**：现在 77% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停）。
-7. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
+6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段，顺带填上 Phase 3 遗留的 `http_status` 空缺。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到、复检调度。
+7. **Phase 4 剩余：条件变化的复检**：现在 77% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停）。
+8. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。
-8. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
+9. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
    需要用户提供测试 Worker / D1 / R2。
-9. **拆分 `backlink list` 并归并目录详情页**：13915 条资源只对应 11560 个独立 hostname，
+10. **拆分 `backlink list` 并归并目录详情页**：13915 条资源只对应 11560 个独立 hostname，
    3279 条资源位于多页站点上、2355 次重复抓取（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57）。
    一个目录站只需要判定一次。
-10. **`not_found` 8153 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
+11. **`not_found` 8153 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
    常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
    收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 1426 条需要住宅 IP，
    换 TLS 指纹只救回 4/20，也先放着。
-11. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
-12. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
-13. **加 mypy**，把类型检查补到 Python 侧。
+12. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
+13. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
+14. **加 mypy**，把类型检查补到 Python 侧。
 
 ## 8. 踩过的坑
 

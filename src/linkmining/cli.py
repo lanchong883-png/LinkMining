@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from openpyxl import Workbook
 
-from . import conditions, health
+from . import conditions, health, verify
 from . import entries as entry_rules
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
@@ -780,6 +780,75 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
     return summary
 
 
+def read_link_pairs(path):
+    """从 CSV 读 (来源页, 目标地址) 对。认表头，也认没有表头的两列。"""
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        rows = [row for row in csv.reader(handle) if any(cell.strip() for cell in row)]
+    if not rows:
+        return []
+    pairs = []
+    start = 0
+    head = [cell.strip().lower() for cell in rows[0]]
+    if "source" in head and "target" in head:
+        source_at, target_at = head.index("source"), head.index("target")
+        start = 1
+    else:
+        source_at, target_at = 0, 1
+    for row in rows[start:]:
+        if len(row) <= max(source_at, target_at):
+            continue
+        source, target = row[source_at].strip(), row[target_at].strip()
+        if source and target:
+            pairs.append((source, target))
+    return pairs
+
+
+def verify_links(worker, pairs, workers=4, timeout=10, dry_run=False, delay=0.5):
+    """验证一批已发布链接：还在不在、是不是 dofollow、落到哪里。
+
+    一条失败不该中断整批，所以单条异常都在 verify_link 内部变成 error 结论。
+    """
+    set_request_delay(delay)
+
+    def probe(pair):
+        return pair, verify.verify_link(pair[0], pair[1], timeout=timeout)
+
+    summary = {"checked": 0, "dofollow": 0, "nofollow": 0, "missing": 0, "unreachable": 0}
+    batch = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for index, (pair, check) in enumerate(pool.map(probe, pairs), start=1):
+            summary["checked"] += 1
+            summary[check.verdict] = summary.get(check.verdict, 0) + 1
+            best = check.best
+            print(
+                f"[{index}/{len(pairs)}] {urlsplit(pair[0]).hostname or '':<30} "
+                f"{check.verdict:<11} rel={','.join(best.rel) if best else '-':<18} "
+                f"dest={check.destination or '-'}",
+                file=sys.stderr,
+            )
+            batch.append({
+                "source_url": check.source_url,
+                "target_url": check.target_url,
+                "verdict": check.verdict,
+                "found": check.found,
+                "link_count": len(check.matches),
+                "dofollow_count": check.dofollow_count,
+                "rel_values": sorted({value for match in check.matches for value in match.rel}),
+                "destination": check.destination,
+                "target_final_url": check.target_final_url,
+                "redirect_hops": len(check.target_redirects),
+                "evidence": check.evidence(),
+            })
+            if len(batch) >= 20:
+                if not dry_run:
+                    worker.request("POST", "/link-checks", json={"items": batch})
+                batch = []
+    if batch and not dry_run:
+        worker.request("POST", "/link-checks", json={"items": batch})
+    summary["written"] = 0 if dry_run else summary["checked"]
+    return summary
+
+
 def parser():
     root = argparse.ArgumentParser(prog="linkmining")
     root.add_argument("--worker-url", default=os.environ.get("LINKMINING_WORKER_URL", "http://127.0.0.1:8787"))
@@ -814,6 +883,15 @@ def parser():
     conditioning.add_argument("--dry-run", action="store_true", help="只判定不写回")
     conditioning.add_argument("--retry-cost", choices=["unknown", "free", "paid"],
                               help="重跑指定结论的入口（规则改动后重判存量）")
+    verifying = sub.add_parser("verify-link")
+    verifying.add_argument("--source", help="来源页地址（哪篇文章/哪个目录页挂着这条链接）")
+    verifying.add_argument("--target", help="被链接的地址（我们的站）")
+    verifying.add_argument("--input", type=Path, help="CSV：source,target 两列")
+    verifying.add_argument("--limit", type=int, default=500, help="本次最多验证多少条")
+    verifying.add_argument("--workers", type=int, default=4, help="并发数")
+    verifying.add_argument("--timeout", type=float, default=12.0, help="单页抓取超时（秒）")
+    verifying.add_argument("--delay", type=float, default=0.5, help="同一站点两次请求的最小间隔（秒）")
+    verifying.add_argument("--dry-run", action="store_true", help="只验证不写回")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -888,6 +966,17 @@ def main():
                 response = check_sites(
                     worker, args.limit, args.workers, args.timeout, args.verdict,
                     args.dry_run, args.force, args.delay, args.entry_status,
+                )
+            elif args.command == "verify-link":
+                if args.input:
+                    pairs = read_link_pairs(args.input)
+                elif args.source and args.target:
+                    pairs = [(args.source, args.target)]
+                else:
+                    raise SystemExit("verify-link 需要 --input，或同时给 --source 和 --target")
+                response = verify_links(
+                    worker, pairs[:args.limit], args.workers, args.timeout,
+                    args.dry_run, args.delay,
                 )
             elif args.command == "check-conditions":
                 response = check_conditions(

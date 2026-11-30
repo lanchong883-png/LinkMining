@@ -19,6 +19,7 @@ import linkmining.conditions as conditions
 import linkmining.downloads as downloads
 import linkmining.entries as entries
 import linkmining.health as health
+import linkmining.verify as verify
 from linkmining import cli
 from linkmining.collectors import SearchProviders
 from linkmining.downloads import (
@@ -1140,6 +1141,29 @@ class CloudIntegrationTest(unittest.TestCase):
             for verdict in ("expired", "ALIVE", ""):
                 self.assertEqual(post(verdict).status_code, 400, verdict)
 
+    def test_link_checks_reject_unknown_verdict(self):
+        """链接结论只认四类。写错一个，按它筛"哪些外链还有效"就全乱了。"""
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            url = os.environ["LINKMINING_TEST_URL"] + "/v1/link-checks"
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+
+            def post(verdict):
+                return client.post(url, headers=headers, json={"items": [{
+                    "source_url": "https://source.example/post",
+                    "target_url": "https://target.example/",
+                    "verdict": verdict,
+                    "found": verdict != "missing",
+                    "link_count": 1,
+                    "dofollow_count": 1 if verdict == "dofollow" else 0,
+                    "rel_values": [],
+                    "evidence": {"note": "integration"},
+                }]})
+
+            for verdict in ("dofollow", "nofollow", "missing", "unreachable"):
+                self.assertEqual(post(verdict).status_code, 200, verdict)
+            for verdict in ("valid", "DOFOLLOW", ""):
+                self.assertEqual(post(verdict).status_code, 400, verdict)
+
 
 class MultiEntryTest(unittest.TestCase):
     """一个站上的多个入口要各自独立保存，不能只留最高分那一条。
@@ -1447,6 +1471,119 @@ class EntryConditionsTest(unittest.TestCase):
         publish articles on our network.</p>
         <form><input name="title"><textarea name="body"></textarea></form></body></html>"""
         self.assertEqual(self.read(html).cost, "free")
+
+
+class LinkVerifyTest(unittest.TestCase):
+    """链接验证：同页多链、rel 多值、跟踪参数、www 与相对路径。
+
+    一条链接在页面上可能出现多次（正文、页脚、作者卡），完全可能一条 dofollow、
+    一条 nofollow。只看第一条会得出相反的结论。
+    """
+
+    BASE = "https://source.example/blog/post"
+
+    def find(self, html, target="https://target.example/page"):
+        return verify.find_links(html, self.BASE, target)
+
+    def test_multiple_links_on_one_page(self):
+        html = """
+        <html><body>
+        <a href="https://target.example/page">Body link</a>
+        <a href="https://target.example/page" rel="nofollow">Footer link</a>
+        <a href="https://other.example/page">Other</a>
+        </body></html>"""
+        matches = self.find(html)
+        self.assertEqual(len(matches), 2)
+        self.assertTrue(matches[0].dofollow)
+        self.assertFalse(matches[1].dofollow)
+        check = verify.LinkCheck("s", "t", found=True, matches=matches)
+        self.assertEqual(check.verdict, "dofollow")
+        self.assertEqual(check.dofollow_count, 1)
+
+    def test_all_links_marked_is_nofollow(self):
+        html = """<a href="https://target.example/page" rel="nofollow noopener">x</a>
+        <a href="https://target.example/page" rel="sponsored">y</a>
+        <a href="https://target.example/page" rel="ugc">z</a>"""
+        check = verify.LinkCheck("s", "t", found=True, matches=self.find(html))
+        self.assertEqual(check.verdict, "nofollow")
+        self.assertEqual(check.dofollow_count, 0)
+        # noopener 不影响权重，只记在 rel 里，不进 discounted。
+        self.assertEqual(check.best.rel, ["nofollow", "noopener"])
+        self.assertEqual(check.best.discounted, ["nofollow"])
+
+    def test_rel_as_string_and_list(self):
+        """rel 可能是空格分隔的字符串，也可能是 bs4 拆好的列表。"""
+        html = """<a href="https://target.example/page" rel="nofollow">a</a>"""
+        self.assertEqual(self.find(html)[0].rel, ["nofollow"])
+        html = """<a href="https://target.example/page" rel="NoFollow UGC">a</a>"""
+        self.assertEqual(self.find(html)[0].rel, ["nofollow", "ugc"])
+
+    def test_tracking_params_do_not_break_matching(self):
+        html = """<a href="https://target.example/page?utm_source=feed">a</a>"""
+        self.assertEqual(len(self.find(html)), 1)
+
+    def test_www_and_trailing_slash_are_same_target(self):
+        html = """<a href="https://www.target.example/page/">a</a>"""
+        self.assertEqual(len(self.find(html)), 1)
+
+    def test_different_path_is_not_a_match(self):
+        html = """<a href="https://target.example/other-page">a</a>"""
+        self.assertEqual(self.find(html), [])
+
+    def test_relative_href_resolved_against_source(self):
+        html = """<a href="/page">a</a>"""
+        matches = verify.find_links(html, "https://target.example/blog/post",
+                                    "https://target.example/page")
+        self.assertEqual(len(matches), 1)
+
+    def test_bare_domain_target(self):
+        html = """<a href="https://target.example/">a</a>"""
+        self.assertEqual(len(self.find(html, target="target.example")), 1)
+
+    def test_missing_link_verdict(self):
+        check = verify.LinkCheck("s", "t", found=False)
+        self.assertEqual(check.verdict, "missing")
+        self.assertIsNone(check.destination)
+
+    def test_unreachable_source_is_not_missing(self):
+        """来源页抓不到时不能说链接没了——那是没看到，不是没有。"""
+        check = verify.LinkCheck("s", "t", found=False, error="download_http_403")
+        self.assertEqual(check.verdict, "unreachable")
+
+    def test_destination_failure_keeps_link_verdict(self):
+        """链接挂在页面上、目标站 403：链接存在这件事和落点可访问是两件事。"""
+        matches = verify.find_links(
+            '<a href="https://target.example/page">a</a>', self.BASE, "https://target.example/page")
+        check = verify.LinkCheck("s", "t", found=True, matches=matches,
+                                 target_error="download_http_403")
+        self.assertEqual(check.verdict, "dofollow")
+        self.assertEqual(check.destination, "download_http_403")
+
+
+class LinkPairCsvTest(unittest.TestCase):
+    """verify-link 的输入：认表头，也认没有表头的两列。"""
+
+    def read(self, content):
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False,
+                                         encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            path = handle.name
+        try:
+            return cli.read_link_pairs(path)
+        finally:
+            os.unlink(path)
+
+    def test_with_header(self):
+        pairs = self.read("source,target\nhttps://a.example/x,https://b.example/\n")
+        self.assertEqual(pairs, [("https://a.example/x", "https://b.example/")])
+
+    def test_without_header(self):
+        pairs = self.read("https://a.example/x,https://b.example/\n")
+        self.assertEqual(pairs, [("https://a.example/x", "https://b.example/")])
+
+    def test_skips_blank_rows(self):
+        pairs = self.read("source,target\n\n,\nhttps://a.example/x,https://b.example/\n")
+        self.assertEqual(len(pairs), 1)
 
 
 if __name__ == "__main__":
