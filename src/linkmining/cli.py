@@ -500,7 +500,7 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
             for item in verdict.get("entries", []):
                 item["evidence"]["method"] = "deep"
                 item["evidence"]["source_page"] = target
-            return verdict
+            return _attach_page(verdict, candidate, entry)
         return None
 
     def dig_sitemap(base_url, category):
@@ -538,7 +538,7 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
                         continue
                     verdict = entry_rules.analyze(candidate_html, target, category)
                     capability = entry_rules.capability_for_path(urlsplit(target).path or "/")
-                    return {
+                    built = {
                         "site_kind": verdict.get("site_kind") or "unknown",
                         "opportunity": capability,
                         "capabilities": verdict.get("capabilities")
@@ -561,6 +561,7 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
                         ],
                         "status": "active",
                     }
+                    return _attach_page(built, candidate, target)
             return None
         return None
 
@@ -602,7 +603,7 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
         if not ok:
             return row, entry_rules.unconfirmed(verdict, why)
         verdict["entry_reason"] += f"；入口页{why}"
-        return row, verdict
+        return row, _attach_page(verdict, candidate, entry)
 
     summary = {"queued": len(queue), "checked": 0, "found": 0, "no_entry": 0, "not_found": 0,
                "blocked": 0, "dead": 0, "disallowed": 0}
@@ -921,6 +922,20 @@ def export_plan(worker, output):
 
     book.save(output)
     return {"entries": len(items), "tiers": plan.summarize(items), "file": str(output)}
+
+
+def _attach_page(verdict, page, entry_url):
+    """把入口页的状态码和最终地址挂到对应的入口行上。
+
+    这两列是 Phase 5 复检的前提：下次复检要知道"上次抓到的是 200 还是 301 到别处"，
+    否则看到 404 分不清是入口没了还是站点整体挂了。
+    状态码取的是**入口页**的，不是首页的——首页 200 而入口页 404 是真实存在的情况。
+    """
+    for item in verdict.get("entries", []):
+        if item.get("url") == entry_url:
+            item["http_status"] = page.status
+            item["final_url"] = page.url
+    return verdict
 
 
 def parser():

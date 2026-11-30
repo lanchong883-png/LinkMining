@@ -302,8 +302,9 @@ async function analyzeResources(env: Env, request: Request) {
       // id 用 resource + capability：一个资源的一种能力只留一条，换 URL 时替换而不是堆积。
       statements.push(env.DB.prepare(
         `INSERT OR REPLACE INTO resource_entries
-          (id, resource_id, entry_url, capability, method, score, evidence, is_primary, verified_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+          (id, resource_id, entry_url, capability, method, score, evidence, is_primary,
+           http_status, final_url, verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
       ).bind(
         `${resourceId}:${capability}`.slice(0, 128),
         resourceId,
@@ -313,6 +314,8 @@ async function analyzeResources(env: Env, request: Request) {
         typeof entry.score === "number" ? entry.score : 0,
         entry.evidence ? JSON.stringify(entry.evidence).slice(0, 4000) : null,
         index === 0 ? 1 : 0,
+        typeof entry.http_status === "number" ? entry.http_status : null,
+        typeof entry.final_url === "string" ? entry.final_url.slice(0, 2000) : null,
       ));
     });
   }

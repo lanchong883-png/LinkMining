@@ -1166,6 +1166,38 @@ class CloudIntegrationTest(unittest.TestCase):
                 self.assertEqual(post(verdict).status_code, 400, verdict)
 
 
+class EntryPageEvidenceTest(unittest.TestCase):
+    """入口页的状态码和最终地址要落到对应的入口行上。
+
+    这两列是复检的前提：下次看到 404 时要能分清是入口没了，还是站点整体挂了。
+    取的是**入口页**的状态，不是首页的——首页 200 而入口页 404 是真实存在的。
+    """
+
+    def test_attach_page_records_status_and_final_url(self):
+        verdict = {"entries": [{"url": "https://x.example/submit", "capability": "directory"}]}
+        page = downloads.Download(b"", "https://www.x.example/submit/", "", status=200)
+        cli._attach_page(verdict, page, "https://x.example/submit")
+        entry = verdict["entries"][0]
+        self.assertEqual(entry["http_status"], 200)
+        self.assertEqual(entry["final_url"], "https://www.x.example/submit/")
+
+    def test_attach_page_only_touches_the_matching_entry(self):
+        """一个资源可能有多个入口，状态码属于被抓的那一个。"""
+        verdict = {"entries": [
+            {"url": "https://x.example/submit", "capability": "directory"},
+            {"url": "https://x.example/write-for-us", "capability": "article"},
+        ]}
+        page = downloads.Download(b"", "https://x.example/submit", "", status=200)
+        cli._attach_page(verdict, page, "https://x.example/submit")
+        self.assertEqual(verdict["entries"][0]["http_status"], 200)
+        self.assertNotIn("http_status", verdict["entries"][1])
+
+    def test_attach_page_tolerates_verdict_without_entries(self):
+        verdict = {"entry_status": "not_found"}
+        page = downloads.Download(b"", "https://x.example/", "", status=200)
+        self.assertIs(cli._attach_page(verdict, page, "https://x.example/submit"), verdict)
+
+
 class MultiEntryTest(unittest.TestCase):
     """一个站上的多个入口要各自独立保存，不能只留最高分那一条。
 
