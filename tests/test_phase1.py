@@ -1327,6 +1327,27 @@ class EntryConditionsTest(unittest.TestCase):
         self.assertEqual(c.registration, "unknown")
         self.assertEqual(c.reciprocal, "unknown")
 
+    def test_bare_dollar_digit_is_not_a_price(self):
+        """实测 40 条入口时踩到的坑：`$1`/`$0`/`$2` 是脚本变量和统计数字，不是提交费。
+
+        早期版本用 `\\$\\s?\\d` 匹配，把 9 条免费目录判成了付费。
+        """
+        html = """
+        <html><body><h1>Submit your tool</h1>
+        <p>Page views $2, rank $1, revenue $0. Fill the form below.</p>
+        <form><input name="url"></form>
+        </body></html>"""
+        self.assertEqual(self.read(html).cost, "unknown")
+
+    def test_price_next_to_submission_wording_counts(self):
+        html = """
+        <html><body><h1>Submit your site</h1>
+        <p>Our rate is $15 per submission.</p>
+        <form><input name="url"></form></body></html>"""
+        c = self.read(html)
+        self.assertEqual(c.cost, "paid")
+        self.assertEqual(c.price_hint, "$15")
+
 
 if __name__ == "__main__":
     unittest.main()

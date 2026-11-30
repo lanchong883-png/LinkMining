@@ -12,13 +12,22 @@ from dataclasses import dataclass, field
 
 from bs4 import BeautifulSoup
 
-# 价格信号。要带货币符号或明确的 fee/paid 短语，"pricing" 这种导航词不算。
+# 价格信号。**必须和提交语义相邻**，不能只认 "$" 加数字。
+# 实测 40 条入口时，`\$\s?\d` 这种宽匹配把页面里的 `$1`、`$0`、`$2` 全判成了付费——
+# 那些是脚本变量、统计数字、价格表里的零头，和提交费毫无关系。
 PAID_SIGNALS = re.compile(
-    r"\$\s?\d"                                  # $49 / $ 49
-    r"|£\s?\d|€\s?\d"
-    r"|\b(paid|premium) (submission|listing|post|placement|review)\b"
-    r"|\bsubmission fee\b|\blisting fee\b|\breview fee\b"
-    r"|\bfrom \$|\bstarting at \$",
+    # $49 per submission / $49 for a listing
+    r"[$£€]\s?\d[\d,]*(?:\.\d{2})?\s*(?:per|/|for (?:a |one |each )?)\s*"
+    r"(?:submission|listing|post|placement|review|entry|link)\b"
+    # submission fee is $49 / listing price: $99
+    r"|(?:submission|listing|post|placement|review|entry)\s+(?:fee|price|cost|charge)"
+    r"[^.]{0,30}?[$£€]\s?\d[\d,]*"
+    # fee of $49 / costs $49
+    r"|\b(?:fee|price|cost|charge)\b[^.]{0,30}?[$£€]\s?\d[\d,]*"
+    # paid submission / premium listing
+    r"|\b(?:paid|premium)\s+(?:submission|listing|post|placement|review)\b"
+    # 49 USD per submission
+    r"|\b\d[\d,]*\s*(?:usd|eur|gbp)\s*(?:per|/)\s*(?:submission|listing|post)",
     re.I,
 )
 
@@ -99,7 +108,13 @@ def _text(soup, limit=30_000):
 
 def _price_hint(text):
     match = re.search(r"[$£€]\s?\d[\d,]*(?:\.\d{2})?", text)
-    return match.group(0) if match else None
+    if not match:
+        return None
+    digits = re.sub(r"\D", "", match.group(0))
+    # `$1`、`$2`、`$0` 这种单位数金额基本是页面噪声（脚本变量、统计数字），不是价格。
+    if len(digits) < 2 and "." not in match.group(0):
+        return None
+    return match.group(0)
 
 
 def _form_fields(soup):
