@@ -238,6 +238,31 @@ def _status_of(code):
     return int(match.group(1)) if match else None
 
 
+def _origin(url):
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}/"
+
+
+def _root_state(url, timeout):
+    """探一下站点根路径，返回 (状态, HTTP 状态码, 页面)。
+
+    为什么要这一步：`website_url` 常常是深路径（`unctad.org/en/Pages/...`），
+    这种页面 404 说明**这个页面没了**，不代表站点没了。实测 dead 832 条里
+    352 条是深路径 404，其中 `unctad.org`、`join-lemmy.org` 的首页都好好的。
+
+    根路径能打开还不够——停放域名也会给 200。所以把页面返回给调用方去过一遍
+    `classify_content`，别把停放页当成活站。
+    """
+    try:
+        page = downloads.fetch(url, robots=False, timeout=timeout)
+    except downloads.CollectionError as error:
+        status = _status_of(error.code)
+        if status in (401, 403, 429) or (error.code or "") == "robots_disallowed":
+            return "blocked", status, None
+        return "fail", status, None
+    return "ok", page.status, page
+
+
 def check_site(url, timeout=10):
     """抓一次站点并给出五类结论。
 
@@ -260,7 +285,44 @@ def check_site(url, timeout=10):
             return SiteCheck("blocked", "robots_disallowed", dns_ok=True, address=address,
                              elapsed_ms=elapsed)
         if status in (404, 410):
+            # 深路径 404 不等于站点死了。探根路径再下结论。
+            root = _origin(url)
+            if root.rstrip("/") != url.rstrip("/"):
+                state, root_status, root_page = _root_state(root, timeout)
+                evidence = {"url_status": status, "root_url": root, "root_status": root_status}
+                elapsed = int((time.monotonic() - started) * 1000)
+                if state == "ok":
+                    # 根路径 200 也可能是个停放页，再过一遍内容判定。
+                    try:
+                        kind, root_evidence = classify_content(
+                            decode_text(root_page.body) if root_page.body else "", root)
+                    except (UnicodeError, ValueError):
+                        kind, root_evidence = "normal", {}
+                    evidence["root_kind"] = kind
+                    evidence.update({f"root_{k}": v for k, v in root_evidence.items()
+                                     if k in ("title", "matched")})
+                    if kind in ("for_sale", "suspended", "placeholder"):
+                        return SiteCheck("parked", f"url_{status}_root_{kind}", dns_ok=True,
+                                         address=address, http_status=status,
+                                         elapsed_ms=elapsed, evidence=evidence)
+                    if kind == "challenge":
+                        return SiteCheck("blocked", f"url_{status}_root_challenge", dns_ok=True,
+                                         address=address, http_status=status,
+                                         elapsed_ms=elapsed, evidence=evidence)
+                    return SiteCheck("alive", f"url_{status}_site_alive", dns_ok=True,
+                                     address=address, http_status=status,
+                                     elapsed_ms=elapsed, evidence=evidence)
+                if state == "blocked":
+                    return SiteCheck("blocked", f"url_{status}_root_blocked", dns_ok=True,
+                                     address=address, http_status=status,
+                                     elapsed_ms=elapsed, evidence=evidence)
             return SiteCheck("dead", f"http_{status}", dns_ok=True, address=address,
+                             http_status=status, elapsed_ms=elapsed)
+        if status in (202, 203, 204):
+            # 服务器应答了，只是没有正文（202 = 已接受、204 = 无内容）。站点是活的。
+            # 抓取层把非 200 一律当错误，那是为了资产采集（202 的正文多半是
+            # `{"status":"queued"}`，当文件解析会产出垃圾记录），健康检查不该跟着错。
+            return SiteCheck("alive", f"http_{status}_no_body", dns_ok=True, address=address,
                              http_status=status, elapsed_ms=elapsed)
         if status in (401, 403, 429):
             return SiteCheck("blocked", f"http_{status}", dns_ok=True, address=address,

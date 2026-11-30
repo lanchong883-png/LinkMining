@@ -19,6 +19,7 @@ from openpyxl import Workbook, load_workbook
 import linkmining.conditions as conditions
 import linkmining.downloads as downloads
 import linkmining.entries as entries
+import linkmining.evaluation as evaluation
 import linkmining.health as health
 import linkmining.plan as plan
 import linkmining.verify as verify
@@ -1396,6 +1397,78 @@ class SiteHealthTest(unittest.TestCase):
         self.assertEqual(health._status_of("dns_failure"), None)
 
 
+class DeepUrlTest(unittest.TestCase):
+    """深路径 404 不等于站点死了。
+
+    实测 `dead` 832 条里 **352 条是深路径 404**（`unctad.org/en/Pages/...` 这种
+    老页面没了），首页好好的。把这种站判死，等于把一个还能投稿的站丢掉。
+    """
+
+    def check(self, url, pages):
+        def fake_fetch(target, **kwargs):
+            outcome = pages[target]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with patch("linkmining.health.downloads.public_address",
+                   return_value=(None, None, "1.2.3.4")), \
+             patch("linkmining.health.downloads.fetch", side_effect=fake_fetch):
+            return health.check_site(url)
+
+    def page(self, url, html):
+        return Download(html.encode(), url, "text/html")
+
+    def test_deep_404_with_working_root_is_alive(self):
+        url = "https://x.example/old/page.html"
+        result = self.check(url, {
+            url: CollectionError("download_http_404"),
+            "https://x.example/": self.page(
+                "https://x.example/",
+                "<html><title>Real Site</title><body>" + "we publish articles. " * 200 + "</body></html>"),
+        })
+        self.assertEqual(result.verdict, "alive")
+        self.assertIn("url_404", result.reason)
+        self.assertEqual(result.evidence["root_status"], 200)
+        self.assertEqual(result.evidence["root_kind"], "normal")
+
+    def test_deep_404_with_parked_root_is_parked(self):
+        """根路径 200 也可能是个停放页，不能只看状态码。"""
+        url = "https://x.example/old/page.html"
+        result = self.check(url, {
+            url: CollectionError("download_http_404"),
+            "https://x.example/": self.page(
+                "https://x.example/",
+                "<html><title>This domain is for sale</title><body>Buy this domain today.</body></html>"),
+        })
+        self.assertEqual(result.verdict, "parked")
+        self.assertIn("root_for_sale", result.reason)
+
+    def test_deep_404_with_blocked_root_is_blocked(self):
+        url = "https://x.example/old/page.html"
+        result = self.check(url, {
+            url: CollectionError("download_http_404"),
+            "https://x.example/": CollectionError("download_http_403"),
+        })
+        self.assertEqual(result.verdict, "blocked")
+
+    def test_root_404_is_still_dead(self):
+        """整站都 404 才是真死。"""
+        url = "https://x.example/old/page.html"
+        result = self.check(url, {
+            url: CollectionError("download_http_404"),
+            "https://x.example/": CollectionError("download_http_404"),
+        })
+        self.assertEqual(result.verdict, "dead")
+        self.assertEqual(result.reason, "http_404")
+
+    def test_root_url_404_needs_no_retry(self):
+        """website_url 本身就是根路径时不用多探一次。"""
+        url = "https://x.example/"
+        result = self.check(url, {url: CollectionError("download_http_404")})
+        self.assertEqual(result.verdict, "dead")
+
+
 class SiteFailureEscalationTest(unittest.TestCase):
     """连续失败升级：单次 transient 不判死，连续三次才认。
 
@@ -1484,6 +1557,12 @@ class SiteCheckWiringTest(unittest.TestCase):
                    return_value=health.SiteCheck("transient", "http_503")):
             cli.check_sites(worker, limit=10, workers=1, force=True, dry_run=True)
         self.assertEqual(worker.checks, [])
+
+    def test_deep_url_rescue_is_counted(self):
+        """深路径 404 回探根路径判活的，要在汇总里单独看得见。"""
+        summary, sent = self.run_check(self.row(), "alive", reason="url_404_site_alive")
+        self.assertEqual(summary["url_gone"], 1)
+        self.assertEqual(summary["alive"], 1)
 
 
 class EntryConditionsTest(unittest.TestCase):
@@ -2119,6 +2198,75 @@ class SubmissionDueTest(unittest.TestCase):
             summary = cli.verify_submitted(worker, "https://oursite.example")
         mocked.assert_not_called()
         self.assertEqual(summary["checked"], 0)
+
+
+class EvaluationTest(unittest.TestCase):
+    """评估集：样本要稳定，指标要算对。
+
+    库里 82.9% 是 alive，均匀抽样抽到的几乎全是 alive，parked/transient 这些
+    少数类根本进不了样本——而它们恰恰最容易判错。所以必须分层。
+    """
+
+    def rows(self):
+        out = []
+        for verdict, count in (("alive", 20), ("parked", 5), ("dead", 5)):
+            out.extend({"id": f"{verdict}{index:03d}", "site_verdict": verdict,
+                        "hostname": f"{verdict}{index}.example"} for index in range(count))
+        return out
+
+    def test_sample_is_stratified(self):
+        picked = evaluation.stratified_sample(self.rows(), per_verdict=3)
+        counts = {}
+        for row in picked:
+            counts[row["site_verdict"]] = counts.get(row["site_verdict"], 0) + 1
+        self.assertEqual(counts, {"alive": 3, "parked": 3, "dead": 3})
+
+    def test_sample_ignores_input_order(self):
+        """同一个 seed 抽到同一批，和遍历顺序无关——否则换台机器结果就变。"""
+        rows = self.rows()
+        first = [row["id"] for row in evaluation.stratified_sample(rows, 4)]
+        second = [row["id"] for row in evaluation.stratified_sample(list(reversed(rows)), 4)]
+        self.assertEqual(sorted(first), sorted(second))
+
+    def test_different_seed_picks_different_rows(self):
+        rows = self.rows()
+        first = {row["id"] for row in evaluation.stratified_sample(rows, 3, seed="a")}
+        second = {row["id"] for row in evaluation.stratified_sample(rows, 3, seed="b")}
+        self.assertNotEqual(first, second)
+
+    def test_short_class_returns_what_exists(self):
+        picked = evaluation.stratified_sample(self.rows(), per_verdict=50)
+        self.assertEqual(len(picked), 30)
+
+    def test_metrics_on_a_hand_built_set(self):
+        pairs = [("alive", "alive"), ("alive", "alive"), ("alive", "parked"),
+                 ("parked", "parked"), ("dead", "alive")]
+        report = evaluation.metrics(pairs)
+        self.assertEqual(report["total"], 5)
+        self.assertEqual(report["correct"], 3)
+        self.assertEqual(report["accuracy"], 0.6)
+        self.assertEqual(report["per_class"]["alive"]["precision"], 0.667)
+        # 人工标注里有 3 条 alive（第 1、2、5 条），其中 2 条被判对
+        self.assertEqual(report["per_class"]["alive"]["recall"], 0.667)
+        self.assertEqual(report["confusion"]["parked"]["alive"], 1)
+
+    def test_unlabeled_rows_are_skipped_not_counted(self):
+        """评估集填了一半就开始算，最容易把数字算得比实际好看。"""
+        report = evaluation.metrics([("alive", "alive"), ("alive", ""), ("dead", "?")])
+        self.assertEqual(report["total"], 1)
+        self.assertEqual(report["unlabeled"], 2)
+        self.assertEqual(report["accuracy"], 1.0)
+
+    def test_missing_class_has_no_precision_instead_of_zero(self):
+        """没判过某一类时 precision 是"无定义"，不是 0——报 0 会让人以为全判错了。"""
+        report = evaluation.metrics([("alive", "alive")])
+        self.assertIsNone(report["per_class"]["parked"]["precision"])
+        self.assertEqual(report["per_class"]["parked"]["support"], 0)
+
+    def test_misjudged_lists_only_errors(self):
+        pairs = [("alive", "alive", "ok.example"), ("dead", "alive", "wrong.example")]
+        errors = evaluation.misjudged(pairs)
+        self.assertEqual([item["hostname"] for item in errors], ["wrong.example"])
 
 
 if __name__ == "__main__":

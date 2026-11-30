@@ -5,7 +5,7 @@
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `8e52eaa`（Reject whole hosts that can never be a submission target） |
 | 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条），剩垃圾页与评估集；Phase 4 条件识别已落地（628 条入口）；Phase 5 链接验证已落地（存在性 / rel / 落点）；Phase 6 可执行清单 + 提交执行记录已落地（六层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
-| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) |
+| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) · [质量评估](evaluation.md) |
 
 ## 1. 一页速览
 
@@ -34,6 +34,7 @@
 | `src/linkmining/conditions.py` | 入口提交条件：费用、注册、互链、表单字段 | `check-conditions` 命令；见 [入口条件](entry-conditions.md) |
 | `src/linkmining/verify.py` | 已发布链接验证：存在性、rel 标记、落点与跳转链 | `verify-link` 命令；见 [链接验证](link-verification.md) |
 | `src/linkmining/plan.py` | 可执行清单：六层分级与排序 | `plan` 命令；见 [可执行清单](submission-plan.md) |
+| `src/linkmining/evaluation.py` | 分层抽样与分类指标（混淆矩阵、每类 P/R） | `sample-sites` / `evaluate-sites`；见 [质量评估](evaluation.md) |
 | `worker/migrations/0009_submissions.sql` | 提交执行记录（`submissions` 表，入口唯一） | `submit-record` / `submissions` 命令；见 [提交记录](submission-tracking.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 300 行；`analyzeResources` 同时写 `resources` 与 `resource_entries` |
 | `worker/migrations/` | D1 迁移 | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表 |
@@ -165,13 +166,20 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 3. ~~多入口独立存储与证据链~~ **已做（2026-11-30）**：迁移 `0005_multi_entry.sql`，
    `discover_entries` 保留全部候选，`--retry-found` 回填 457 个资源、621 条入口（后续涨到 628）、100% 带锚文本证据。
 4. ~~Phase 2 网站清洗~~ **部分完成（2026-11-30）**：五类判定 + 复检间隔 + `site_checks` 表已落地，
-   全量 13915 条实测（alive 11535）；467 个有入口的站全部 alive。**还剩**：垃圾页识别（关键词堆砌、隐藏链接）、
-   可重复的有效性评估集。
+   全量 13915 条实测（alive 11764）；467 个有入口的站全部 alive。
    ~~连续失败计数转 `dead`~~ **已做（2026-11-30）**：`resources.site_failures`（迁移 0010）+ `health.escalate()`，
    连续 3 次 `transient` 降为 `dead`；同一天重复检测不累加（否则 `--force` 连跑三轮就能判死）；
    `blocked` 打断计数但不下结论。
+   ~~可重复的有效性评估集~~ **已做（2026-11-30）**：`sample-sites`（分层抽样，sha256 排序可复算）+
+   `evaluate-sites`（混淆矩阵 + 每类 P/R）。第一次标注 20 条就查出**`dead` 里 352 条（42%）是深路径 404**
+   ——`unctad.org` 的老内页没了、站点好好的，原来直接判死。已改成回探根路径再下结论，202/203/204 判 alive。
+   见 [evaluation.md](evaluation.md)。
+   ~~垃圾页识别~~ **用结构特征否掉了（2026-11-30）**：118 个入口页内联隐藏内容 **0 命中**（现代站点用 CSS 类
+   隐藏，不解析 `<style>` 就看不到），重复整句唯一命中是价格说明（误判）。结构特征判不了"低价值目录站"，
+   差别在语义。证据留在 evaluation.md 第 6 节。
 5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
-   alive 11535、blocked 953、dead 832、transient 578、parked 17。467 个有入口的站全部 alive。
+   alive 11764、blocked 961、dead 593、transient 579、parked 18（深路径 404 修完后重判）。
+   467 个有入口的站全部 alive。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
 7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 六层分级（53/321/68/116/69/1）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
 8. **Phase 4 剩余：条件变化的复检**：现在 78% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停），但还没有「到期重判」的机制（`conditioned_at` 有，没有 due 查询）。
@@ -205,5 +213,8 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - **"先判性质再找入口"会两头落空**：企业站带博客会被判成媒体站，平台站带社区会被判成论坛。正确顺序是先找入口，再据入口反推性质。
 - **`INSERT OR REPLACE` 在 SQLite 里是先删后插**：`analyzeResources` 原来用 `DELETE` + `INSERT OR REPLACE` 写入口表，重跑一次就把 Phase 4 判出来的 `cost`/`registration`/`fields_json`/`condition_evidence` 全清成 NULL——628 行只剩 4 行。改成 `ON CONFLICT(id) DO UPDATE` 只更新自己负责的列。**任何"这张表还有别的列由别的流程写"的场景都不能用 `INSERT OR REPLACE`。**
 - **"最终地址和原地址字符串不同"不等于"跳到别处了"**：回填 `final_url` 后统计出 205 条不同，一度写成"205 条会被重定向"；按 host+path 比只有 25 条，其余是末尾斜杠和 `www.` 规范化。统计跳转要归一化后再比。
+- **404 不等于站点死了**：`website_url` 常常是多年前的内页。`dead` 832 条里 352 条（42%）是深路径 404，重判后 **229 条（27.5%）被救回**，`unctad.org`、`join-lemmy.org` 的首页都好好的。现在 404/410 会回探根路径，且根路径 200 还要过一遍内容判定——停放域名也给 200。
+- **抓取层"非 200 即错误"是给资产采集定的**：202 的正文多半是 `{"status":"queued"}`，当文件解析会产出垃圾记录。但健康检查不该跟着错——202/203/204 是"服务器应答了"，站点是活的。同一个函数被两种用途共用时，错误口径要分开看。
+- **`blocked` 不能当站点质量指标**：4 条抽样里 1 条挑战页、1 条正常鉴权响应（`ghcr.io` 401）、2 条 403 无法判断。它只说明"我们没看到"。
 - **`/signup` 不能当作论坛特征**：所有 SaaS 都有，非论坛站绝不能尝试 `forum_post`。
 - `npm --prefix worker run dev` 的输出被管道缓冲，别等日志，直接探 `http://127.0.0.1:8787/v1/health`（无 token 返 401 即为就绪）。

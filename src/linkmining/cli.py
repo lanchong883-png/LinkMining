@@ -17,7 +17,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from . import conditions, health, plan, verify
+from . import conditions, evaluation, health, plan, verify
 from . import entries as entry_rules
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
@@ -675,7 +675,7 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             return row, health.SiteCheck("transient", type(error).__name__)
 
     summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
-               "dead": 0, "escalated": 0}
+               "dead": 0, "escalated": 0, "url_gone": 0}
     checked_at = datetime.now(UTC).isoformat(timespec="seconds")
     batch = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -687,6 +687,9 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             effective, failures = health.escalate(
                 result.verdict, row.get("site_failures"), counted=counted)
             summary[effective] = summary.get(effective, 0) + 1
+            # 深路径 404 回探根路径后判活的，单独计数——否则"救回多少"看不出来。
+            if result.reason.startswith("url_"):
+                summary["url_gone"] += 1
             escalated = effective != result.verdict
             if escalated:
                 summary["escalated"] += 1
@@ -1014,6 +1017,58 @@ def verify_submitted(worker, target, due_days=14, workers=4, timeout=12, dry_run
     return summary
 
 
+def sample_sites(worker, per_verdict=10, seed="lm", output=None, entry_status=None):
+    """按结论分层抽样，导出一份待标注的 CSV。
+
+    要扫全库（`/resources` 逐页），因为抽样必须看到完整总体——只从"最近改过的"
+    里抽，样本就不代表库里的分布了。
+    """
+    filters = {"entry_status": entry_status} if entry_status else {}
+    population = list(rows(worker, filters))
+    picked = evaluation.stratified_sample(population, per_verdict, seed)
+    counts = {}
+    for row in picked:
+        verdict = row.get("site_verdict") or evaluation.UNLABELED
+        counts[verdict] = counts.get(verdict, 0) + 1
+    with output.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        # site_verdict 是系统判定，label 留给人工填。两列并存，文件自足——
+        # 库里的结论以后可能变，评估集要能复算当时那一版。
+        writer.writerow(["id", "hostname", "website_url", "site_verdict", "label", "note"])
+        for row in picked:
+            writer.writerow([
+                row["id"], row.get("hostname") or "", row.get("website_url") or "",
+                row.get("site_verdict") or "", "", "",
+            ])
+    return {"sampled": len(picked), "population": len(population),
+            "by_verdict": counts, "seed": seed, "file": str(output)}
+
+
+def read_site_labels(path):
+    """读人工标注的 CSV。返回 (预测, 标注, 宿主, id) 四元组列表。"""
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not reader.fieldnames or "label" not in reader.fieldnames:
+            raise ValueError("评估集缺少 label 列")
+        return [
+            ((row.get("site_verdict") or "").strip(), (row.get("label") or "").strip(),
+             (row.get("hostname") or "").strip(), (row.get("id") or "").strip())
+            for row in reader
+        ]
+
+
+def evaluate_sites(path):
+    """从标注结果算混淆矩阵与每类指标。"""
+    pairs = read_site_labels(path)
+    if not pairs:
+        raise ValueError("评估集是空的")
+    report = evaluation.metrics(pairs)
+    if report["total"] == 0:
+        raise ValueError("没有一条填了 label（可选值：alive/parked/blocked/transient/dead）")
+    report["misjudged"] = evaluation.misjudged(pairs)
+    return report
+
+
 TIER_FILL = {
     "ready": "E2EFDA",      # 浅绿
     "likely": "DDEBF7",     # 浅蓝
@@ -1164,6 +1219,13 @@ def parser():
     listing.add_argument("--status", choices=SUBMIT_STATUSES, help="只看指定状态")
     listing.add_argument("--resource-id", help="只看指定资源")
     listing.add_argument("--entry-id", help="只看指定入口")
+    sampling = sub.add_parser("sample-sites")
+    sampling.add_argument("--per-verdict", type=int, default=10, help="每个结论抽多少条")
+    sampling.add_argument("--seed", default="lm", help="抽样种子（同一 seed 抽到同一批）")
+    sampling.add_argument("--entry-status", help="只从指定入口状态的资源里抽（如 found）")
+    sampling.add_argument("--output", type=Path, default=Path("site-sample.csv"))
+    evaluating = sub.add_parser("evaluate-sites")
+    evaluating.add_argument("--input", type=Path, required=True, help="填好 label 列的 CSV")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -1270,6 +1332,11 @@ def main():
                 else:
                     raise SystemExit("submit-record 需要 --entry-id，或 --input 给一份 CSV")
                 response = submit_record(worker, records, args.dry_run)
+            elif args.command == "sample-sites":
+                response = sample_sites(worker, args.per_verdict, args.seed,
+                                        args.output, args.entry_status)
+            elif args.command == "evaluate-sites":
+                response = evaluate_sites(args.input)
             elif args.command == "submissions":
                 result = list_submissions(worker, {
                     "status": args.status, "resource_id": args.resource_id, "entry_id": args.entry_id,

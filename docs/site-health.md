@@ -5,7 +5,7 @@
 | 实现日期 | 2026-11-30 |
 | 代码 | `src/linkmining/health.py`、`check-sites` 命令、迁移 `0006_site_health.sql` + `0010_site_failures.sql` |
 | 数据表 | `site_checks`（按天留历史）+ `resources.site_verdict`（最近一次结论）+ `resources.site_failures`（连续失败计数） |
-| 实测 | 全量 13915 条：alive 11535、blocked 953、dead 832、transient 578、parked 17 |
+| 实测 | 全量 13915 条：alive 11764、blocked 961、dead 593、transient 579、parked 18（深路径 404 修完后重判） |
 
 ## 1. 为什么入口分析替代不了它
 
@@ -87,7 +87,7 @@ RECHECK_DAYS = {"dead": 90, "parked": 90, "blocked": 14, "transient": 3, "alive"
 
 ### 连续失败升级（`site_failures`）
 
-"能看出连续 N 次失败"这句话之前只是**能看**，没有任何东西真的去看——578 条永远停在 `transient`，既不敢当死站丢掉，也不会自己好转。现在接上了：
+"能看出连续 N 次失败"这句话之前只是**能看**，没有任何东西真的去看——库里 579 条卡在 `transient`，既不敢当死站丢掉，也不会自己好转。现在接上了：
 
 ```python
 FAILURE_THRESHOLD = 3
@@ -103,7 +103,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True):
 
 三个设计点：
 
-- **只有 `transient` 累加，其余一律清零。** `blocked` 是我们被反爬挡在门外（库里 953 条），既没看到站点状态也不能算成功——它打断连续计数，但不下结论。把 `blocked` 算成失败会把 Cloudflare 站点全判死；算成成功又会掩盖真死站。
+- **只有 `transient` 累加，其余一律清零。** `blocked` 是我们被反爬挡在门外（库里 961 条），既没看到站点状态也不能算成功——它打断连续计数，但不下结论。把 `blocked` 算成失败会把 Cloudflare 站点全判死；算成成功又会掩盖真死站。
 - **同一天内的重复检测不累加。** 两次相隔五分钟的抓取不是两份独立证据。没有这道防呆，`check-sites --force` 连跑三轮就能把站判死——这是我自己会踩的操作。判断依据是 `site_checked_at` 的日期是否等于今天。
 - **升级后 `reason` 带上原因**：`http_503（连续 3 次失败）`，`evidence` 里存 `escalated_from` 和 `consecutive_failures`。事后回看能分清"一次就判死"和"连续三次才判死"。
 
@@ -115,11 +115,13 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True):
 
 | verdict | 条数 | 占比 |
 | --- | --- | --- |
-| alive | 11535 | 82.9% |
-| blocked | 953 | 6.8% |
-| dead | 832 | 6.0% |
-| transient | 578 | 4.2% |
-| parked | 17 | 0.1% |
+| alive | 11764 | 84.5% |
+| blocked | 961 | 6.9% |
+| dead | 593 | 4.3% |
+| transient | 579 | 4.2% |
+| parked | 18 | 0.1% |
+
+**`dead` 从 832 降到 593**：修了深路径 404 之后重判 832 条，**227 条其实是活的**（`url_404_site_alive` 216 + `url_410_site_alive` 11），另有 2 条正常抓通、8 条改判 `blocked`、1 条 `parked`、1 条 `transient`。剩下的 `dead` 里 `dns_failure` 476、`http_404` 109、`http_410` 5——这些是根路径也打不开的，真死。
 
 `site_verdict` 现在 13915 条全部有值，没有一条是未知状态。
 
@@ -142,6 +144,9 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True):
 
 ## 7. 已知局限
 
+- **深路径 404 会回探根路径，代价是多一次请求**：`website_url` 常常是多年前的内页，404 不代表站点没了。现在 404/410 会再抓一次根路径，按内容判（防止把停放页当活站）。真死的站多花一次请求，值。评估方法与第一次标注发现的其它问题见 [evaluation.md](evaluation.md)。
+- **`blocked` 是"我们读不到"，不是"站点坏了"**：抽样的 4 条 `blocked` 里，1 条挑战页、1 条正常鉴权响应（`ghcr.io` 401）、2 条 403 无法判断。这个类别不能用来说明站点质量。
+- **`transient` 混了不是"抖动"的失败**：579 条里 374 条是传输失败、69 条是 5xx（这两类是真抖动），另有 30 条支付墙 402、16 条 202、13 条 400、12 条重定向打转、9 条页面过大。202/203/204 已改成判 `alive`；其余仍是 `transient`，是已知偏差。
 - **`http_status` 和 `final_url` 只在 200 时可靠**：抓取层（`downloads.Download`）现在带 `status` 和 `redirects`，200 走正常返回；非 200 的状态码在异常路径上仍是从 `download_http_403` 这类错误码里正则解析出来的。要精确记录每一次跳转，得把异常路径也改成返回完整响应对象。
 - **停放页召回偏低**：只认英文和少量中文句式。日文、德文的停放页会漏判成 `alive`。
 - **不判垃圾页**：关键词堆砌、隐藏链接、大量无关外链都没做。Phase 2 验收门槛只要求区分五类，垃圾页识别属于后续。
