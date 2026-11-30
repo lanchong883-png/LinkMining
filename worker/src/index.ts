@@ -468,8 +468,14 @@ async function recordSiteChecks(env: Env, request: Request) {
       item.evidence ? JSON.stringify(item.evidence).slice(0, 4000) : null,
     ));
     statements.push(env.DB.prepare(
-      "UPDATE resources SET site_verdict=?, site_checked_at=? WHERE id=?",
-    ).bind(verdict, stamp, resourceId));
+      "UPDATE resources SET site_verdict=?, site_checked_at=?, site_failures=? WHERE id=?",
+    ).bind(
+      verdict,
+      stamp,
+      typeof item.site_failures === "number" && item.site_failures > 0
+        ? Math.min(Math.round(item.site_failures), 999) : 0,
+      resourceId,
+    ));
   }
   await env.DB.batch(statements);
   return response({ updated: items.length });

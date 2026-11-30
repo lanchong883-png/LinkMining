@@ -675,27 +675,42 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             return row, health.SiteCheck("transient", type(error).__name__)
 
     summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
-               "dead": 0}
+               "dead": 0, "escalated": 0}
     checked_at = datetime.now(UTC).isoformat(timespec="seconds")
     batch = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for index, (row, result) in enumerate(pool.map(probe, queue), start=1):
-            summary[result.verdict] = summary.get(result.verdict, 0) + 1
+            # 连续失败计数在这里累加，判定规则在 health.escalate() 里。
+            # Worker 只负责存，阈值想改不用动 TS。
+            # 同一天内重复检测不算新证据：两次相隔五分钟的抓取不是两次失败。
+            counted = (row.get("site_checked_at") or "")[:10] != today
+            effective, failures = health.escalate(
+                result.verdict, row.get("site_failures"), counted=counted)
+            summary[effective] = summary.get(effective, 0) + 1
+            escalated = effective != result.verdict
+            if escalated:
+                summary["escalated"] += 1
+            evidence = dict(result.evidence or {})
+            evidence["consecutive_failures"] = failures
+            if escalated:
+                evidence["escalated_from"] = result.verdict
             batch.append({
                 "id": row["id"],
-                "verdict": result.verdict,
-                "reason": result.reason,
+                "verdict": effective,
+                "reason": f"{result.reason}（连续 {failures} 次失败）" if escalated else result.reason,
                 "dns_ok": result.dns_ok,
                 "address": result.address,
                 "http_status": result.http_status,
                 "final_url": result.final_url,
                 "elapsed_ms": result.elapsed_ms,
                 "content_kind": result.content_kind,
-                "evidence": result.evidence,
+                "evidence": evidence,
                 "checked_at": checked_at,
+                "site_failures": failures,
             })
             print(
-                f"[{index}/{len(queue)}] {row['hostname']:<38} {result.verdict:<10} {result.reason}",
+                f"[{index}/{len(queue)}] {row['hostname']:<38} {effective:<10} {result.reason}"
+                + (f" → dead（连续 {failures} 次）" if escalated else ""),
                 file=sys.stderr,
             )
             if len(batch) >= 20:

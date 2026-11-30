@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 实现日期 | 2026-11-30 |
-| 代码 | `src/linkmining/health.py`、`check-sites` 命令、迁移 `0006_site_health.sql` |
-| 数据表 | `site_checks`（按天留历史）+ `resources.site_verdict`（最近一次结论） |
+| 代码 | `src/linkmining/health.py`、`check-sites` 命令、迁移 `0006_site_health.sql` + `0010_site_failures.sql` |
+| 数据表 | `site_checks`（按天留历史）+ `resources.site_verdict`（最近一次结论）+ `resources.site_failures`（连续失败计数） |
 | 实测 | 全量 13915 条：alive 11535、blocked 953、dead 832、transient 578、parked 17 |
 
 ## 1. 为什么入口分析替代不了它
@@ -85,6 +85,30 @@ RECHECK_DAYS = {"dead": 90, "parked": 90, "blocked": 14, "transient": 3, "alive"
 
 同一站同一天只留一条记录（`id = resource_id:日期`），复检覆盖当天结论，历史按天累积——这样能看出"连续 N 次失败"，而单次失败不足以判死。
 
+### 连续失败升级（`site_failures`）
+
+"能看出连续 N 次失败"这句话之前只是**能看**，没有任何东西真的去看——578 条永远停在 `transient`，既不敢当死站丢掉，也不会自己好转。现在接上了：
+
+```python
+FAILURE_THRESHOLD = 3
+
+def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True):
+    if verdict == "transient":
+        count = failures + 1
+        return ("dead" if count >= threshold else "transient"), count
+    return verdict, 0
+```
+
+计数存在 `resources.site_failures`（迁移 `0010_site_failures.sql`），由 `check-sites` 维护，Worker 只负责存。规则放 Python 里，调阈值不用改一行 TS。
+
+三个设计点：
+
+- **只有 `transient` 累加，其余一律清零。** `blocked` 是我们被反爬挡在门外（库里 953 条），既没看到站点状态也不能算成功——它打断连续计数，但不下结论。把 `blocked` 算成失败会把 Cloudflare 站点全判死；算成成功又会掩盖真死站。
+- **同一天内的重复检测不累加。** 两次相隔五分钟的抓取不是两份独立证据。没有这道防呆，`check-sites --force` 连跑三轮就能把站判死——这是我自己会踩的操作。判断依据是 `site_checked_at` 的日期是否等于今天。
+- **升级后 `reason` 带上原因**：`http_503（连续 3 次失败）`，`evidence` 里存 `escalated_from` 和 `consecutive_failures`。事后回看能分清"一次就判死"和"连续三次才判死"。
+
+阈值 3 对应约一周（复检间隔 3 天）。这个数是拍的：没有真实的"站点恢复时间"分布支撑，样本要等升级真的发生几十次之后才有。
+
 ## 6. 实测
 
 **全量 13915 条**（`check-sites --limit 14000`，14 并发，0.4s 间隔，约 2 小时）：
@@ -121,5 +145,5 @@ RECHECK_DAYS = {"dead": 90, "parked": 90, "blocked": 14, "transient": 3, "alive"
 - **`http_status` 和 `final_url` 只在 200 时可靠**：抓取层（`downloads.Download`）现在带 `status` 和 `redirects`，200 走正常返回；非 200 的状态码在异常路径上仍是从 `download_http_403` 这类错误码里正则解析出来的。要精确记录每一次跳转，得把异常路径也改成返回完整响应对象。
 - **停放页召回偏低**：只认英文和少量中文句式。日文、德文的停放页会漏判成 `alive`。
 - **不判垃圾页**：关键词堆砌、隐藏链接、大量无关外链都没做。Phase 2 验收门槛只要求区分五类，垃圾页识别属于后续。
-- **`transient` 单次不足以判死**：连续 3 次 `transient` 才应该降级为 `dead`，这个"连续失败计数"逻辑还没接——目前靠复检间隔（3 天）自然累积历史，需要查询 `site_checks` 才能判断。
+- **`transient` 的升级要等三个周期**：连续 3 次才降级为 `dead`，所以一个站真的死了，最迟约一周后才会被认出来（复检间隔 3 天）。这是有意的——判早了会误杀维护中的站。阈值没有真实分布支撑，是拍的。
 - **JS 渲染的空壳页判 alive**：`rn.mobile.ant.design` 返回 200、1619 字节、正文 0 字符，判 `alive`。保守处理，不误杀。

@@ -1188,6 +1188,31 @@ class CloudIntegrationTest(unittest.TestCase):
         # 最后写的那次胜出：同一秒内按 rowid 取最后一行。
         self.assertEqual(items[0]["verdict"], "missing")
 
+    def test_site_failures_are_persisted(self):
+        """连续失败计数要真的落库——否则升级逻辑只活在内存里，下次复检又从 0 开始。"""
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            base = os.environ["LINKMINING_TEST_URL"]
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+
+            def fetch(target):
+                items = client.get(base + "/v1/resources", headers=headers,
+                                   params={"domain": "listing-site.com"}).json()["items"]
+                return next(row for row in items if row["id"] == target)
+
+            items = client.get(base + "/v1/resources", headers=headers,
+                               params={"domain": "listing-site.com"}).json()["items"]
+            self.assertTrue(items, "前面的用例应已写入 listing-site.com")
+            target = items[0]["id"]
+            client.post(base + "/v1/sites/checks", headers=headers, json={"items": [{
+                "id": target, "verdict": "transient", "reason": "http_503", "site_failures": 2}]})
+            row = fetch(target)
+            self.assertEqual(row["site_failures"], 2)
+            self.assertEqual(row["site_verdict"], "transient")
+            # 不带计数时归零，否则上一轮的计数会被误留成"连续失败"
+            client.post(base + "/v1/sites/checks", headers=headers, json={"items": [{
+                "id": target, "verdict": "alive"}]})
+            self.assertEqual(fetch(target)["site_failures"], 0)
+
     def test_submissions_upsert_keeps_the_first_submitted_at(self):
         """一个入口一行。改成 approved 不能把首次提交时间推后——复检间隔按它算。"""
         with httpx.Client(timeout=15, trust_env=False) as client:
@@ -1369,6 +1394,96 @@ class SiteHealthTest(unittest.TestCase):
     def test_status_code_from_error_code(self):
         self.assertEqual(health._status_of("download_http_403"), 403)
         self.assertEqual(health._status_of("dns_failure"), None)
+
+
+class SiteFailureEscalationTest(unittest.TestCase):
+    """连续失败升级：单次 transient 不判死，连续三次才认。
+
+    之前没有这一步，578 条永远停在 `transient`——既不敢当死站丢掉，也不会自己
+    好转。反过来单次 5xx 就判死会误杀正在维护的站点。
+    """
+
+    def test_single_failure_stays_transient(self):
+        self.assertEqual(health.escalate("transient", 0), ("transient", 1))
+
+    def test_second_failure_stays_transient(self):
+        self.assertEqual(health.escalate("transient", 1), ("transient", 2))
+
+    def test_third_failure_becomes_dead(self):
+        self.assertEqual(health.escalate("transient", 2), ("dead", 3))
+
+    def test_same_day_recheck_does_not_accumulate(self):
+        """相隔五分钟的两次抓取不是两份独立证据。
+
+        否则 `check-sites --force` 连跑三轮就能把站判死——这是我自己会踩的操作。
+        """
+        self.assertEqual(health.escalate("transient", 2, counted=False), ("transient", 2))
+
+    def test_alive_resets_the_counter(self):
+        self.assertEqual(health.escalate("alive", 2), ("alive", 0))
+
+    def test_blocked_resets_but_never_escalates(self):
+        """blocked 是"我们被挡在门外"，没看到站点状态——算失败会把 Cloudflare 站点全判死。"""
+        self.assertEqual(health.escalate("blocked", 2), ("blocked", 0))
+        self.assertEqual(health.escalate("blocked", 2, counted=False), ("blocked", 0))
+
+    def test_parked_and_dead_pass_through(self):
+        self.assertEqual(health.escalate("parked", 1), ("parked", 0))
+        self.assertEqual(health.escalate("dead", 0), ("dead", 0))
+
+    def test_threshold_is_configurable(self):
+        self.assertEqual(health.escalate("transient", 0, threshold=1), ("dead", 1))
+
+    def test_garbage_counter_does_not_crash(self):
+        self.assertEqual(health.escalate("transient", None), ("transient", 1))
+        self.assertEqual(health.escalate("transient", "x"), ("transient", 1))
+
+
+class SiteCheckWiringTest(unittest.TestCase):
+    """`check-sites` 要把计数算出来并写回去。规则对了但没接线，等于没做。"""
+
+    def row(self, **overrides):
+        base = {"id": "a" * 64, "hostname": "x.example", "website_url": "https://x.example",
+                "site_verdict": "transient", "site_checked_at": "2020-01-01 00:00:00",
+                "site_failures": 2}
+        base.update(overrides)
+        return base
+
+    def run_check(self, row, verdict, reason="http_503"):
+        worker = FakeWorker([], resources=[row])
+        with patch("linkmining.cli.health.check_site",
+                   return_value=health.SiteCheck(verdict, reason)):
+            summary = cli.check_sites(worker, limit=10, workers=1, force=True)
+        return summary, worker.checks
+
+    def test_third_failure_is_written_as_dead(self):
+        summary, sent = self.run_check(self.row(), "transient")
+        self.assertEqual(summary["escalated"], 1)
+        self.assertEqual(summary["dead"], 1)
+        self.assertEqual(summary["transient"], 0)
+        self.assertEqual(sent[0]["verdict"], "dead")
+        self.assertEqual(sent[0]["site_failures"], 3)
+        self.assertIn("连续 3 次失败", sent[0]["reason"])
+        self.assertEqual(sent[0]["evidence"]["escalated_from"], "transient")
+
+    def test_same_day_recheck_keeps_the_counter(self):
+        today = datetime.now(UTC).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
+        summary, sent = self.run_check(self.row(site_checked_at=today), "transient")
+        self.assertEqual(summary["escalated"], 0)
+        self.assertEqual(sent[0]["verdict"], "transient")
+        self.assertEqual(sent[0]["site_failures"], 2)
+
+    def test_alive_clears_the_counter(self):
+        summary, sent = self.run_check(self.row(), "alive", reason="ok")
+        self.assertEqual(summary["alive"], 1)
+        self.assertEqual(sent[0]["site_failures"], 0)
+
+    def test_dry_run_writes_nothing(self):
+        worker = FakeWorker([], resources=[self.row()])
+        with patch("linkmining.cli.health.check_site",
+                   return_value=health.SiteCheck("transient", "http_503")):
+            cli.check_sites(worker, limit=10, workers=1, force=True, dry_run=True)
+        self.assertEqual(worker.checks, [])
 
 
 class EntryConditionsTest(unittest.TestCase):
@@ -1842,13 +1957,20 @@ class SubmissionCsvTest(unittest.TestCase):
 class FakeWorker:
     """只回答 /entries 和 /submissions，用来验证 CLI 侧的校验与载荷。"""
 
-    def __init__(self, entries, submissions=(), latest=()):
+    def __init__(self, entries, submissions=(), latest=(), resources=()):
         self.entries = entries
         self.submissions = list(submissions)
         self.latest = list(latest)
+        self.resources = list(resources)
         self.posted = []
+        self.checks = []
 
     def request(self, method, path, *, params=None, json=None, **kwargs):
+        if method == "GET" and path == "/resources":
+            return {"items": self.resources, "after": None}
+        if method == "POST" and path == "/sites/checks":
+            self.checks.extend(json["items"])
+            return {"updated": len(json["items"])}
         if method == "GET" and path == "/entries":
             return {"items": self.entries, "after": None}
         if method == "GET" and path == "/submissions":

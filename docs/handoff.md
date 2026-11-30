@@ -166,7 +166,10 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `discover_entries` 保留全部候选，`--retry-found` 回填 457 个资源、621 条入口（后续涨到 628）、100% 带锚文本证据。
 4. ~~Phase 2 网站清洗~~ **部分完成（2026-11-30）**：五类判定 + 复检间隔 + `site_checks` 表已落地，
    全量 13915 条实测（alive 11535）；467 个有入口的站全部 alive。**还剩**：垃圾页识别（关键词堆砌、隐藏链接）、
-   连续失败计数转 `dead`、可重复的有效性评估集。
+   可重复的有效性评估集。
+   ~~连续失败计数转 `dead`~~ **已做（2026-11-30）**：`resources.site_failures`（迁移 0010）+ `health.escalate()`，
+   连续 3 次 `transient` 降为 `dead`；同一天重复检测不累加（否则 `--force` 连跑三轮就能判死）；
+   `blocked` 打断计数但不下结论。
 5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
    alive 11535、blocked 953、dead 832、transient 578、parked 17。467 个有入口的站全部 alive。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。

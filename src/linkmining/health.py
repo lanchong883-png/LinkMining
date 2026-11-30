@@ -110,6 +110,39 @@ RECHECK_DAYS = {
     "alive": 30,
 }
 
+# 连续几次 transient 才认死。复检间隔 3 天，三次大约一周多。
+FAILURE_THRESHOLD = 3
+
+
+def _counter(value):
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True):
+    """把连续失败的 `transient` 升级成 `dead`，返回 (有效结论, 新计数)。
+
+    单次 5xx 或超时不能判死——站点在维护、网络在抖，都可能。但同一个站跨三个
+    复检周期（约一周）连续失败，就不是波动了。之前没有这一步，库里 578 条永远
+    停在 `transient`，既不敢当死站丢掉，也不会自己好转。
+
+    只有 `transient` 累加，其余结论一律清零。"连续"指的是**连续观察到失败**：
+    `blocked` 是我们被反爬挡在门外（库里 953 条），没看到站点状态，不能算失败
+    也不能算成功——它打断连续计数，但不下结论。`parked` 是确定的停放结论。
+
+    `counted=False` 用于同一天内的重复检测：两次相隔五分钟的抓取不是两份独立
+    证据，把它们算成两次失败，`--force` 连跑两轮就能把站判死。
+    """
+    if verdict == "transient":
+        count = _counter(failures)
+        if not counted:
+            return "transient", count
+        count += 1
+        return ("dead" if count >= threshold else "transient"), count
+    return verdict, 0
+
 
 @dataclass
 class SiteCheck:
