@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -1214,6 +1214,59 @@ class CloudIntegrationTest(unittest.TestCase):
                 "id": target, "verdict": "alive"}]})
             self.assertEqual(fetch(target)["site_failures"], 0)
 
+    def test_entries_filter_by_conditioned_before(self):
+        """到期复检靠这个筛选：只取上次判定早于某天的入口。
+
+        传日期而不是天数——"今天"由调用方定，Worker 里取 now 会和 CLI 的时区对不上。
+        自己建资源：入口只有分析接口会写，这个类里没有别的用例产生过 resource_entries，
+        依赖"前面的用例写过"就会在单独跑时拿到空列表。
+        """
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            base = os.environ["LINKMINING_TEST_URL"]
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+            worker = cli.Worker(client, base, os.environ["LINKMINING_TOKEN"])
+            _, config = cli.configuration(Path("config/queries.toml"))
+            host = f"{uuid.uuid4().hex}.com"
+            url = f"https://index.example/{uuid.uuid4().hex}.csv"
+            body = f"Website,Price\nhttps://{host},free\n".encode()
+            run = cli.start(worker, "import", config, [cli.job("import", {
+                "channel": "google", "query": "example", "results": [{"link": url}]})])
+            with patch("linkmining.cli.fetch", return_value=Download(body, url, "text/csv", etag='"v1"')):
+                cli.work(worker, SearchProviders(client), run)
+            resource, = list(cli.rows(worker, {"domain": host}))
+            target = f"{resource['id']}:guest_post"
+            unchecked = f"{resource['id']}:directory"
+
+            created = client.post(base + "/v1/resources/analysis", headers=headers, json={"items": [{
+                "id": resource["id"], "entry_status": "found",
+                "entries": [
+                    {"url": f"https://{host}/write-for-us", "capability": "guest_post"},
+                    {"url": f"https://{host}/directory", "capability": "directory"},
+                ],
+            }]})
+            self.assertEqual(created.status_code, 200)
+            client.post(base + "/v1/entries/conditions", headers=headers,
+                        json={"items": [{"id": target, "cost": "free"}]})
+
+            def all_entries(params):
+                ids, after = [], None
+                while True:
+                    query = dict(params)
+                    if after:
+                        query["after"] = after
+                    page = client.get(base + "/v1/entries", headers=headers, params=query).json()
+                    ids.extend(item["id"] for item in page["items"])
+                    after = page["after"]
+                    if not after:
+                        return ids
+
+            today = date.today().isoformat()
+            yesterday = (date.today() - timedelta(days=1)).isoformat()
+            self.assertIn(target, all_entries({"conditioned_before": today}))
+            # 没判过条件的入口不算"到期"——否则每轮复检都会把它们捞出来重跑一遍
+            self.assertNotIn(unchecked, all_entries({"conditioned_before": today}))
+            self.assertNotIn(target, all_entries({"conditioned_before": yesterday}))
+
     def test_submissions_upsert_keeps_the_first_submitted_at(self):
         """一个入口一行。改成 approved 不能把首次提交时间推后——复检间隔按它算。"""
         with httpx.Client(timeout=15, trust_env=False) as client:
@@ -2043,6 +2096,7 @@ class FakeWorker:
         self.resources = list(resources)
         self.posted = []
         self.checks = []
+        self.entry_params = []
 
     def request(self, method, path, *, params=None, json=None, **kwargs):
         if method == "GET" and path == "/resources":
@@ -2051,6 +2105,7 @@ class FakeWorker:
             self.checks.extend(json["items"])
             return {"updated": len(json["items"])}
         if method == "GET" and path == "/entries":
+            self.entry_params.append(params or {})
             return {"items": self.entries, "after": None}
         if method == "GET" and path == "/submissions":
             items = self.submissions
@@ -2267,6 +2322,54 @@ class EvaluationTest(unittest.TestCase):
         pairs = [("alive", "alive", "ok.example"), ("dead", "alive", "wrong.example")]
         errors = evaluation.misjudged(pairs)
         self.assertEqual([item["hostname"] for item in errors], ["wrong.example"])
+
+
+class ConditionDueTest(unittest.TestCase):
+    """条件复检：按"上次判定多久以前"挑，不是全量重抓。
+
+    条件会变（免费转收费、免费档暂停），但没变过的重判是白花请求。
+    """
+
+    def cutoff(self, due_days):
+        return (date.today() - timedelta(days=due_days)).isoformat()
+
+    def test_due_days_passes_a_cutoff_date(self):
+        worker = FakeWorker([])
+        summary = cli.check_conditions(worker, limit=10, workers=1, due_days=90, dry_run=True)
+        self.assertEqual(worker.entry_params[0], {"conditioned_before": self.cutoff(90)})
+        self.assertEqual(summary["cutoff"], self.cutoff(90))
+        self.assertEqual(summary["due_days"], 90)
+
+    def test_without_due_days_only_unconditioned(self):
+        worker = FakeWorker([])
+        cli.check_conditions(worker, limit=10, workers=1, dry_run=True)
+        self.assertEqual(worker.entry_params[0], {"conditioned": "false"})
+
+    def test_retry_cost_still_wins_when_alone(self):
+        worker = FakeWorker([])
+        cli.check_conditions(worker, limit=10, workers=1, retry_cost="unknown", dry_run=True)
+        self.assertEqual(worker.entry_params[0], {"cost": "unknown"})
+
+    def test_two_selectors_conflict(self):
+        """两个选择器同时给，谁都说不清该按哪个挑，直接报错。"""
+        with self.assertRaises(ValueError):
+            cli.check_conditions(FakeWorker([]), retry_cost="unknown", due_days=90)
+
+    def test_zero_days_means_due_today_not_unset(self):
+        """`--due-days 0` 是"今天到期的全算"，不是"没传"。
+
+        按真值判断会静默退化成"挑未判定的入口"——实测库里 4 条未判定入口
+        被它当成到期捞出来，而 628 条判过的全被跳过。
+        """
+        worker = FakeWorker([])
+        summary = cli.check_conditions(worker, limit=10, workers=1, due_days=0, dry_run=True)
+        self.assertEqual(worker.entry_params[0], {"conditioned_before": self.cutoff(0)})
+        self.assertEqual(summary["cutoff"], self.cutoff(0))
+
+    def test_negative_days_rejected(self):
+        """负天数等于"未来到期"，会把全部入口当成到期重抓一遍。"""
+        with self.assertRaises(ValueError):
+            cli.check_conditions(FakeWorker([]), due_days=-1)
 
 
 if __name__ == "__main__":

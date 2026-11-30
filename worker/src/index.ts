@@ -176,6 +176,13 @@ async function entries(env: Env, params: URLSearchParams) {
   const conditioned = params.get("conditioned");
   if (conditioned === "false") conditions.push("e.conditioned_at IS NULL");
   if (conditioned === "true") conditions.push("e.conditioned_at IS NOT NULL");
+  // 到期复检：只取上次判定早于这个日期的入口。传日期而不是天数，
+  // 是因为"今天"由调用方定——Worker 里取 now 会和 CLI 的时区对不上。
+  const conditionedBefore = params.get("conditioned_before");
+  if (conditionedBefore) {
+    conditions.push("e.conditioned_at IS NOT NULL AND date(e.conditioned_at) <= ?");
+    values.push(conditionedBefore);
+  }
   for (const [name, column] of [["capability", "capability"], ["cost", "cost"]]) {
     const value = params.get(name);
     if (value) { conditions.push(`e.${column} = ?`); values.push(value); }

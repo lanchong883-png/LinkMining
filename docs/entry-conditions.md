@@ -120,7 +120,36 @@ paid submission
 
 同时新捞回 27 条真免费：`aitoolsmarketer.com` 的 `Submitting costs nothing`、`golangprojects.com` 的 `Posting a job is FREE`、`aidirectory.website` 的 `Free listings go live once approved`。
 
-## 6. 局限
+## 6. 到期复检
+
+条件会变：免费档转收费、免费档暂停、表单加了必填项。但没变过的入口重判是白花请求——628 条全量重抓要 12 分钟，而一年里真正改条件的可能就几十条。
+
+```bash
+linkmining check-conditions --due-days 90 --limit 200
+```
+
+`--due-days N` 传的是"上次判定早于 N 天前"的入口，实际换算成日期交给 Worker：
+
+```python
+cutoff = (date.today() - timedelta(days=due_days)).isoformat()
+params = {"conditioned_before": cutoff}
+```
+
+**传日期而不是天数**，是因为"今天"必须由调用方定。Worker 里取 `now()` 是 UTC，CLI 在本机时区跑，跨时区时两边算出的截止日会差一天，这种偏差在复检里表现为"某条入口今天到期却今天没跑、明天跑了两遍"。
+
+三个边界：
+
+| 传参 | 行为 |
+| --- | --- |
+| 不传 `--due-days` | 只挑**从未判定**的入口（`conditioned=false`） |
+| `--due-days 0` | 今天到期的全算，即所有判定过的入口 |
+| `--due-days -1` | 报错。负天数等于"未来到期"，会把全部入口当成到期重抓一遍 |
+
+`--due-days` 与 `--retry-cost` 互斥：前者按时间挑，后者按结论挑，同时给谁都说不清该按哪个。这条在 2026-11-30 之前是**按真值判断**的（`if retry_cost and due_days`），于是 `--due-days 0` 被当成"没传"，静默退化成"挑未判定的入口"——实测库里有 4 条未判定入口被它当成到期捞出来，而 628 条判过的全被跳过。改成 `is not None` 判断，并补了 `test_zero_days_means_due_today_not_unset`。
+
+当前库里的状态：628 条入口的 `conditioned_at` 全是 `2026-11-30`（那天全量重跑过），所以 `--due-days 90` 的截止日是 `2026-09-01`，**到期 0 条**。这个机制要等时间真的过去才有数据可看，现在能验的只有"筛选条件选对了哪些入口"。
+
+## 7. 局限
 
 - **unknown 仍占 78%**：抽样 80 条 unknown 分桶后看清了原因，**不是语言问题**——非英文站只占 2%，多语言规则的天花板就在那里（加了中文/日文/法文/德文词后实测命中 2 条，全是误判：命中的是页面里介绍别人的法语文案）。
   - 49% 的页面含 `free` 字样，但绝大多数是 `Free Account`、`Free Plan`、`Free Trial`

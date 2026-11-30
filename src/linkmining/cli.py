@@ -727,14 +727,23 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
 
 
 def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, delay=1.0,
-                     capability=None, retry_cost=None):
+                     capability=None, retry_cost=None, due_days=None):
     """读入口页，判定要不要钱、要不要注册、要不要互链。
 
     跳过已判定为死站/停放的入口——站点都没了，判断提交条件没有意义。
     `unknown` 是正常结果：只有明确短语才下结论，猜错会让人白跑一次提交。
     `retry_cost` 重跑指定结论的入口（unknown/free/paid），用于规则改动后重判存量。
+    `due_days` 重判"上次判定早于 N 天前"的入口——条件会变（免费转收费、
+    免费档暂停），但没变过的重判是白花请求，所以按到期挑而不是全量。
     """
+    if retry_cost and due_days is not None:
+        raise ValueError("--retry-cost 和 --due-days 只能选一个：前者按结论挑，后者按时间挑")
+    # 用 is not None 而不是真值判断：--due-days 0 是"今天到期的全算"，
+    # 按真值判会被当成没传，静默退化成"挑未判定的入口"。
+    if due_days is not None and due_days < 0:
+        raise ValueError("--due-days 不能是负数")
     set_request_delay(delay)
+    cutoff = (date.today() - timedelta(days=due_days)).isoformat() if due_days is not None else None
     queue = []
     after = None
     while len(queue) < limit:
@@ -742,6 +751,8 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
             params = {}
         elif retry_cost:
             params = {"cost": retry_cost}
+        elif cutoff:
+            params = {"conditioned_before": cutoff}
         else:
             params = {"conditioned": "false"}
         if capability:
@@ -803,6 +814,9 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
     if batch and not dry_run:
         worker.request("POST", "/entries/conditions", json={"items": batch})
     summary["written"] = 0 if dry_run else len(queue) - summary["skipped"]
+    if due_days is not None:
+        summary["cutoff"] = cutoff
+        summary["due_days"] = due_days
     return summary
 
 
@@ -1191,6 +1205,8 @@ def parser():
     conditioning.add_argument("--dry-run", action="store_true", help="只判定不写回")
     conditioning.add_argument("--retry-cost", choices=["unknown", "free", "paid", "all"],
                               help="重跑指定结论的入口（规则改动后重判存量；all 表示全部）")
+    conditioning.add_argument("--due-days", type=int,
+                              help="重判上次判定早于 N 天前的入口（条件会变：免费转收费、免费档暂停）")
     verifying = sub.add_parser("verify-link")
     verifying.add_argument("--source", help="来源页地址（哪篇文章/哪个目录页挂着这条链接）")
     verifying.add_argument("--target", help="被链接的地址（我们的站）")
@@ -1349,6 +1365,7 @@ def main():
                 response = check_conditions(
                     worker, args.limit, args.workers, args.timeout,
                     args.dry_run, args.delay, args.capability, args.retry_cost,
+                    args.due_days,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")

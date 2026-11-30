@@ -66,6 +66,7 @@ linkmining analyze-entries --retry-blocked               # 重试上次抓取失
 
 # 提交条件、链接验证、执行清单
 linkmining check-conditions --limit 100                  # 入口要不要钱/注册/互链
+linkmining check-conditions --due-days 90                # 复检：只重判 90 天前判过的入口
 linkmining verify-link --source SRC --target DST         # 已发布链接还在不在、是否 dofollow
 linkmining plan --output submission-plan.xlsx            # 六层清单，已提交的自动排除
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
@@ -123,7 +124,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、七态判定 |
 | [docs/site-health.md](docs/site-health.md) | 站点存活与性质检测：五类结论、复检间隔、连续失败升级、停放页误判防线 |
 | [docs/evaluation.md](docs/evaluation.md) | 判定质量评估：分层抽样、混淆矩阵、第一次标注发现的系统性问题 |
-| [docs/entry-conditions.md](docs/entry-conditions.md) | 入口提交条件：费用、注册、互链、六条判定防线 |
+| [docs/entry-conditions.md](docs/entry-conditions.md) | 入口提交条件：费用、注册、互链、六条判定防线、到期复检 |
 | [docs/link-verification.md](docs/link-verification.md) | 链接验证：存在性、rel 标记、落点与跳转链 |
 | [docs/submission-plan.md](docs/submission-plan.md) | 可执行清单：六层分级、为什么分层不打分 |
 | [docs/submission-tracking.md](docs/submission-tracking.md) | 提交执行记录：五态流转、为什么一个入口一行、冗余列的作用 |
