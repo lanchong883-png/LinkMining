@@ -88,7 +88,7 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 
 | 项 | 命令 / 方式 | 结果 |
 | --- | --- | --- |
-| 离线用例 | `python -m unittest discover -s tests -q` | 64 项通过（4 项集成跳过） |
+| 离线用例 | `python -m unittest discover -s tests -q` | 71 项通过（4 项集成跳过） |
 | 静态检查 | `ruff check src tests` / `npx tsc --noEmit` | 均通过 |
 | D1 迁移 | `migrate:local` | 0001–0004 应用成功 |
 | 入口发现全量 | `analyze-entries` 跑完 7801 条 | `found` 326（4.2%） |

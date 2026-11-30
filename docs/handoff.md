@@ -39,12 +39,12 @@
 ### 自动化测试
 
 ```bash
-python -m unittest discover -s tests -v                 # 64 项离线
+python -m unittest discover -s tests -v                 # 71 项离线
 LINKMINING_TEST_URL=http://127.0.0.1:8788 \
-  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 68 项
+  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 75 项
 ```
 
-68 项全通过（64 离线 + 4 集成），其中 4 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+75 项全通过（71 离线 + 4 集成），其中 4 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），`MultiEntryTest` 5 项覆盖多入口保留、`discover` 签名不变、证据字段、主入口与 `submission_url` 一致、同 URL 多能力，抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
 
 **集成测试必须用隔离实例**，否则测试数据会写进本地开发库（本轮核验时发现库里混入了 `example` 查询产生的假资源，已清理）：
 
