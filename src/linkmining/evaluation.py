@@ -55,9 +55,14 @@ def metrics(pairs):
 
     `pairs` 里标注为空的行会被跳过并计入 `unlabeled`——评估集填了一半就开始算，
     最容易把数字算得比实际好看。
+
+    每项只取前两个元素，后面可以带宿主名和 id（`read_site_labels` 返回四元组，
+    `misjudged` 要用后两项）。只认二元组会让 CLI 那条路直接崩——2026-11-30 实测：
+    `evaluate-sites` 一跑就 `too many values to unpack`，说明这个命令此前从没被
+    端到端跑过，之前的 20 条是手工算的。
     """
-    usable = [(predicted, label) for predicted, label in pairs if label in VERDICTS]
-    skipped = [label for _predicted, label in pairs if label not in VERDICTS]
+    usable = [(item[0], item[1]) for item in pairs if item[1] in VERDICTS]
+    skipped = [item[1] for item in pairs if item[1] not in VERDICTS]
     matrix = {}
     for predicted, label in usable:
         matrix.setdefault(label, {}).setdefault(predicted, 0)

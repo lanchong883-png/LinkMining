@@ -636,7 +636,7 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
 
 
 def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=False,
-                force=False, delay=1.0, entry_status=None):
+                force=False, delay=1.0, entry_status=None, domain=None):
     """检测站点是否还活着，写回五类结论。
 
     `force=False` 时只检测到期或从没检测过的站，间隔按结论分级：死站/停放 90 天、
@@ -644,11 +644,16 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
     临时波动，早一天回看就能把它挪回 alive。
 
     `transient` 不能当死站处理——5xx 和超时多半是维护或网络抖动，判死会误杀。
+
+    `domain` 用于单站复判：判定规则改了之后，要把受影响的站重判一遍，而
+    `--verdict parked` 这种批量筛选会把无关的站也带上。
     """
     set_request_delay(delay)
     today = date.today().isoformat()
     pending = []
     for row in rows(worker, {}):
+        if domain and row.get("hostname") != domain:
+            continue
         if entry_status and row.get("entry_status") != entry_status:
             continue
         current = row.get("site_verdict")
@@ -1199,6 +1204,7 @@ def parser():
     checking.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
     checking.add_argument("--verdict", help="只处理当前结论为指定值的资源（alive/parked/blocked/transient/dead）")
     checking.add_argument("--entry-status", help="只处理入口状态为指定值的资源（found/not_found 等）")
+    checking.add_argument("--domain", help="只处理指定宿主名的资源（判定规则改动后复判单站）")
     checking.add_argument("--force", action="store_true", help="忽略复检间隔，全部重测")
     checking.add_argument("--dry-run", action="store_true", help="只检测不写回")
     conditioning = sub.add_parser("check-conditions")
@@ -1320,7 +1326,7 @@ def main():
             elif args.command == "check-sites":
                 response = check_sites(
                     worker, args.limit, args.workers, args.timeout, args.verdict,
-                    args.dry_run, args.force, args.delay, args.entry_status,
+                    args.dry_run, args.force, args.delay, args.entry_status, args.domain,
                 )
             elif args.command == "verify-link":
                 if args.from_submissions:

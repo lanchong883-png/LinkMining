@@ -45,16 +45,27 @@ PARKED_PHRASES = (
 # 标题里的停放句式。正文短语要求整句，标题可以放宽到"域名 + for sale"：
 # `example.com is for sale` 是停放页的标准标题，但正文可能被停放商塞满模板文字，
 # 靠"正文很短"这条兜不住。
+#
+# "for sale" 必须**紧跟**域名（中间只允许 is / is now / may be）。原来允许隔 20 个
+# 字符，`Homefinder.com® | Homes for Sale`（房产站）就被判成停放——2026-11-30 评估集
+# 里这一条就是这么错的。真停放页的标题是 `gingeroil.com for sale`、
+# `Acrion.com is For Sale`，都还能命中。
 PARKED_TITLE = re.compile(
     r"(this |the )?domain\b.{0,30}\bfor sale"
     r"|\bfor sale\b.{0,30}\bdomain\b"
-    r"|(\.com|\.net|\.org|\.io|\.co)\b.{0,20}\bfor sale"
-    r"|\bfor sale\b.{0,20}\b(\.com|\.net|\.org|\.io|\.co)\b"
+    r"|(\.com|\.net|\.org|\.io|\.co)\b\s*(is\s+|is now\s+|may be\s+)?for sale"
+    r"|\bfor sale\b\s*[|\-–—]\s*[\w-]+\.(com|net|org|io|co|ai)\b"
     r"|\bdomain (is )?parked\b",
     re.I,
 )
 
-# 停放商链接。正文短语可能被改写，链接到这几家是更硬的证据。
+# 停放商链接。**这条信号已经停用**（2026-11-30）。
+#
+# 原设计是"正文短 + 链到 Sedo/Dan/Afternic 等停放商"就算停放。全库实测：命中 3 次，
+# **3 次全是误判**——`afternic.com` 链到自己、`keyworddiscovery.com` 链到 above.com、
+# `whitebite.github.io` 是讲域名查询的页面顺手链了 Sedo。0/3 精度。
+# 单条外链本来就不是证据：讲域名的正常站都会链停放商。
+# 留着常量是为了让后来的人知道这条路走过、有数据否掉了，不要再加回来。
 PARKING_HOSTS = (
     "sedo.com",
     "dan.com",
@@ -87,7 +98,7 @@ SUSPENDED_PHRASES = (
     "this site has been suspended",
 )
 
-# Cloudflare / 人机验证。这类页面返回 200 也可能是挑战页。
+# Cloudflare / Akamai / 人机验证。这类页面返回 200 也可能是挑战页。
 CHALLENGE_PHRASES = (
     "just a moment",
     "checking your browser",
@@ -96,6 +107,14 @@ CHALLENGE_PHRASES = (
     "enable javascript and cookies to continue",
     "ddos protection by",
     "attention required",
+    # Akamai Bot Manager。200 + 标题 `Client Challenge` + 一句"页面某部分加载不了"。
+    # 2026-11-30 评估集里 `khanacademy.org` 和 `addons.mozilla.org` 都是这种，
+    # 原来判成 alive——把"我们被挡在门外"说成"站点正常"，比判错更糟。
+    "client challenge",
+    "a required part of this site could",
+    # WAF 拒绝页。`ups.com` 返回 200 + 标题 `Access Denied` + 这句。
+    # 只收这一句整句，不收 "access denied"——后者会命中讲访问控制的正常文章。
+    "you don't have permission to access",
 )
 
 # 正文低于这个长度才做停放判定。正常站点很少这么短。
@@ -204,10 +223,6 @@ def _title_of(html):
     return re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
 
 
-def _hosts_in(html):
-    return {host.removeprefix("www.") for host in re.findall(r"https?://([^/\"'\s>]+)", html, re.I)}
-
-
 def _hit(phrases, haystack):
     lowered = haystack.lower()
     for phrase in phrases:
@@ -242,9 +257,6 @@ def classify_content(html, url=""):
             parked = f"title:{title_hit.group(0)[:40]}"
     if not parked and short:
         parked = _hit(PARKED_PHRASES, text)
-    parking_host = sorted(_hosts_in(html) & set(PARKING_HOSTS))
-    if not parked and parking_host and short:
-        parked = f"link:{parking_host[0]}"
     if parked:
         evidence["matched"] = parked
         return "for_sale", evidence

@@ -4,12 +4,12 @@
 | --- | --- |
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `8e52eaa`（Reject whole hosts that can never be a submission target） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条）并接入连续失败升级与分层抽样评估集；Phase 4 条件识别已落地（628 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（六层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条）并接入连续失败升级、按原因分级的复检间隔、118 条评估集（准确率 0.907）；Phase 4 条件识别已落地（628 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（六层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) · [质量评估](evaluation.md) |
 
 ## 1. 一页速览
 
-**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出六层可执行清单 → 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
+**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出六层可执行清单 → 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（0.907）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
 
 **还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、JS 渲染页里的链接、增量发现与自动重评分、价值分与置信度、管理界面、外部数据源导入、A9 远端验收（`wrangler.jsonc` 的 `database_id` 仍是全零占位）。
 
@@ -37,6 +37,7 @@
 | `src/linkmining/verify.py` | 已发布链接验证：存在性、rel 标记、落点与跳转链 | `verify-link` 命令；见 [链接验证](link-verification.md) |
 | `src/linkmining/plan.py` | 可执行清单：六层分级与排序 | `plan` 命令；见 [可执行清单](submission-plan.md) |
 | `src/linkmining/evaluation.py` | 分层抽样与分类指标（混淆矩阵、每类 P/R） | `sample-sites` / `evaluate-sites`；见 [质量评估](evaluation.md) |
+| `eval/` | 可复算的判定质量评估集（样本 + 人工标注 + 取证） | 进仓库而不是 `tmp/`——第一次的 20 条就是这么丢的 |
 | `worker/migrations/0009_submissions.sql` | 提交执行记录（`submissions` 表，入口唯一） | `submit-record` / `submissions` 命令；见 [提交记录](submission-tracking.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 300 行；`analyzeResources` 同时写 `resources` 与 `resource_entries` |
 | `worker/migrations/` | D1 迁移（0001–0011） | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表；`0011_site_reason.sql` 把最近一次检测原因投影到资源上（复检间隔按原因分级） |
@@ -175,9 +176,14 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `asset_too_large` 9 条、`redirect_loop` 13 条等共 100 条是活站，按老口径一周后会被误判成 `dead`；
    这 100 条的**复检间隔也从 3 天改成 30 天**（`resources.site_reason` 投影，迁移 0011）。
    ~~可重复的有效性评估集~~ **已做（2026-11-30）**：`sample-sites`（分层抽样，sha256 排序可复算）+
-   `evaluate-sites`（混淆矩阵 + 每类 P/R）。第一次标注 20 条就查出**`dead` 里 352 条（42%）是深路径 404**
+   `evaluate-sites`（混淆矩阵 + 每类 P/R）。**扩到 118 条并算出准确率**：修复前 0.856、修复后 0.907，
+   `dead` 25/25 全对。标注结果进仓库 `eval/`（第一次的 20 条放在 `tmp/` 被 gitignore，丢了）。
+   这一轮据此修掉三类判错：停放商链接信号（全库 0/3 精度，删掉）、停放标题正则把
+   `Homefinder.com® | Homes for Sale`（卖房子）判成停放、Akamai/WAF 的 200 挑战页
+   （`khanacademy.org`、`addons.mozilla.org` 等 32 条从 `alive` 改判 `blocked`）。
+   见 [evaluation.md](evaluation.md)、[eval/README.md](../eval/README.md)。
+   第一次标注 20 条还查出**`dead` 里 352 条（42%）是深路径 404**
    ——`unctad.org` 的老内页没了、站点好好的，原来直接判死。已改成回探根路径再下结论，202/203/204 判 alive。
-   见 [evaluation.md](evaluation.md)。
    ~~垃圾页识别~~ **用结构特征否掉了（2026-11-30）**：118 个入口页内联隐藏内容 **0 命中**（现代站点用 CSS 类
    隐藏，不解析 `<style>` 就看不到），重复整句唯一命中是价格说明（误判）。结构特征判不了"低价值目录站"，
    差别在语义。证据留在 evaluation.md 第 6 节。

@@ -46,7 +46,7 @@ HTTP 404/410 ──────────────────────�
 HTTP 5xx ───────────────────────────→ transient
 超时 / 连接重置 / 重定向打转 ────────→ transient
   ↓ 200
-内容是 Cloudflare 挑战页 ───────────→ blocked
+内容是挑战页 / WAF 拒绝页 ─────────→ blocked
 内容是停放页 / 待售页 ──────────────→ parked
 内容是账号停用页 ───────────────────→ parked
 内容是服务器默认页 ─────────────────→ parked
@@ -62,18 +62,27 @@ HTTP 5xx ───────────────────────�
 
 **第一层：短语要整句。** `PARKED_PHRASES` 全是 `this domain is for sale` 这种完整句式，不是 `for sale`。单独一个 "for sale" 会命中所有二手交易站。
 
-**第二层：标题可以放宽，正文必须短。** 停放商常把模板文字塞满正文，靠"正文很短"兜不住，所以标题单独走 `PARKED_TITLE` 正则，认 `域名 + for sale` 这种句式：
+**第二层：标题可以放宽，正文必须短。** 停放商常把模板文字塞满正文，靠"正文很短"兜不住，所以标题单独走 `PARKED_TITLE` 正则，认 `域名 + for sale` 这种句式，而且 `for sale` 必须**紧跟**域名（中间只允许 `is` / `is now` / `may be`）：
 
 ```python
-r"(\.com|\.net|\.org|\.io|\.co)\b.{0,20}\bfor sale"
-r"|\bfor sale\b.{0,20}\b(\.com|\.net|\.org|\.io|\.co)\b"
+r"(\.com|\.net|\.org|\.io|\.co)\b\s*(is\s+|is now\s+|may be\s+)?for sale"
+r"|\bfor sale\b\s*[|\-–—]\s*[\w-]+\.(com|net|org|io|co|ai)\b"
 ```
+
+原来允许隔 20 个字符，结果 `Homefinder.com® | Homes for Sale, Apartments & Houses for Rent`（**卖房子**的站）被判成停放。收紧后 `gingeroil.com for sale`、`Acrion.com is For Sale`、`Orbic.ai for sale` 都还能命中。
 
 正文短语则要求 `len(text) <= 2500`。实测 `Cars for sale` 这种正常标题不会被命中。
 
-**第三层：停放商链接。** 正文短语可能被改写，链接到 `sedo.com` / `dan.com` / `afternic.com` / `hugedomains.com` 等 11 家停放商是更硬的证据，但同样要求页面短。
+**第三层：停放商链接——已停用（2026-11-30）。** 原设计是"正文短 + 链到 `sedo.com` / `dan.com` / `afternic.com` 等 11 家停放商"就算停放。全库实测：**命中 3 次，3 次全错**（`afternic.com` 链到自己、`keyworddiscovery.com` 链 above.com、`whitebite.github.io` 是讲域名查询的页面顺手链了 Sedo），0/3 精度。单条外链本来就不是证据——讲域名的正常站都会链停放商。`PARKING_HOSTS` 常量留着并在注释里写明"走过、有数据否掉、不要加回来"。
 
-挑战页优先于停放页：Cloudflare 挑战页的标题常是 `Just a moment...`，正文只有几十字，不加优先级会被停放规则先吃掉。
+挑战页优先于停放页：挑战页的标题常是 `Just a moment...`，正文只有几十字，不加优先级会被停放规则先吃掉。
+
+挑战页标记里除了 Cloudflare 那几句，还有两类返回 200 的：
+
+- **Akamai Bot Manager**：标题 `Client Challenge`，正文"页面某部分加载不了"。`khanacademy.org`、`addons.mozilla.org`、`jstor.org`、`pypi.org` 都是。
+- **WAF 拒绝页**：`ups.com` 返回 200 + 标题 `Access Denied` + `You don't have permission to access`。只收这一句整句，**不收 `access denied`**——那会命中讲访问控制的正常文章。
+
+这两类原来都判成 `alive`，等于把"我们被挡在门外"说成"站点正常"。`alive` 会被当成可以提交的目标，所以这个方向比判错更糟。按标题扫全库，改判了 32 条 `blocked`。
 
 ## 5. 复检规则
 
@@ -149,15 +158,15 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 ## 6. 实测
 
-**全量 13915 条**（`check-sites --limit 14000`，14 并发，0.4s 间隔，约 2 小时）：
+**全量 13915 条**（`check-sites --limit 14000`，14 并发，0.4s 间隔，约 2 小时）。2026-11-30 又按评估集发现的问题改判了一批：
 
-| verdict | 条数 | 占比 |
-| --- | --- | --- |
-| alive | 11764 | 84.5% |
-| blocked | 961 | 6.9% |
-| dead | 593 | 4.3% |
-| transient | 579 | 4.2% |
-| parked | 18 | 0.1% |
+| verdict | 条数 | 占比 | 变化 |
+| --- | --- | --- | --- |
+| alive | 11733 | 84.3% | −31（挑战页/WAF 页改判 blocked） |
+| blocked | 997 | 7.2% | +36 |
+| dead | 593 | 4.3% | — |
+| transient | 579 | 4.2% | — |
+| parked | 13 | 0.1% | −5（4 条规则误判 + 1 条站点改版） |
 
 **`dead` 从 832 降到 593**：修了深路径 404 之后重判 832 条，**227 条其实是活的**（`url_404_site_alive` 216 + `url_410_site_alive` 11），另有 2 条正常抓通、8 条改判 `blocked`、1 条 `parked`、1 条 `transient`。剩下的 `dead` 里 `dns_failure` 476、`http_404` 109、`http_410` 5——这些是根路径也打不开的，真死。
 
@@ -180,7 +189,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 `transient` 的构成（577 条，每站取最近一次结论）：**477 条算失败**——`download_transport_failure` 374、`http_503` 32、`http_500` 24、`http_502` 13、`dns_failure` 7、`http_526`/`http_530` 各 7、`http_520` 5；**100 条不算失败**，构成见上一节的表。
 
-`parked` 只命中 18 条（占 0.1%）。**停放页在库里本来就少**——这些资源是从搜索结果采来的，搜索引擎不会把停放页排到前面。
+`parked` 只剩 13 条（占 0.1%）。**停放页在库里本来就少**——这些资源是从搜索结果采来的，搜索引擎不会把停放页排到前面。原来 18 条里有 5 条是误判：`homefinder.com`（卖房子）、`afternic.com`（域名交易平台本体）、`keyworddiscovery.com`（维护公告页）、`whitebite.github.io`（GitHub Pages 单页）四条是规则误伤，`beginners.re` 是站点从 `Index of /paywall` 改版成了真的书站。剩下的 13 条逐条看过，都是真停放/停用。
 
 ## 7. 已知局限
 
@@ -188,7 +197,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 - **`blocked` 是"我们读不到"，不是"站点坏了"**：抽样的 4 条 `blocked` 里，1 条挑战页、1 条正常鉴权响应（`ghcr.io` 401）、2 条 403 无法判断。这个类别不能用来说明站点质量。
 - **`transient` 混了不是"抖动"的失败，但已经不再算成站点变坏**：577 条里 374 条传输失败、96 条 5xx（这两类是真抖动，会累加连续失败），另有 100 条是服务器应答过的（30 条支付墙 402、16 条 202、13 条 400、13 条重定向打转、9 条页面过大等），现在不再累加也不升级。**结论标签还是 `transient`**——它们确实不能当 `alive` 用，只是不该被判死。202/203/204 已改成直接判 `alive`。
 - **`http_status` 和 `final_url` 只在 200 时可靠**：抓取层（`downloads.Download`）现在带 `status` 和 `redirects`，200 走正常返回；非 200 的状态码在异常路径上仍是从 `download_http_403` 这类错误码里正则解析出来的。要精确记录每一次跳转，得把异常路径也改成返回完整响应对象。
-- **停放页召回偏低**：只认英文和少量中文句式。日文、德文的停放页会漏判成 `alive`。
+- **停放页的召回在 118 条评估集里是 12/13**，剩下那 1 条是 `renovarenergy.com`：根路径跳到 `atom.com/name/RenovarEnergy`（域名交易页）返回 403，系统判 `blocked`。**这是定义之争**——站点确实被挂了待售，但我们只看到 403。日文、德文的停放页会不会漏判成 `alive` 还没验证过，别当成已解决。
 - **不做垃圾页识别**：关键词堆砌、隐藏链接、大量无关外链都没做，而且是**用数据否掉的**——118 个入口页内联隐藏内容 0 命中，重复整句唯一命中是价格说明（误判）。证据在 [evaluation.md](evaluation.md) 第 6 节，不要重做。
 - **`transient` 的升级要等三个周期**：连续 3 次才降级为 `dead`，所以一个站真的死了，最迟约一周后才会被认出来（复检间隔 3 天）。这是有意的——判早了会误杀维护中的站。阈值没有真实分布支撑，是拍的。
 - **`transient` 的结论标签仍然是一个筐**：402 支付墙、`redirect_loop`、`asset_too_large` 已经不算失败、复检也降到 30 天，但 `verdict` 还是 `transient`。要让 `GET /v1/resources?site_verdict=transient` 直接分出"真抖动"和"用不了"，得拆成两个结论值——那会牵动下游所有按五类筛站的地方，收益只是查询方便，没做。

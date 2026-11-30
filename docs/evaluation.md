@@ -7,16 +7,16 @@
 这一层要解决的是**可复算**：
 
 ```bash
-linkmining sample-sites --per-verdict 10 --output site-sample.csv
+linkmining sample-sites --per-verdict 25 --seed lm --output eval/sites-2026-11-30.csv
 # 人工在 label 列填 alive/parked/blocked/transient/dead
-linkmining evaluate-sites --input site-sample.csv
+linkmining evaluate-sites --input eval/sites-2026-11-30.csv
 ```
 
-输出每类的 precision / recall / F1、混淆矩阵、总体准确率，以及判错的那些站（带宿主名，方便回看）。
+输出每类的 precision / recall / F1、混淆矩阵、总体准确率，以及判错的那些站（带宿主名，方便回看）。标注结果进仓库的 [`eval/`](../eval/README.md)，不放 `tmp/`——第一次那 20 条就是这么丢的。
 
 ## 2. 抽样必须分层，且不能用 `random`
 
-**分层**：库里 82.9% 是 `alive`，均匀抽 50 条大概 41 条是 `alive`，`parked`（17 条）、`transient` 这些少数类根本进不了样本——而它们恰恰最容易判错。`--per-verdict N` 每个结论抽 N 条。
+**分层**：库里 84.3% 是 `alive`，均匀抽 50 条大概 42 条是 `alive`，`parked`（13 条）、`transient` 这些少数类根本进不了样本——而它们恰恰最容易判错。`--per-verdict N` 每个结论抽 N 条。
 
 **不用 `random`**：抽样由 `sha256(seed:id)` 排序决定，取前 N。同一个库、同一个 seed，谁抽都是同一批；换台机器、换个遍历顺序也还是同一批（已验证：把资源列表倒序传入，抽到的 id 集合完全相同）。评估集要能复算，第一步是样本本身稳定。
 
@@ -120,9 +120,59 @@ R2-02 还要求识别垃圾页（关键词堆砌、隐藏链接）。写了一�
 
 真正可行的是看正文商业性质（"from $X"、"marketplace"、"submit your tool for $29"）或者交给模型，属于另一个量级的工作。
 
-## 7. 局限
+## 7. 第二次标注：118 条，把准确率算出来（2026-11-30）
 
-- **循环论证**：`dead` 的标注如果靠"再抓一次还是失败"，算出来的只是复现性，不是准确率。真值要么隔一段时间回看（域名是否恢复），要么人工确认域名已注销。第一次标注里 `homefinder.com`（robots 拒绝）、`toolify.ai`/`gusto.com`（403）都没法判断，只能留空。
-- **样本只有 20 条**。这个量级能发现**系统性错误**（比如 42% 的 dead 是深路径 404），但算不出可信的准确率——95% 置信区间宽度大约 ±20 个百分点。
-- **标注是我一个人做的**，没有第二人复核。`alive`/`parked` 这种看标题就能定的还好，`transient`/`blocked` 有解释空间。
-- **评估集没有版本概念**。`label` 填的是"标注那一刻"的真值，站点之后可能变化。要长期跟踪得把标注日期也记下来（现在只在 `note` 里人工写）。
+第一次只有 20 条，能发现系统性问题，算不出准确率。这次按 `--per-verdict 25` 抽 **118 条**（`parked` 全库只有 18 条，全取），逐条独立取证 + 人工标注，结果存进仓库的 [`eval/`](../eval/README.md)——第一次的 20 条标注放在 `tmp/` 里被 gitignore 了，换台机器就复现不了，这是不该犯的错。
+
+取证**不复用 `linkmining.health`**：那是被评估的对象。用同样的 UA（`LinkMining/0.1`）独立抓一遍，把"抓取条件"和"判定逻辑"两个变量分开。
+
+### 7.1 第一次跑 `evaluate-sites` 就崩了
+
+`too many values to unpack (expected 2)`。`read_site_labels` 返回四元组（多带宿主名和 id 给 `misjudged` 用），`metrics()` 却按二元组解包——单元测试直接传二元组，所以一直是绿的。**这个命令此前从没被端到端跑过**，第一次那 20 条是手工算的。
+
+修法：`metrics` 只取每项前两个元素。补了 `test_metrics_accepts_rows_with_hostname`。
+
+### 7.2 结果
+
+| 指标 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 准确率 | 0.856（101/118） | **0.907（107/118）** |
+| `alive` P / R | 0.92 / 0.767 | 0.964 / 0.9 |
+| `parked` P / R | 0.667 / 0.923 | 0.923 / 0.923 |
+| `blocked` P / R | 0.92 / 0.767 | 0.926 / 0.833 |
+| `transient` P / R | 0.72 / 0.9 | 0.72 / 0.9（未动） |
+| `dead` P / R | 1.0 / 1.0 | 1.0 / 1.0 |
+
+`dead` 的 25 条一条没错。**`parked` 精度 0.667 是最差的一类**，查下去发现是两条规则在误伤。
+
+### 7.3 修掉的三类判错
+
+**① 停放商链接信号：全库命中 3 次，3 次全错（0/3）。** 原设计是"正文短 + 链到 Sedo/Dan/Afternic 就算停放"。实测命中的是 `afternic.com`（链到自己）、`keyworddiscovery.com`（链 above.com）、`whitebite.github.io`（讲域名查询的页面顺手链了 Sedo）——没有一条是停放页。单条外链本来就不是证据，讲域名的正常站都会链停放商。**删掉这条信号**，`PARKING_HOSTS` 常量留着并在注释里写明"走过、有数据否掉、不要加回来"。
+
+**② 标题正则允许"域名 … for sale"隔 20 个字符。** `Homefinder.com® | Homes for Sale, Apartments & Houses for Rent` 就这样被判成停放——那是**卖房子**的站。改成 `for sale` 必须紧跟域名（中间只允许 `is` / `is now` / `may be`）。真停放页的标题 `gingeroil.com for sale`、`Acrion.com is For Sale`、`Orbic.ai for sale` 都还能命中，三条都验过。
+
+**③ Akamai / WAF 的 200 挑战页被判 `alive`。** `khanacademy.org`、`addons.mozilla.org`、`jstor.org`、`pypi.org` 返回 200，标题 `Client Challenge`，正文是"页面某部分加载不了"。`ups.com` 是 200 + `Access Denied` + `You don't have permission to access`。挑战页标记表里都没有这些，于是判成 `alive`——**把"我们被挡在门外"说成"站点正常"，比判错更糟**，因为 `alive` 会被当成可以提交的目标。补了 `client challenge`、`a required part of this site could`、`you don't have permission to access`（只收整句，不收 `access denied`——那会命中讲访问控制的正常文章）。
+
+按标题扫全库，`alive` 里像挑战页/拒绝页的有 32 条，剔掉 `cryptopals.com`、`edabit.com` 这类真讲"挑战"的站，实际改判 **32 条 `blocked`**（`addons.mozilla.org` 一家就 26 条）。
+
+### 7.4 剩下的 11 条判错，性质完全不同
+
+| 类型 | 条数 | 说明 |
+| --- | --- | --- |
+| 定义差异 | 5 | 402 支付墙 4 条、202 无正文 1 条。系统判 `transient`，但 [site-health.md](site-health.md) 自己的定义里 `transient` 是"超时 / 5xx / 连接重置"——**服务器应答过的属于 `blocked`**。系统偏离了自己的文档 |
+| 抓取不稳定 | 4 | `getstencil.com` 首探 200、串行三次全 403；`gusto.com` 403/403/200；`pypi.org` 同一次复判里 1 条 alive、2 条 blocked。同一站在不同时刻结论不同 |
+| 标注本身可疑 | 2 | `weightlosstriumph.com`、`hoppersroppers.org` 取证时连不上（标 `transient`），系统后来抓到了。我的证据比系统弱 |
+
+**`transient` 精度 0.72 是定义问题，不是判定逻辑问题。** 它同时装着"真抖动"和"应答了但用不了"，两类在指标里必然互相污染。要修得拆结论值，会牵动下游所有按五类筛站的地方（`plan` 分层、各种 `?site_verdict=` 筛选），单独一轮做。
+
+### 7.5 我自己的规则也犯了同一个错
+
+第一版标注规则写的是"标题含 `for sale` 就判停放"，结果把 `homefinder.com` 判成停放——**和系统犯的完全一样的错**。所以规则判完必须逐条看证据：`note` 列写着每条依据，18 条人工复核过的标了"人工复核"。
+
+## 8. 局限
+
+- **循环论证**：`dead` 的标注如果靠"再抓一次还是失败"，算出来的只是复现性，不是准确率。真值要么隔一段时间回看（域名是否恢复），要么人工确认域名已注销。第一次标注里 `toolify.ai` / `gusto.com`（403）就属于没法判断、只能按"我们读不到"标 `blocked` 的情况。
+- **118 条算得出准确率，但置信区间还宽**：0.907 的 95% 区间大约 ±5 个百分点。要收窄到 ±2 得 500 条以上，人工标注的成本会线性涨。
+- **标注是我一个人做的**，没有第二人复核。`alive`/`dead` 这种看状态码和内容就能定的还好，`transient`/`blocked` 有解释空间——7.4 里"定义差异"那 5 条就是这个问题的直接体现。
+- **同一个域名可能进多条**：抽样按资源分层，`addons.mozilla.org` 一家进了 26 条资源，样本的有效量比 118 小。按域名去重会改变分层比例，暂时没做。
+- **`label` 是快照**：记的是 2026-11-30 的状态。文件名带日期，`-after.csv` 是同一天修完规则后的重测，两次用同一份 `label` 比才有意义。

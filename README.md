@@ -74,8 +74,11 @@ linkmining submissions --status no_reply                 # 看哪些该催
 linkmining verify-link --from-submissions --target https://mysite.com --due-days 14  # 按记录复检
 
 # 判定质量评估（先抽样，人工填 label，再算指标）
-linkmining sample-sites --per-verdict 10 --output site-sample.csv
-linkmining evaluate-sites --input site-sample.csv
+linkmining sample-sites --per-verdict 25 --seed lm --output eval/sites-2026-11-30.csv
+linkmining evaluate-sites --input eval/sites-2026-11-30.csv
+
+# 单站复判（改了判定规则之后）
+linkmining check-sites --domain example.com --force
 ```
 
 采集退出码：`0` 队列已处理完；`2` 有失败或待完成任务（按 `report` 里的 ID 调 `resume`）。
@@ -123,7 +126,8 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/implementation-plan.md](docs/implementation-plan.md) | 里程碑、任务清单与 A1–A9 验收矩阵 |
 | [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、七态判定 |
 | [docs/site-health.md](docs/site-health.md) | 站点存活与性质检测：五类结论、复检间隔（按结论与原因分级）、连续失败升级、停放页误判防线 |
-| [docs/evaluation.md](docs/evaluation.md) | 判定质量评估：分层抽样、混淆矩阵、第一次标注发现的系统性问题 |
+| [docs/evaluation.md](docs/evaluation.md) | 判定质量评估：分层抽样、混淆矩阵、118 条标注的准确率与修掉的判错 |
+| [eval/README.md](eval/README.md) | **可复算的评估集**：118 条样本 + 人工标注 + 取证，修复前后各一份 |
 | [docs/entry-conditions.md](docs/entry-conditions.md) | 入口提交条件：费用、注册、互链、六条判定防线、到期复检 |
 | [docs/link-verification.md](docs/link-verification.md) | 链接验证：存在性、rel 标记、落点与跳转链 |
 | [docs/submission-plan.md](docs/submission-plan.md) | 可执行清单：六层分级、为什么分层不打分 |

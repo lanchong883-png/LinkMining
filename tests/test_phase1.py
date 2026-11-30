@@ -1452,6 +1452,47 @@ class SiteHealthTest(unittest.TestCase):
         html = "<html><title>example.com is for sale</title><body>" + "x" * 6000 + "</body></html>"
         self.assertEqual(self.classify(html), "for_sale")
 
+    def test_real_estate_title_is_not_parked(self):
+        """`Homefinder.com® | Homes for Sale` 说的是房子，不是域名。
+
+        原来标题正则允许域名和 `for sale` 之间隔 20 个字符，房产站就被判成停放
+        （2026-11-30 评估集实测）。现在要求 `for sale` 紧跟域名。
+        """
+        html = ("<html><title>Homefinder.com® | Homes for Sale, Apartments &amp; Houses for Rent"
+                "</title><body>Search homes for sale and apartments for rent.</body></html>")
+        self.assertEqual(self.classify(html), "normal")
+
+    def test_bare_domain_for_sale_title_is_still_parked(self):
+        """收紧正则不能把真停放页一起放掉。"""
+        for title in ("gingeroil.com for sale | Spaceship.com",
+                      "Acrion.com is For Sale – Buy Premium Domain Name",
+                      "Orbic.ai for sale | Spaceship.com"):
+            html = f"<html><title>{title}</title><body>Buy it now.</body></html>"
+            self.assertEqual(self.classify(html), "for_sale", title)
+
+    def test_akamai_client_challenge_is_a_challenge(self):
+        """Akamai 挑战页返回 200、标题 `Client Challenge`。
+
+        判成 alive 等于把"我们被挡在门外"说成"站点正常"——比判错更糟，因为
+        `alive` 会被当成可以提交的目标。评估集里 khanacademy.org 和
+        addons.mozilla.org 都是这样。
+        """
+        html = ("<html><title>Client Challenge</title><body>Client Challenge "
+                "A required part of this site couldn’t load. This may be due to a browser "
+                "extension, network issues, or browser settings.</body></html>")
+        self.assertEqual(self.classify(html), "challenge")
+
+    def test_one_parking_provider_link_is_not_enough(self):
+        """链到 Sedo 不算停放证据——讲域名的正常站都会链。
+
+        这条信号全库命中 3 次、3 次全错（afternic.com 链到自己、keyworddiscovery.com
+        链 above.com、whitebite.github.io 链 sedo.com），已停用。
+        """
+        html = ("<html><title>Domain Hunter</title><body>"
+                "Free bulk domain availability checker. Buy domains at "
+                '<a href="https://sedo.com/">Sedo</a>.</body></html>')
+        self.assertEqual(self.classify(html), "normal")
+
     def test_normal_shop_mentioning_for_sale_is_not_parked(self):
         """正常电商页也会写 for sale。没有域名特征、正文又长，就不能判停放。"""
         html = (
@@ -1737,6 +1778,17 @@ class SiteCheckWiringTest(unittest.TestCase):
         self.assertEqual(sent[0]["site_failures"], 0)
         self.assertEqual(summary["not_counted"], 1)
         self.assertEqual(summary["escalated"], 0)
+
+    def test_domain_filter_picks_one_site(self):
+        """判定规则改了之后要复判受影响的单站，`--verdict` 这种批量筛会带上无关的站。"""
+        rows = [self.row(hostname="a.example"), self.row(id="b" * 64, hostname="b.example")]
+        worker = FakeWorker([], resources=rows)
+        with patch("linkmining.cli.health.check_site",
+                   return_value=health.SiteCheck("alive", "ok")):
+            summary = cli.check_sites(worker, limit=10, workers=1, force=True,
+                                      dry_run=True, domain="b.example")
+        self.assertEqual(summary["queued"], 1)
+        self.assertEqual(summary["alive"], 1)
 
     def test_scheduling_reads_the_reason(self):
         """调度要按上次的原因挑间隔，不能只看结论。
@@ -2451,6 +2503,20 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(report["total"], 1)
         self.assertEqual(report["unlabeled"], 2)
         self.assertEqual(report["accuracy"], 1.0)
+
+    def test_metrics_accepts_rows_with_hostname(self):
+        """`read_site_labels` 返回四元组（多带宿主名和 id 给 `misjudged` 用）。
+
+        `metrics` 只认二元组时，`evaluate-sites` 一跑就 `too many values to unpack`
+        ——这个命令此前从没被端到端跑过，2026-11-30 第一次跑评估集才发现。
+        """
+        pairs = [("alive", "alive", "ok.example", "a" * 64),
+                 ("dead", "alive", "wrong.example", "b" * 64)]
+        report = evaluation.metrics(pairs)
+        self.assertEqual(report["total"], 2)
+        self.assertEqual(report["correct"], 1)
+        self.assertEqual([item["hostname"] for item in evaluation.misjudged(pairs)],
+                         ["wrong.example"])
 
     def test_missing_class_has_no_precision_instead_of_zero(self):
         """没判过某一类时 precision 是"无定义"，不是 0——报 0 会让人以为全判错了。"""
