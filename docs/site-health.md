@@ -118,7 +118,7 @@ RECHECK_DAYS = {"dead": 90, "parked": 90, "blocked": 14, "transient": 3, "alive"
 
 ## 7. 已知局限
 
-- **`http_status` 和 `final_url` 只在 200 时可靠**：`downloads.Download` 不带状态码，非 200 的状态码是从 `download_http_403` 这类错误码里正则解析出来的。要精确记录每一次跳转得改抓取层。
+- **`http_status` 和 `final_url` 只在 200 时可靠**：抓取层（`downloads.Download`）现在带 `status` 和 `redirects`，200 走正常返回；非 200 的状态码在异常路径上仍是从 `download_http_403` 这类错误码里正则解析出来的。要精确记录每一次跳转，得把异常路径也改成返回完整响应对象。
 - **停放页召回偏低**：只认英文和少量中文句式。日文、德文的停放页会漏判成 `alive`。
 - **不判垃圾页**：关键词堆砌、隐藏链接、大量无关外链都没做。Phase 2 验收门槛只要求区分五类，垃圾页识别属于后续。
 - **`transient` 单次不足以判死**：连续 3 次 `transient` 才应该降级为 `dead`，这个"连续失败计数"逻辑还没接——目前靠复检间隔（3 天）自然累积历史，需要查询 `site_checks` 才能判断。

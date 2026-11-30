@@ -63,6 +63,13 @@ linkmining export --format xlsx --output resources.xlsx
 linkmining analyze-entries --limit 60 --dry-run          # 只打印结论，不写库
 linkmining analyze-entries --limit 60 --workers 6        # 写库；6 并发约 2 秒/站
 linkmining analyze-entries --retry-blocked               # 重试上次抓取失败的站
+
+# 提交条件、链接验证、执行清单
+linkmining check-conditions --limit 100                  # 入口要不要钱/注册/互链
+linkmining verify-link --source SRC --target DST         # 已发布链接还在不在、是否 dofollow
+linkmining plan --output submission-plan.xlsx            # 六层清单，已提交的自动排除
+linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
+linkmining submissions --status no_reply                 # 看哪些该催
 ```
 
 采集退出码：`0` 队列已处理完；`2` 有失败或待完成任务（按 `report` 里的 ID 调 `resume`）。
@@ -113,13 +120,16 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/entry-conditions.md](docs/entry-conditions.md) | 入口提交条件：费用、注册、互链、六条判定防线 |
 | [docs/link-verification.md](docs/link-verification.md) | 链接验证：存在性、rel 标记、落点与跳转链 |
 | [docs/submission-plan.md](docs/submission-plan.md) | 可执行清单：六层分级、为什么分层不打分 |
+| [docs/submission-tracking.md](docs/submission-tracking.md) | 提交执行记录：五态流转、为什么一个入口一行、冗余列的作用 |
 | [docs/handoff.md](docs/handoff.md) | **交接文档**：当前进度、已验证项、阻塞、下一步 |
 | [docs/retrospective.md](docs/retrospective.md) | **复盘**：核验方法、误判类型、投入产出账、哪些结论还不成立 |
 | [specs/001-initial-resource-library/](specs/001-initial-resource-library/) | Spec Kit 产物（spec / plan / tasks / data-model / 接口契约） |
 
 ## 当前状态
 
-**Phase 1 本地闭环完成**（A1–A8 通过，A9 远端 Cloudflare 未验收），**Phase 3 落地单页版**（多入口独立存储、证据链、按类型 P/R 评估未做），**Phase 2/4/5/6 未开始**。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，**38 组查询（Google 17 + GitHub 21）实测得到 13915 个资源、11560 个独立站点、9 个分类**。
+**Phase 1 本地闭环完成**（A1–A8 通过，A9 远端 Cloudflare 未验收），**Phase 2/3/4/5 核心已落地**（站点存活五类、多入口存储与证据链、提交条件判定、链接验证），**Phase 6 有清单与执行记录**（六层分级 + 提交五态流转）。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，**38 组查询（Google 17 + GitHub 21）实测得到 13915 个资源、11560 个独立站点、9 个分类**。
+
+**未做**：远端验收、垃圾页识别、按类型 P/R 评估集、索引信号、管理界面、价值分。
 
 查询覆盖从最初的 13 组扩到 38 组后，资源从 7801 涨到 13915（**+78%**）。GitHub 侧已跑满 20 组；**Google 侧只到 17/30——不是代码问题，是搜索引擎自动采集在当前出口 IP 下被全线拦截**（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 结果降级、Brave 429 后转人机验证）。要补齐剩下 13 组需要 SerpAPI key 或住宅 IP。
 

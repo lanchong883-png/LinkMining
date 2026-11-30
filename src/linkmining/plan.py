@@ -46,6 +46,7 @@ class Entry:
     evidence: dict
     is_primary: bool
     price_hint: str | None = None
+    entry_id: str = ""
 
     @property
     def has_form(self):
@@ -110,10 +111,18 @@ def sort_key(item):
     )
 
 
-def build(rows):
-    """把入口行分成 (entry, tier, reason) 列表，已按执行顺序排好。"""
+def build(rows, done=()):
+    """把入口行分成 (entry, tier, reason) 列表，已按执行顺序排好。
+
+    `done` 是已经有提交记录的入口 id。清单是待办，动过的不再出现在里面——
+    混在一起时 621 行里那几十行已提交的会一直被当成"还没做"，越往后越失真。
+    要看已提交的去 `linkmining submissions`，那里带状态和时间。
+    """
+    done = set(done)
     items = []
     for entry in rows:
+        if entry.entry_id and entry.entry_id in done:
+            continue
         tier, reason = classify(entry)
         items.append((entry, tier, reason))
     return sorted(items, key=sort_key)
@@ -142,6 +151,7 @@ def from_row(row):
         evidence=evidence,
         is_primary=bool(row["is_primary"]),
         price_hint=row["price_hint"],
+        entry_id=row.get("id") or "",
     )
 
 

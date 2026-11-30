@@ -1165,6 +1165,35 @@ class CloudIntegrationTest(unittest.TestCase):
             for verdict in ("valid", "DOFOLLOW", ""):
                 self.assertEqual(post(verdict).status_code, 400, verdict)
 
+    def test_submissions_upsert_keeps_the_first_submitted_at(self):
+        """一个入口一行。改成 approved 不能把首次提交时间推后——复检间隔按它算。"""
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            base = os.environ["LINKMINING_TEST_URL"] + "/v1/submissions"
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+            entry_id = f"{uuid.uuid4().hex}:article"
+
+            def post(status, published_url=None):
+                return client.post(base, headers=headers, json={"items": [{
+                    "entry_id": entry_id, "resource_id": entry_id.split(":")[0],
+                    "entry_url": "https://submit.example/write-for-us",
+                    "status": status, "published_url": published_url,
+                }]})
+
+            self.assertEqual(post("submitted").status_code, 200)
+            first = client.get(base, headers=headers, params={"entry_id": entry_id}).json()["items"][0]
+            self.assertEqual(post("approved", "https://submit.example/post/1").status_code, 200)
+            second = client.get(base, headers=headers, params={"entry_id": entry_id}).json()["items"][0]
+            self.assertEqual(second["status"], "approved")
+            self.assertEqual(second["published_url"], "https://submit.example/post/1")
+            self.assertEqual(second["submitted_at"], first["submitted_at"])
+            self.assertEqual(second["id"], first["id"])
+
+            for status in ("done", "SUBMITTED", ""):
+                self.assertEqual(post(status).status_code, 400, status)
+            missing = client.post(base, headers=headers, json={"items": [
+                {"entry_id": entry_id, "status": "submitted"}]})
+            self.assertEqual(missing.status_code, 400)
+
 
 class EntryPageEvidenceTest(unittest.TestCase):
     """入口页的状态码和最终地址要落到对应的入口行上。
@@ -1743,6 +1772,117 @@ class PlanTierTest(unittest.TestCase):
         self.assertEqual(set(summary), set(plan.TIERS))
         self.assertEqual(summary["ready"], 1)
         self.assertEqual(summary["costly"], 0)
+
+    def test_submitted_entries_leave_the_plan(self):
+        """清单是待办。已经提交过的留在里面，会一直被当成还没做。"""
+        items = plan.build([
+            self.entry(hostname="done.example", entry_id="r1:directory"),
+            self.entry(hostname="todo.example", entry_id="r2:directory"),
+        ], done={"r1:directory"})
+        self.assertEqual([item[0].hostname for item in items], ["todo.example"])
+
+    def test_entry_without_id_is_never_skipped(self):
+        """入口 id 缺失时不能误判成"已提交"——那会把整行静默吞掉。"""
+        items = plan.build([self.entry(entry_id="")], done={""})
+        self.assertEqual(len(items), 1)
+
+
+class SubmissionCsvTest(unittest.TestCase):
+    """submit-record --input 的输入格式：认表头，也认固定列序。"""
+
+    def read(self, content):
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False,
+                                         encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            path = handle.name
+        try:
+            return cli.read_submission_rows(path)
+        finally:
+            os.unlink(path)
+
+    def test_with_header(self):
+        rows = self.read("entry_id,status,published_url,note\n"
+                         "r1:article,approved,https://x.example/post,收录了\n")
+        self.assertEqual(rows, [{"entry_id": "r1:article", "status": "approved",
+                                 "published_url": "https://x.example/post", "note": "收录了"}])
+
+    def test_without_header_uses_column_order(self):
+        rows = self.read("r1:article,no_reply,,\n")
+        self.assertEqual(rows[0]["entry_id"], "r1:article")
+        self.assertEqual(rows[0]["status"], "no_reply")
+
+    def test_skips_rows_without_entry_id(self):
+        self.assertEqual(self.read("entry_id,status\n,submitted\nr1:article,submitted\n")[0]["entry_id"],
+                         "r1:article")
+
+
+class FakeWorker:
+    """只回答 /entries 和 /submissions，用来验证 CLI 侧的校验与载荷。"""
+
+    def __init__(self, entries):
+        self.entries = entries
+        self.posted = []
+
+    def request(self, method, path, *, params=None, json=None, **kwargs):
+        if method == "GET" and path == "/entries":
+            return {"items": self.entries, "after": None}
+        if method == "GET" and path == "/submissions":
+            return {"items": [], "count": 0}
+        if method == "POST" and path == "/submissions":
+            self.posted.extend(json["items"])
+            return {"recorded": len(json["items"])}
+        raise AssertionError(f"unexpected {method} {path}")
+
+
+class SubmissionRecordTest(unittest.TestCase):
+    """记录提交：entry_id 必须真实存在，resource_id / entry_url 由库里的入口补齐。"""
+
+    def entry(self, entry_id="r1:article", url="https://x.example/write-for-us"):
+        return {"id": entry_id, "resource_id": entry_id.split(":")[0], "entry_url": url,
+                "capability": entry_id.split(":")[1]}
+
+    def test_fills_resource_and_url_from_the_entry(self):
+        worker = FakeWorker([self.entry()])
+        summary = cli.submit_record(worker, [{"entry_id": "r1:article", "status": "submitted"}])
+        self.assertEqual(summary["recorded"], 1)
+        self.assertEqual(worker.posted, [{
+            "entry_id": "r1:article", "resource_id": "r1", "entry_url": "https://x.example/write-for-us",
+            "status": "submitted", "published_url": None, "note": None, "submitted_at": None,
+        }])
+
+    def test_unknown_entry_id_fails_before_writing(self):
+        """拼错的 id 落库后，按记录取链接、算复检间隔全都是错的，而且错得很安静。"""
+        worker = FakeWorker([self.entry()])
+        with self.assertRaises(ValueError):
+            cli.submit_record(worker, [{"entry_id": "r9:article", "status": "submitted"}])
+        self.assertEqual(worker.posted, [])
+
+    def test_one_bad_id_rejects_the_whole_batch(self):
+        worker = FakeWorker([self.entry()])
+        with self.assertRaises(ValueError):
+            cli.submit_record(worker, [
+                {"entry_id": "r1:article", "status": "submitted"},
+                {"entry_id": "nope:article", "status": "submitted"},
+            ])
+        self.assertEqual(worker.posted, [])
+
+    def test_rejects_unknown_status(self):
+        worker = FakeWorker([self.entry()])
+        with self.assertRaises(ValueError):
+            cli.submit_record(worker, [{"entry_id": "r1:article", "status": "done"}])
+
+    def test_dry_run_does_not_write(self):
+        worker = FakeWorker([self.entry()])
+        summary = cli.submit_record(worker, [{"entry_id": "r1:article", "status": "submitted"}],
+                                    dry_run=True)
+        self.assertEqual(summary["recorded"], 0)
+        self.assertEqual(worker.posted, [])
+
+    def test_batches_by_fifty(self):
+        entries = [self.entry(entry_id=f"r{index}:article") for index in range(120)]
+        worker = FakeWorker(entries)
+        cli.submit_record(worker, [{"entry_id": item["id"], "status": "submitted"} for item in entries])
+        self.assertEqual(len(worker.posted), 120)
 
 
 if __name__ == "__main__":

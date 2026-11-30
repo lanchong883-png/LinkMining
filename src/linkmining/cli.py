@@ -857,6 +857,90 @@ def verify_links(worker, pairs, workers=4, timeout=10, dry_run=False, delay=0.5)
     return summary
 
 
+SUBMIT_STATUSES = ("submitted", "approved", "rejected", "no_reply", "removed")
+
+
+def read_submission_rows(path):
+    """从 CSV 读待记录的提交。认表头（entry_id,status,published_url,note），也认无表头。"""
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        rows = [row for row in csv.reader(handle) if any(cell.strip() for cell in row)]
+    if not rows:
+        return []
+    head = [cell.strip().lower() for cell in rows[0]]
+    if "entry_id" in head and "status" in head:
+        columns = {name: head.index(name) for name in ("entry_id", "status", "published_url", "note")
+                   if name in head}
+        start = 1
+    else:
+        columns = {"entry_id": 0, "status": 1, "published_url": 2, "note": 3}
+        start = 0
+    records = []
+    for row in rows[start:]:
+        record = {name: (row[index].strip() if len(row) > index else "") for name, index in columns.items()}
+        if record.get("entry_id"):
+            records.append(record)
+    return records
+
+
+def entry_index(worker):
+    """入口 id -> 入口行。记录提交时用它补 resource_id / entry_url 并校验 id 真实存在。
+
+    宁可多走 13 次本地请求，也不接受一个拼错的 entry_id 落库——记录一旦指向
+    不存在的入口，后续按记录取链接、算复检间隔全都是错的，而且错得很安静。
+    """
+    index = {}
+    after = None
+    while True:
+        result = worker.request("GET", "/entries", params={"after": after} if after else {})
+        for item in result["items"]:
+            index[item["id"]] = item
+        after = result["after"]
+        if not after:
+            break
+    return index
+
+
+def submit_record(worker, records, dry_run=False):
+    """记录提交结果。records 里每条给 entry_id + status，可选 published_url / note。"""
+    if not records:
+        raise ValueError("没有要记录的提交")
+    index = entry_index(worker)
+    payload, unknown = [], []
+    for record in records:
+        entry = index.get(record["entry_id"])
+        if entry is None:
+            unknown.append(record["entry_id"])
+            continue
+        status = record.get("status") or "submitted"
+        if status not in SUBMIT_STATUSES:
+            raise ValueError(f"未知提交状态 {status}，可选：{'/'.join(SUBMIT_STATUSES)}")
+        payload.append({
+            "entry_id": record["entry_id"],
+            "resource_id": entry["resource_id"],
+            "entry_url": entry["entry_url"],
+            "status": status,
+            "published_url": record.get("published_url") or None,
+            "note": record.get("note") or None,
+            "submitted_at": record.get("submitted_at") or None,
+        })
+    if unknown:
+        raise ValueError(f"以下入口不存在（拼错或已被重建）：{', '.join(unknown[:5])}")
+    if not dry_run:
+        for offset in range(0, len(payload), 50):
+            worker.request("POST", "/submissions", json={"items": payload[offset:offset + 50]})
+    counts = {}
+    for item in payload:
+        counts[item["status"]] = counts.get(item["status"], 0) + 1
+    return {"recorded": 0 if dry_run else len(payload), "by_status": counts,
+            "hosts": len({item["resource_id"] for item in payload})}
+
+
+def list_submissions(worker, filters):
+    params = {name: value for name, value in filters.items() if value}
+    params["limit"] = 2000
+    return worker.request("GET", "/submissions", params=params)
+
+
 TIER_FILL = {
     "ready": "E2EFDA",      # 浅绿
     "likely": "DDEBF7",     # 浅蓝
@@ -871,7 +955,7 @@ def export_plan(worker, output):
     """把全部入口按可执行性分层，导出 xlsx。
 
     数据全部来自库里的既有证据，不重新抓取——分层是对已有结论的重新组织，
-    不是新一轮判定。
+    不是新一轮判定。已有提交记录的入口会被排除：清单是待办，不是全量。
     """
     entries = []
     after = None
@@ -883,7 +967,11 @@ def export_plan(worker, output):
         if not after:
             break
 
-    items = plan.build(entries)
+    done = {item["entry_id"] for item in list_submissions(worker, {}).get("items", [])}
+    items = plan.build(entries, done)
+    # 记录里可能有已失效的入口（站点改版后入口被重建），它们不会出现在 entries 里，
+    # 所以按实际排除的行数报，而不是记录总数。
+    excluded = sum(1 for entry in entries if entry.entry_id in done)
     book = Workbook()
     sheet = book.active
     sheet.title = "可执行清单"
@@ -921,7 +1009,8 @@ def export_plan(worker, output):
                 cell.fill = fill
 
     book.save(output)
-    return {"entries": len(items), "tiers": plan.summarize(items), "file": str(output)}
+    return {"entries": len(items), "already_submitted": excluded,
+            "tiers": plan.summarize(items), "file": str(output)}
 
 
 def _attach_page(verdict, page, entry_url):
@@ -984,6 +1073,18 @@ def parser():
     planning = sub.add_parser("plan")
     planning.add_argument("--output", type=Path, default=Path("submission-plan.xlsx"),
                           help="xlsx 输出路径")
+    recording = sub.add_parser("submit-record")
+    recording.add_argument("--entry-id", help="入口 id（<resource_id>:<capability>）")
+    recording.add_argument("--status", choices=SUBMIT_STATUSES, default="submitted",
+                           help="提交状态，默认 submitted")
+    recording.add_argument("--published-url", help="审核通过后的收录页地址")
+    recording.add_argument("--note", help="备注")
+    recording.add_argument("--input", type=Path, help="CSV：entry_id,status,published_url,note")
+    recording.add_argument("--dry-run", action="store_true", help="只校验不写回")
+    listing = sub.add_parser("submissions")
+    listing.add_argument("--status", choices=SUBMIT_STATUSES, help="只看指定状态")
+    listing.add_argument("--resource-id", help="只看指定资源")
+    listing.add_argument("--entry-id", help="只看指定入口")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -1072,6 +1173,23 @@ def main():
                 )
             elif args.command == "plan":
                 response = export_plan(worker, args.output)
+            elif args.command == "submit-record":
+                if args.input:
+                    records = read_submission_rows(args.input)
+                elif args.entry_id:
+                    records = [{"entry_id": args.entry_id, "status": args.status,
+                                "published_url": args.published_url, "note": args.note}]
+                else:
+                    raise SystemExit("submit-record 需要 --entry-id，或 --input 给一份 CSV")
+                response = submit_record(worker, records, args.dry_run)
+            elif args.command == "submissions":
+                result = list_submissions(worker, {
+                    "status": args.status, "resource_id": args.resource_id, "entry_id": args.entry_id,
+                })
+                for item in result["items"]:
+                    print(pack(item))
+                print(json.dumps({"count": result["count"]}, ensure_ascii=False))
+                return 0
             elif args.command == "check-conditions":
                 response = check_conditions(
                     worker, args.limit, args.workers, args.timeout,

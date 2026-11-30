@@ -79,6 +79,8 @@ python -m linkmining.cli plan --output submission-plan.xlsx
 
 输出各层条数，xlsx 按「下一步」排序，同层内「要网址」的排前面。每行带理由，不用回头查规则。
 
+**已有提交记录的入口会被排除**，输出里报 `already_submitted` 条数。清单是待办，不是全量——把已提交的混在里面，"还剩多少要做"永远算不准。记录提交用 `submit-record`，看已提交的去 `submissions`（见 [submission-tracking.md](submission-tracking.md)）。
+
 配色：可直接做浅绿、值得试浅蓝、要先注册浅黄、只能人工联系浅橙、要花钱或互链浅灰。
 
 ## 6. 局限
@@ -87,4 +89,4 @@ python -m linkmining.cli plan --output submission-plan.xlsx
 - **JS 渲染的表单抓不到**：客户端渲染的投稿表单在 HTML 里没有 `<form>`，会被判成「只能人工联系」。
 - **注册页只按 URL 形态判**：`/join`、`/apply` 这类路径没算进去，可能漏。
 - **层级是静态的**：站点改版、收费策略变化不会自动反映，要重跑 `check-conditions` 再 `plan`。
-- **没有执行记录**：清单不知道哪条已经提交过。这是下一步——有了发布记录才能做「已提交/待复检」的状态流转。
+- ~~没有执行记录~~ **已做（2026-11-30）**：`submissions` 表 + `submit-record` / `submissions` 命令，清单自动排除已提交的入口。

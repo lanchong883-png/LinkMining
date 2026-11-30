@@ -4,14 +4,14 @@
 | --- | --- |
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `8e52eaa`（Reject whole hosts that can never be a submission target） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条），剩垃圾页与评估集；Phase 4 条件识别已落地（621 条入口）；Phase 5 链接验证已落地（存在性 / rel / 落点）；Phase 6 可执行清单已落地（六层分级，372 条可提交）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
-| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A8 通过，A9 未验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条），剩垃圾页与评估集；Phase 4 条件识别已落地（628 条入口）；Phase 5 链接验证已落地（存在性 / rel / 落点）；Phase 6 可执行清单 + 提交执行记录已落地（六层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
+| 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) |
 
 ## 1. 一页速览
 
-**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔）→ 判断入口要不要钱、要不要注册、要不要互链。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
+**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔）→ 判断入口要不要钱、要不要注册、要不要互链 → 导出六层可执行清单 → 记录提交结果并让清单自动排除已提交的。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
 
-**还不能做的事**：识别垃圾页、观测索引信号、链接打分排序、复检调度、管理界面。这些是 Phase 2 剩余与 Phase 5 剩余、Phase 6。
+**还不能做的事**：识别垃圾页、观测索引信号、按记录自动复检、管理界面、价值分。这些是 Phase 2 剩余与 Phase 5 剩余、Phase 6 剩余。
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
@@ -34,6 +34,7 @@
 | `src/linkmining/conditions.py` | 入口提交条件：费用、注册、互链、表单字段 | `check-conditions` 命令；见 [入口条件](entry-conditions.md) |
 | `src/linkmining/verify.py` | 已发布链接验证：存在性、rel 标记、落点与跳转链 | `verify-link` 命令；见 [链接验证](link-verification.md) |
 | `src/linkmining/plan.py` | 可执行清单：六层分级与排序 | `plan` 命令；见 [可执行清单](submission-plan.md) |
+| `worker/migrations/0009_submissions.sql` | 提交执行记录（`submissions` 表，入口唯一） | `submit-record` / `submissions` 命令；见 [提交记录](submission-tracking.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 300 行；`analyzeResources` 同时写 `resources` 与 `resource_entries` |
 | `worker/migrations/` | D1 迁移 | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表 |
 | `config/queries.toml` | 查询、分页、页面相关性阈值、请求间隔、`github_api` | 30 组 Google + 20 组 GitHub |
@@ -139,7 +140,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - **扩大输入的噪声已处理（411 条改判）**：新增 `NON_OPPORTUNITY_SUFFIXES` 整域规则（内容平台 reddit/quora/medium/stackoverflow、应用商店 chrome store/addons/apps.microsoft、包注册表 ghcr.io/npmjs/pypi/hub.docker、商品市场 amazon/ebay/rapidapi），按 host 后缀匹配而不是按路径——问题出在整个站，`/r/IMadeThis/` 和根路径一样都不是提交入口。已入库的 411 条改判 `no_entry` + `dropped`（`entry_reason='non_opportunity_host'`），新采集的在映射阶段直接隔离。**注意 `amazon.com` 后缀会连带拦掉 `aws.amazon.com`（18 条 AWS 文档），这是期望行为。**
 - **入口分析已全量跑完（13915 条，pending 清零）**：最终 found 467（3.4%）、no_entry 2695（已 dropped）、dead 834（已 dropped）、not_found 8153、blocked 1426、disallowed 340。全量分三轮：8104 条 5.7 小时 + 5711 条约 1 小时（16 并发）+ blocked 重跑。**重跑把 444 条清出 `blocked`，其中 37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
 - **多入口的"多"要分清两种**：`resource_entries` 621 行覆盖 457 个资源，但其中只有 **38 个站是不同 URL 的多入口**（`aiagentslisting.com` 的 `/write-for-us` + `/submit`），另外 112 个站是同一 URL 命中两种能力（`/submit` 同时算 product 和 directory）。后者不是重复写入——能力和用途确实不同（投稿 vs 提交产品）——但如果要统计"一个站有几个入口"，必须按 `count(distinct entry_url)` 数，不能按行数。
-- **证据链只到锚文本这一层**：`evidence` 存了 `anchor_text`/`matched_path`/`source_page`/`method`，621 行 100% 有锚文本。但 `http_status` 和 `final_url` 仍是空——`downloads.Download` 没有状态码字段，要补得改抓取层。页面内容指纹（`page_hash`）也没做，所以还判断不了"站点改版后入口是否变化"。
+- **证据链已到入口页状态这一层**：`evidence` 存了 `anchor_text`/`matched_path`/`source_page`/`method`，621 行 100% 有锚文本；`http_status` 与 `final_url` 已接通并回填 **574/628**（205 条会被重定向，`weebly.com/signup` → `app.squareup.com/signup` 这类）。页面内容指纹（`page_hash`）仍未做（列不存在），所以还判断不了"站点改版后入口是否变化"。
 - **目录站详情页被当成独立资源，造成 2355 次重复抓取**：13915 条资源只对应 11560 个独立 hostname，3279 条资源位于多页站点上（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57、`marketingtoolslist.com` 44）。根因是资源身份含 `target_url`，而「在哪能留外链」这个目标下一个目录站只需判定一次。这同时放大了 `not_found` 的占比。修法是给目录详情页加归并层，不要动资源身份（改了要全量重放）。
 - **剩余 10% 误判是语义问题**：卖 guest post 的服务页（`linkdr.com/guest-post-service`）和收 guest post 的投稿页路径几乎一样、都有表单。要区分得看正文商业性质（价格、"from $X"、"marketplace"），或者交给模型，属 Phase 2。
 - **`blocked` 剩 943 条（12.1%），瓶颈是出口 IP 不是工具**：响应高度一致——`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、标题 `Just a moment...`，即 Cloudflare Managed Challenge。实测 `curl_cffi` 换 TLS 指纹 20 条只救回 4 条，`patchright`（Playwright 隐身补丁）5 条过 2 条且 10–17 秒/站。在拿到住宅代理前，这批不该反复重试。
@@ -168,7 +169,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    连续失败计数转 `dead`、可重复的有效性评估集。
 5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
    alive 11535、blocked 953、dead 832、transient 578、parked 17。467 个有入口的站全部 alive。
-6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段，顺带填上 Phase 3 遗留的 `http_status` 空缺。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到、复检调度。
+6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到、复检调度。
 7. **Phase 4 剩余：条件变化的复检**：现在 77% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停）。
 8. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。

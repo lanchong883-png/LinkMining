@@ -21,6 +21,9 @@ const droppableEntryStatuses = new Set(["no_entry", "dead"]);
 const resourceStatuses = new Set(["initial", "active", "dropped"]);
 // 站点存活判定。transient 和 dead 必须分开：5xx/超时当死站会误杀正在维护的站点。
 const siteVerdicts = new Set(["alive", "parked", "blocked", "transient", "dead"]);
+// 提交状态。`no_reply` 和 `rejected` 必须分开：前者还能催，后者只能换站。
+// `removed` 是曾经收录又被删掉——它说明这个入口不能再用，和"还没提交"完全不同。
+const submissionStatuses = new Set(["submitted", "approved", "rejected", "no_reply", "removed"]);
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 async function digest(content: BufferSource) {
@@ -257,6 +260,77 @@ async function recordLinkChecks(env: Env, request: Request) {
   return response({ created: items.length });
 }
 
+async function recordSubmissions(env: Env, request: Request) {
+  const { body } = await json(request);
+  const items = body && (body as { items?: unknown }).items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > 200) throw new ApiError(400, "invalid_submissions");
+  const statements: Statement[] = [];
+  for (const raw of items) {
+    const item = raw as Record<string, unknown>;
+    const text = (key: string, limit = 2000) => (typeof item[key] === "string" && (item[key] as string).trim()
+      ? (item[key] as string).trim().slice(0, limit) : null);
+    const entryId = text("entry_id", 128);
+    const resourceId = text("resource_id", 64);
+    const entryUrl = text("entry_url");
+    if (!entryId || !resourceId || !entryUrl) throw new ApiError(400, "invalid_submissions");
+    if (typeof item.status !== "string" || !submissionStatuses.has(item.status)) {
+      throw new ApiError(400, "invalid_submissions");
+    }
+    // 一个入口一行，按 entry_id 覆盖。submitted_at 只在"重新进入 submitted"时刷新：
+    // 首次提交的时间是复检间隔的基准，后续改成 approved 不该把它推后。
+    // 反过来 removed/rejected 之后又提交，那是一次新的提交，日期必须重算。
+    statements.push(env.DB.prepare(
+      `INSERT INTO submissions
+        (id, entry_id, resource_id, entry_url, status, published_url, note, submitted_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), datetime('now'))
+       ON CONFLICT(entry_id) DO UPDATE SET
+         status=excluded.status,
+         resource_id=excluded.resource_id,
+         entry_url=excluded.entry_url,
+         published_url=COALESCE(excluded.published_url, submissions.published_url),
+         note=COALESCE(excluded.note, submissions.note),
+         submitted_at=CASE
+           WHEN excluded.status='submitted' AND submissions.status<>'submitted'
+             THEN COALESCE(excluded.submitted_at, datetime('now'))
+           ELSE submissions.submitted_at END,
+         updated_at=datetime('now')`,
+    ).bind(
+      crypto.randomUUID(),
+      entryId,
+      resourceId,
+      entryUrl,
+      item.status,
+      text("published_url"),
+      text("note", 500),
+      text("submitted_at", 40),
+    ));
+  }
+  await env.DB.batch(statements);
+  return response({ recorded: items.length });
+}
+
+async function submissions(env: Env, params: URLSearchParams) {
+  const conditions = ["1=1"];
+  const values: Scalar[] = [];
+  for (const [name, column] of [["status", "s.status"], ["resource_id", "s.resource_id"], ["entry_id", "s.entry_id"]]) {
+    const value = params.get(name);
+    if (value) { conditions.push(`${column} = ?`); values.push(value); }
+  }
+  const raw = Number(params.get("limit"));
+  const limit = Number.isFinite(raw) && raw > 0 ? Math.min(Math.trunc(raw), 2000) : 200;
+  // entry_id 有唯一约束，所以这张表的行数不会超过入口数（当前 621）。
+  // 不设游标分页：一次全取比翻页简单，且 2000 的上限已经高于任何可能行数。
+  const { results } = await env.DB.prepare(
+    `SELECT s.*, r.hostname, e.capability
+       FROM submissions s
+       LEFT JOIN resources r ON r.id = s.resource_id
+       LEFT JOIN resource_entries e ON e.id = s.entry_id
+      WHERE ${conditions.join(" AND ")}
+      ORDER BY s.submitted_at DESC, s.entry_id LIMIT ?`,
+  ).bind(...values, limit).all();
+  return response({ items: results, count: results.length });
+}
+
 async function analyzeResources(env: Env, request: Request) {
   const { body } = await json(request);
   const items = body && (body as { items?: unknown }).items;
@@ -285,14 +359,14 @@ async function analyzeResources(env: Env, request: Request) {
       item.id,
     ));
 
-    // 入口按 (resource, url, capability) 一行。重跑先清空该资源的旧入口，
-    // 否则站点改版后失效的入口会一直留着，看起来像还可用。
-    statements.push(
-      env.DB.prepare("DELETE FROM resource_entries WHERE resource_id=?").bind(item.id),
-    );
+    // 入口按 (resource, capability) 一行。重跑要清掉站点上已经不存在的入口，
+    // 但不能整表 DELETE 再重建：那会把 Phase 4 判出来的 cost / registration /
+    // fields_json / condition_evidence 一起清空（2026-11-30 实测 628 行只剩 4 行）。
+    // 改成先 upsert 本次发现的入口，再删掉不在本次结果里的旧入口。
     const entries = Array.isArray(item.entries) ? item.entries : [];
     // 取到局部变量：闭包里访问 item.id 会丢掉前面 typeof 的收窄，tsc 报 unknown。
     const resourceId: string = item.id;
+    const keep: string[] = [];
     entries.slice(0, 24).forEach((raw, index) => {
       const entry = raw as Record<string, unknown>;
       if (!entry || typeof entry.url !== "string" || typeof entry.capability !== "string") return;
@@ -300,13 +374,24 @@ async function analyzeResources(env: Env, request: Request) {
       if (!url) return;
       const capability: string = entry.capability;
       // id 用 resource + capability：一个资源的一种能力只留一条，换 URL 时替换而不是堆积。
+      const entryId = `${resourceId}:${capability}`.slice(0, 128);
+      keep.push(entryId);
       statements.push(env.DB.prepare(
-        `INSERT OR REPLACE INTO resource_entries
+        `INSERT INTO resource_entries
           (id, resource_id, entry_url, capability, method, score, evidence, is_primary,
            http_status, final_url, verified_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(id) DO UPDATE SET
+           entry_url=excluded.entry_url,
+           method=excluded.method,
+           score=excluded.score,
+           evidence=excluded.evidence,
+           is_primary=excluded.is_primary,
+           http_status=excluded.http_status,
+           final_url=excluded.final_url,
+           verified_at=excluded.verified_at`
       ).bind(
-        `${resourceId}:${capability}`.slice(0, 128),
+        entryId,
         resourceId,
         url,
         capability.slice(0, 32),
@@ -318,6 +403,11 @@ async function analyzeResources(env: Env, request: Request) {
         typeof entry.final_url === "string" ? entry.final_url.slice(0, 2000) : null,
       ));
     });
+    statements.push(keep.length
+      ? env.DB.prepare(
+        `DELETE FROM resource_entries WHERE resource_id=? AND id NOT IN (${keep.map(() => "?").join(",")})`,
+      ).bind(resourceId, ...keep)
+      : env.DB.prepare("DELETE FROM resource_entries WHERE resource_id=?").bind(resourceId));
   }
   await env.DB.batch(statements);
   return response({ updated: statements.length });
@@ -409,6 +499,8 @@ async function dispatch(request: Request, env: Env) {
   if (path.join("/") === "v1/entries" && method === "GET") return entries(env, url.searchParams);
   if (path.join("/") === "v1/entries/conditions" && method === "POST") return recordConditions(env, request);
   if (path.join("/") === "v1/link-checks" && method === "POST") return recordLinkChecks(env, request);
+  if (path.join("/") === "v1/submissions" && method === "POST") return recordSubmissions(env, request);
+  if (path.join("/") === "v1/submissions" && method === "GET") return submissions(env, url.searchParams);
   if (path.join("/") === "v1/resources/analysis" && method === "POST") return analyzeResources(env, request);
   if (path.join("/") === "v1/sites/checks" && method === "POST") return recordSiteChecks(env, request);
   if (path[0] === "v1" && path[1] === "runs") {

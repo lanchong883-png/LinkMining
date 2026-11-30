@@ -299,8 +299,9 @@ return best, best_score          # 其余候选直接丢弃
  "source_page": "https://amraandelma.com/", "method": "homepage"}
 ```
 
-还差两列：`http_status` 和 `final_url` 目前为空，因为 `downloads.Download` 不带状态码；
-`page_hash` 也没做，所以还判断不了"站点改版后入口有没有变"。这两项是 Phase 5 复检的前提。
+`http_status` 和 `final_url` 已接通写入路径并回填（574/628 条有值，其余 54 条是重抓失败）；
+205 条入口会被重定向，最典型的是 `weebly.com/signup` → `app.squareup.com/signup`。
+`page_hash` 还没做（列不存在），所以仍判断不了"站点改版后入口有没有变"。这是 Phase 5 复检的前提。
 
 ### 5.3 精度：为什么必须验证入口页
 
