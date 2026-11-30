@@ -1530,39 +1530,92 @@ class SiteFailureEscalationTest(unittest.TestCase):
     """
 
     def test_single_failure_stays_transient(self):
-        self.assertEqual(health.escalate("transient", 0), ("transient", 1))
+        self.assertEqual(health.escalate("transient", 0, reason="http_503"), ("transient", 1))
 
     def test_second_failure_stays_transient(self):
-        self.assertEqual(health.escalate("transient", 1), ("transient", 2))
+        self.assertEqual(health.escalate("transient", 1, reason="http_503"), ("transient", 2))
 
     def test_third_failure_becomes_dead(self):
-        self.assertEqual(health.escalate("transient", 2), ("dead", 3))
+        self.assertEqual(health.escalate("transient", 2, reason="http_503"), ("dead", 3))
 
     def test_same_day_recheck_does_not_accumulate(self):
         """相隔五分钟的两次抓取不是两份独立证据。
 
         否则 `check-sites --force` 连跑三轮就能把站判死——这是我自己会踩的操作。
         """
-        self.assertEqual(health.escalate("transient", 2, counted=False), ("transient", 2))
+        self.assertEqual(
+            health.escalate("transient", 2, counted=False, reason="http_503"), ("transient", 2))
 
     def test_alive_resets_the_counter(self):
-        self.assertEqual(health.escalate("alive", 2), ("alive", 0))
+        self.assertEqual(health.escalate("alive", 2, reason="http_200"), ("alive", 0))
 
     def test_blocked_resets_but_never_escalates(self):
         """blocked 是"我们被挡在门外"，没看到站点状态——算失败会把 Cloudflare 站点全判死。"""
-        self.assertEqual(health.escalate("blocked", 2), ("blocked", 0))
-        self.assertEqual(health.escalate("blocked", 2, counted=False), ("blocked", 0))
+        self.assertEqual(health.escalate("blocked", 2, reason="http_403"), ("blocked", 0))
+        self.assertEqual(
+            health.escalate("blocked", 2, counted=False, reason="http_403"), ("blocked", 0))
 
     def test_parked_and_dead_pass_through(self):
-        self.assertEqual(health.escalate("parked", 1), ("parked", 0))
-        self.assertEqual(health.escalate("dead", 0), ("dead", 0))
+        self.assertEqual(health.escalate("parked", 1, reason="parked_page"), ("parked", 0))
+        self.assertEqual(health.escalate("dead", 0, reason="http_404"), ("dead", 0))
 
     def test_threshold_is_configurable(self):
-        self.assertEqual(health.escalate("transient", 0, threshold=1), ("dead", 1))
+        self.assertEqual(health.escalate("transient", 0, threshold=1, reason="http_503"), ("dead", 1))
 
     def test_garbage_counter_does_not_crash(self):
-        self.assertEqual(health.escalate("transient", None), ("transient", 1))
-        self.assertEqual(health.escalate("transient", "x"), ("transient", 1))
+        self.assertEqual(health.escalate("transient", None, reason="http_503"), ("transient", 1))
+        self.assertEqual(health.escalate("transient", "x", reason="http_503"), ("transient", 1))
+
+
+class AnsweredFailureTest(unittest.TestCase):
+    """服务器应答过的 transient 不算"站点在变坏"的证据。
+
+    判断标准只有一条：**服务器有没有应答**。应答了（任何 4xx、重定向异常、
+    内容超限）说明站点活着，只是我们用不了。按"只要 transient 就累加"的口径，
+    库里的 402 支付墙 30 条、400 13 条、redirect_loop 13 条、asset_too_large 9 条
+    会在一周后被判成 dead——都是活站。
+    """
+
+    def test_transport_and_dns_count(self):
+        for reason in ("transport_failure", "download_transport_failure", "dns_failure"):
+            self.assertTrue(health.counts_as_failure(reason), reason)
+
+    def test_server_errors_count(self):
+        for reason in ("http_500", "http_502", "http_503", "http_520", "http_530",
+                       "download_http_500"):
+            self.assertTrue(health.counts_as_failure(reason), reason)
+
+    def test_answered_statuses_do_not_count(self):
+        for reason in ("download_http_402", "download_http_400", "http_404", "http_403",
+                       "download_http_421", "download_http_405", "download_http_451"):
+            self.assertFalse(health.counts_as_failure(reason), reason)
+
+    def test_our_own_limits_do_not_count(self):
+        """内容超限、编码不认识、重定向成环——是我们的上限或站点的配置，不是站点在坏。"""
+        for reason in ("asset_too_large", "unsupported_content_encoding", "invalid_url",
+                       "redirect_loop", "redirect_limit", "redirect_without_location"):
+            self.assertFalse(health.counts_as_failure(reason), reason)
+
+    def test_unknown_reason_does_not_count(self):
+        """没见过的原因不累加：宁可不判死，也不能凭一个认不出的错误码把活站杀掉。"""
+        for reason in ("", "ValueError", "http_", "http_abc"):
+            self.assertFalse(health.counts_as_failure(reason), reason)
+
+    def test_answered_failure_resets_the_streak(self):
+        """服务器答了 402，说明站活着——连续失败的证据链断了，计数归零。"""
+        self.assertEqual(
+            health.escalate("transient", 2, reason="download_http_402"), ("transient", 0))
+        self.assertEqual(
+            health.escalate("transient", 2, reason="asset_too_large"), ("transient", 0))
+
+    def test_real_failure_still_escalates(self):
+        self.assertEqual(health.escalate("transient", 2, reason="transport_failure"), ("dead", 3))
+
+    def test_same_day_recheck_keeps_the_streak(self):
+        """同一天重复检测既不累加也不清零——那天已经算过一次了。"""
+        self.assertEqual(
+            health.escalate("transient", 2, counted=False, reason="download_http_402"),
+            ("transient", 2))
 
 
 class SiteCheckWiringTest(unittest.TestCase):
@@ -1616,6 +1669,18 @@ class SiteCheckWiringTest(unittest.TestCase):
         summary, sent = self.run_check(self.row(), "alive", reason="url_404_site_alive")
         self.assertEqual(summary["url_gone"], 1)
         self.assertEqual(summary["alive"], 1)
+
+    def test_answered_failure_is_not_counted(self):
+        """402 支付墙：站点应答了，计数清零、不升级，并在汇总里单独计数。
+
+        接线漏了的话 `counts_as_failure` 只是躺着的一个函数——库里 65 条活站照旧
+        被判死，而且日志上看不出来。
+        """
+        summary, sent = self.run_check(self.row(), "transient", reason="download_http_402")
+        self.assertEqual(sent[0]["verdict"], "transient")
+        self.assertEqual(sent[0]["site_failures"], 0)
+        self.assertEqual(summary["not_counted"], 1)
+        self.assertEqual(summary["escalated"], 0)
 
 
 class EntryConditionsTest(unittest.TestCase):

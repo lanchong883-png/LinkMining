@@ -675,7 +675,7 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             return row, health.SiteCheck("transient", type(error).__name__)
 
     summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
-               "dead": 0, "escalated": 0, "url_gone": 0}
+               "dead": 0, "escalated": 0, "url_gone": 0, "not_counted": 0}
     checked_at = datetime.now(UTC).isoformat(timespec="seconds")
     batch = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -685,8 +685,12 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             # 同一天内重复检测不算新证据：两次相隔五分钟的抓取不是两次失败。
             counted = (row.get("site_checked_at") or "")[:10] != today
             effective, failures = health.escalate(
-                result.verdict, row.get("site_failures"), counted=counted)
+                result.verdict, row.get("site_failures"), counted=counted, reason=result.reason)
             summary[effective] = summary.get(effective, 0) + 1
+            # 服务器应答过的 transient（402/400/内容超限/重定向异常）不算失败证据，
+            # 单独计数——不然"为什么这个站没被判死"看不出来。
+            if result.verdict == "transient" and not health.counts_as_failure(result.reason):
+                summary["not_counted"] = summary.get("not_counted", 0) + 1
             # 深路径 404 回探根路径后判活的，单独计数——否则"救回多少"看不出来。
             if result.reason.startswith("url_"):
                 summary["url_gone"] += 1

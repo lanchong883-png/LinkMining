@@ -168,10 +168,11 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 3. ~~多入口独立存储与证据链~~ **已做（2026-11-30）**：迁移 `0005_multi_entry.sql`，
    `discover_entries` 保留全部候选，`--retry-found` 回填 457 个资源、621 条入口（后续涨到 628）、100% 带锚文本证据。
 4. ~~Phase 2 网站清洗~~ **部分完成（2026-11-30）**：五类判定 + 复检间隔 + `site_checks` 表已落地，
-   全量 13915 条实测（alive 11764）；467 个有入口的站全部 alive。
+   全量 13915 条实测（alive 11764）；464 个有入口的站里 463 个 alive，没有死站。
    ~~连续失败计数转 `dead`~~ **已做（2026-11-30）**：`resources.site_failures`（迁移 0010）+ `health.escalate()`，
    连续 3 次 `transient` 降为 `dead`；同一天重复检测不累加（否则 `--force` 连跑三轮就能判死）；
-   `blocked` 打断计数但不下结论。
+   `blocked` 打断计数但不下结论。**服务器应答过的 `transient` 也不算失败**——402 支付墙 30 条、400 13 条、
+   `asset_too_large` 9 条、`redirect_loop` 13 条等共 100 条是活站，按老口径一周后会被误判成 `dead`。
    ~~可重复的有效性评估集~~ **已做（2026-11-30）**：`sample-sites`（分层抽样，sha256 排序可复算）+
    `evaluate-sites`（混淆矩阵 + 每类 P/R）。第一次标注 20 条就查出**`dead` 里 352 条（42%）是深路径 404**
    ——`unctad.org` 的老内页没了、站点好好的，原来直接判死。已改成回探根路径再下结论，202/203/204 判 alive。

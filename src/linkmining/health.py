@@ -121,7 +121,30 @@ def _counter(value):
         return 0
 
 
-def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True):
+# 哪些失败算"站点在变坏"的证据。判断标准只有一个：**服务器有没有应答**。
+#
+# 应答了（任何 4xx、重定向异常、内容超限、编码不认识）说明站点活着，只是我们用不了
+# ——402 支付墙、400 拒绝这个请求、`asset_too_large` 是我们的上限、`redirect_loop`
+# 是站点配置错。这些是稳定状态，不会因为再等三天就消失，累加下去只会把活站判死。
+# 没应答（连接超时/重置、DNS 解析失败）和 5xx/52x 才是真的在坏。
+#
+# 实测（2026-11-30 库内 577 条 transient 按每站最近一次结论统计）：477 条是真失败
+# （transport_failure 374、5xx 与 52x 合计 110 上下），另外 **100 条**是服务器应答过
+# 的——402 支付墙 30、202 无正文 16、400 13、redirect_loop 13、asset_too_large 9，
+# 再加 421/405/444/204/103/451/464/423/406、编码不认识、URL 不合法各一两条。
+# 按"只要 transient 就累加"的口径，这 100 条活站会在一周后被判成 dead。
+def counts_as_failure(reason):
+    """这次 `transient` 该不该累加连续失败计数。"""
+    code = (reason or "").removeprefix("download_")
+    if code.startswith("http_"):
+        try:
+            return int(code[5:]) >= 500
+        except ValueError:
+            return False
+    return code in {"transport_failure", "dns_failure"}
+
+
+def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, reason):
     """把连续失败的 `transient` 升级成 `dead`，返回 (有效结论, 新计数)。
 
     单次 5xx 或超时不能判死——站点在维护、网络在抖，都可能。但同一个站跨三个
@@ -132,13 +155,22 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True):
     `blocked` 是我们被反爬挡在门外（库里 953 条），没看到站点状态，不能算失败
     也不能算成功——它打断连续计数，但不下结论。`parked` 是确定的停放结论。
 
+    同样是 `transient`，服务器应答过的那部分（402、400、`asset_too_large`、
+    `redirect_loop`）也打断计数并清零，理由见 `counts_as_failure`。
+
     `counted=False` 用于同一天内的重复检测：两次相隔五分钟的抓取不是两份独立
     证据，把它们算成两次失败，`--force` 连跑两轮就能把站判死。
+
+    `reason` 是必传的关键字参数，不给默认值：两种默认都会静默出错——默认"算失败"
+    会让 402 支付墙一周后变成 `dead`，默认"不算"会让升级机制整个失效，而两者都
+    不会报错。调用点只有一个（`check_sites`），没必要为省一个参数留这个坑。
     """
     if verdict == "transient":
         count = _counter(failures)
         if not counted:
             return "transient", count
+        if not counts_as_failure(reason):
+            return "transient", 0
         count += 1
         return ("dead" if count >= threshold else "transient"), count
     return verdict, 0
