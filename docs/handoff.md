@@ -41,12 +41,12 @@
 ### 自动化测试
 
 ```bash
-python -m unittest discover -s tests -v                 # 88 项离线
+python -m unittest discover -s tests -v                 # 98 项离线
 LINKMINING_TEST_URL=http://127.0.0.1:8788 \
-  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 93 项
+  LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 103 项
 ```
 
-93 项全通过（88 离线 + 5 集成），其中 5 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认、存活结论只认五类。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），`MultiEntryTest` 5 项覆盖多入口保留、`discover` 签名不变、证据字段、主入口与 `submission_url` 一致、同 URL 多能力，`SiteHealthTest` 9 项覆盖停放页宽严、挑战页优先、占位页、账号停用、复检间隔与状态码解析，`EntryConditionsTest` 8 项覆盖免费/付费/注册/互链判定与 `$1` 噪声回归，抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+103 项全通过（98 离线 + 5 集成），其中 5 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认、存活结论只认五类。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），`MultiEntryTest` 5 项覆盖多入口保留、`discover` 签名不变、证据字段、主入口与 `submission_url` 一致、同 URL 多能力，`SiteHealthTest` 9 项覆盖停放页宽严、挑战页优先、占位页、账号停用、复检间隔与状态码解析，`EntryConditionsTest` 18 项覆盖免费/付费/注册/互链判定、`$1` 噪声、站名与表单选项误判、`suspended` 与 `paid_option`，抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
 
 **集成测试必须用隔离实例**，否则测试数据会写进本地开发库（本轮核验时发现库里混入了 `example` 查询产生的假资源，已清理）：
 
@@ -166,8 +166,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    连续失败计数转 `dead`、可重复的有效性评估集。
 5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
    alive 11535、blocked 953、dead 832、transient 578、parked 17。467 个有入口的站全部 alive。
-6. **Phase 4 剩余：条件变化的复检 + 多语言站点**：现在 79% 的入口落在 `unknown`，主因是只认英文短语；
-   中文、日文站的费用说明全部漏判。补多语言规则能把 unknown 压下来，但要先看真实样本再动。
+6. **Phase 4 剩余：条件变化的复检**：现在 77% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停）。
 7. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。
 8. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，

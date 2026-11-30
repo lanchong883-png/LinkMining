@@ -35,7 +35,7 @@ Phase 3 只回答"入口在哪"。知道 URL 不等于能提交——一个 `/su
 
 `is_actionable` 的设计也据此：只排除 `paid` 和「要求互链」，`unknown` 仍然可执行，只是排序靠后。
 
-## 4. 三条防线
+## 4. 六条防线
 
 ### 价格必须和提交语义相邻
 
@@ -54,21 +54,48 @@ paid submission
 
 ### 页脚价格不算提交费用
 
-免费目录常把 `Premium plan starts at $99/mo` 放在页脚。免费信号（`free submission`、`no fee`、`free of charge`）优先于付费信号，所以这类页面判 `free` 而不是 `paid`。
+免费目录常把 `Premium plan starts at $99/mo` 放在页脚。免费信号（`free submission`、`listing is free`）优先于付费信号，所以这类页面判 `free` 而不是 `paid`。
 
 ### `not free` 优先于 `free`
 
 顺序反了，所有写「This is not free — see pricing」的收费站都会被判成免费。
 
+### 泛化的免费说法必须和提交语义相邻，且来自正文
+
+`no charge`、`100% free`、`completely free` 单独出现不能算。实测 10 条这类命中**只有 4 条是提交费**，其余全是宣传语或表单选项：
+
+| 站点 | 命中上下文 | 实际含义 |
+| --- | --- | --- |
+| `wix.com/start/blog` | It's completely free to start a blog | 产品宣传 |
+| `freedesignresources.net/submit/` | License **100% Free** | 表单里的许可证选项 |
+| `iq69.com/register` | Register Now It's 100% FREE | 注册免费，不是提交免费 |
+| `marinespecies.org/contribute.php` | content is open-access at no charge | 内容开放获取 |
+| `loganix.com/guest-post-service/` | replace the link at no cost | 售后承诺 |
+| `hackerx.org/sign-up/` | 7-day free trial — no charge | 试用期 |
+
+所以弱信号要过两道关：左右 60 字符内必须有提交语义词（submit / publish / listing / suggest 等），**并且**这句话得来自正文而不是表单控件——表单里的文字描述的是「被提交的东西」，不是提交费用。
+
+### 免费档和付费档同时存在时记 `paid_option`
+
+目录站最常见的形态是「免费档 + 付费档」：`free and paid submissions`、`Free listings go live once approved. Paid plans publish right after payment.`
+
+判 `free` 会让人以为全免费，判 `paid` 会让人直接放弃，两种都是错的。这类记 `cost=free` 并在证据里标 `paid_option`，清单里单独一列提示「有付费档」。
+
+**不能只认 `freemium` 这个词**：提交表单里的产品定价下拉框就有 `Free / Freemium / Free trial / Paid` 四个选项，那是被提交产品的属性。`insidr.ai` 因此被误判过。
+
+### 免费但当前暂停 → unknown
+
+`suspended free listings`、`no longer accepting submissions` —— 免费档存在但当前关着，等于现在做不了。判 `free` 会让人白跑一趟。
+
 ## 5. 实测
 
-**621 条入口全部判定**（10 并发，约 12 分钟）：
+**621 条入口全部判定**，两轮：首轮 10 并发约 12 分钟；规则收紧后用 `--retry-cost unknown` 和 `--retry-cost free` 重判存量。
 
 | cost | 条数 | 占比 |
 | --- | --- | --- |
-| unknown | 493 | 79.4% |
-| free | 70 | 11.3% |
-| paid | 53 | 8.5% |
+| unknown | 479 | 77.1% |
+| free | 83 | 13.4% |
+| paid | 54 | 8.7% |
 | 抓取失败 | 5 | 0.8% |
 
 | registration | 条数 |
@@ -83,12 +110,24 @@ paid submission
 | required | 27 |
 | none | 1 |
 
-**可直接执行（免费且不要求互链）63 条**，付费 53 条，要求互链 27 条。
+- **可直接执行（免费且不要求互链）78 条**，比收紧前的 63 条多 15 条
+- 免费档里 **19 条同时有付费档**（`paid_option`），6 条免费档当前暂停（`suspended`）
+- 免费入口的能力分布：`directory` 42、`product` 35、`article` 5、`forum` 1
+
+### 重判的效果
+
+规则收紧后重跑 97 条 `free`：83 条维持、13 条退回 `unknown`、1 条改判 `paid`。退回的 13 条里有 6 条是上面表格里点名的宣传语误判——`wix.com`、`freedesignresources.net`、`iq69.com`、`marinespecies.org`、`loganix.com`、`hackerx.org`。
+
+同时新捞回 27 条真免费：`aitoolsmarketer.com` 的 `Submitting costs nothing`、`golangprojects.com` 的 `Posting a job is FREE`、`aidirectory.website` 的 `Free listings go live once approved`。
 
 ## 6. 局限
 
-- **unknown 太多（79%）**：只认英文短语，中文、日文、德文站的费用说明全部漏判。`17nas.com` 这类中文目录站必然落到 unknown。
+- **unknown 仍占 77%**：抽样 80 条 unknown 分桶后看清了原因，**不是语言问题**——非英文站只占 2%，多语言规则的天花板就在那里（加了中文/日文/法文/德文词后实测命中 2 条，全是误判：命中的是页面里介绍别人的法语文案）。
+  - 49% 的页面含 `free` 字样，但绝大多数是 `Free Account`、`Free Plan`、`Free Trial`
+  - 25% 的页面完全没有费用信号——大多数入口页根本不写费用
+  - 16% 是抓取失败，重抓能回收
 - **付费判定的召回靠关键词**：`$15 per submission` 能命中，但「提交费用见下方表格」这种要人工看。
+- **价格在 fee 前面的写法抓不到**：`$1,000 administrative fee`（`allbusiness.com`）这种顺序漏判。试过加「价格 + fee」规则，实测 3 条命中 2 条是假（`$10` 数据导出费、`$100` 会员费），精度不够，放弃。
 - **注册判定只看页面文本**：表单是否真的要求登录才能提交，得实际访问才知道。
 - **字段归一有上限**：只认 6 类标准字段，`submit_type`、`plan` 这类业务字段不归类。
-- **互链判定偏保守**：只认明确的 `reciprocal link` 表述，含蓄的「建议互加链接」会漏。
+- **互链判定偏保守**：只认明确的 `reciprocal link` 表述，`backlink badge` 这种软要求不算（算了会把可用入口误排除）。

@@ -31,14 +31,62 @@ PAID_SIGNALS = re.compile(
     re.I,
 )
 
-# 免费信号。"free" 单独出现不算——"free trial"、"free account" 和免费提交是两回事。
+# 免费提交。必须是"提交这件事免费"的明确表述，不能只是页面里有 free。
+# 实测 150 条 unknown 入口：49% 的页面含 free 字样，但绝大多数是 "Free Account"、
+# "Free Plan"、"Free Fonts"、"Free Trial" 这类与提交费无关的内容，一律不算。
 FREE_SIGNALS = re.compile(
-    r"\bfree (submission|listing|post|entry|placement)\b"
-    r"|\bsubmit (it )?for free\b"
-    r"|\bno (charge|fee|cost)\b"
-    r"|\b100% free\b"
-    r"|\bcompletely free\b"
-    r"|\bfree of charge\b",
+    r"\bfree (submission|listing|post|entry|placement)s?\b"
+    # "Listing is free" / "Submitting is completely free"
+    r"|\b(submitting|submission|listing|entry|posting)\b[^.]{0,20}?"
+    r"\b(is|are|remains)\s+(completely\s+|totally\s+|100%\s+|absolutely\s+)?free\b"
+    # "Submitting costs nothing"
+    r"|\b(submitting|submission|listing|entry)\b[^.]{0,20}?\bcosts? (you )?(nothing|zero)\b"
+    # "submit your site for free" / "list your tool for free"
+    r"|\b(submit|list|add|post)\b[^.]{0,30}?\bfor free\b"
+    # "Submit yours, it's free" —— 必须有提交动词在前，否则 "it's free" 会命中下载页
+    r"|\b(submit|list|add|post|contribute)\b[^.]{0,60}?\bit'?s free\b",
+    re.I,
+)
+
+# 泛化的免费说法：单独出现不能算。"no charge"、"100% free"、"completely free"
+# 在真实页面上命中的是宣传语——"It's completely free to start a blog"（wix）、
+# "content is open-access at no charge"（marinespecies）、表单里的 License 选项
+# "100% Free"（freedesignresources）。实测 10 条这类命中只有 4 条是提交费。
+# 只有和提交语义相邻时才采信，见 _near_submission。
+WEAK_FREE = re.compile(
+    r"\bno (charge|fee|cost)\b"
+    r"|\b100% free\b|\bcompletely free\b|\btotally free\b|\bfree of charge\b",
+    re.I,
+)
+
+# 提交语义词。弱信号只在它附近才算数。
+SUBMIT_WORDS = re.compile(
+    r"\b(submit|submitting|submission|publish|publishing|listing|list your|add your|"
+    r"post your|posting|suggest|suggesting)\b",
+    re.I,
+)
+
+# 免费档和付费档同时存在——目录站最常见的形态。
+# "free and paid submissions"、"Free listings ... Paid plans publish right after payment"。
+# 判 free 会让人以为全免费，判 paid 会让人直接放弃，两种都是错的。
+# 这类记 cost=free 并在证据里标 paid_option，因为免费档确实可用。
+# 注意不能只认 `freemium` 这个词：提交表单里的产品定价下拉框就有
+# "Free / Freemium / Free trial / Paid" 四个选项，那是被提交产品的属性。
+PAID_OPTION = re.compile(
+    r"\bfree (and|or) paid (submission|listing|post|entry|option|plan|tier)s?\b"
+    r"|\b(paid|premium) (and|or) free (submission|listing|plan|tier)s?\b"
+    r"|\bfree (submission|listing|tier|option)s?\b[^.]{0,80}?\b(paid|premium) (plan|listing|submission|tier)s?\b"
+    r"|\bfree with\b[^.]{0,50}?\b(or|but)\b[^.]{0,20}?\bpay\b",
+    re.I,
+)
+
+# "免费但当前关着"：suspended free listings、no longer accepting submissions。
+# 判 free 会让人白跑一趟，标 unknown 才诚实。
+SUSPENDED = re.compile(
+    r"\b(suspend|suspended|paused|halted|not accepting|no longer accepting|temporarily closed)\b"
+    r"[^.]{0,40}?\b(submission|submissions|listing|listings|entries|applications)\b"
+    r"|\b(submission|submissions|listing|listings|entries)\b[^.]{0,40}?"
+    r"\b(suspended|paused|temporarily closed)\b",
     re.I,
 )
 
@@ -106,6 +154,25 @@ def _text(soup, limit=30_000):
     return soup.get_text(" ", strip=True)[:limit]
 
 
+def _text_without_forms(soup, limit=30_000):
+    """去掉表单控件的正文。
+
+    表单里的文字描述的是"被提交的东西"——License 选项写 "100% Free"、
+    定价下拉框写 "Free / Freemium / Paid"，都不是提交费用。
+    """
+    clone = BeautifulSoup(str(soup), "html.parser")
+    for form in clone.find_all("form"):
+        form.decompose()
+    return clone.get_text(" ", strip=True)[:limit]
+
+
+def _near_submission(text, match, window=60):
+    """弱免费信号是否和提交语义相邻。左右各看 window 个字符。"""
+    left = text[max(0, match.start() - window):match.start()]
+    right = text[match.end():match.end() + window]
+    return bool(SUBMIT_WORDS.search(left) or SUBMIT_WORDS.search(right))
+
+
 def _price_hint(text):
     match = re.search(r"[$£€]\s?\d[\d,]*(?:\.\d{2})?", text)
     if not match:
@@ -155,13 +222,41 @@ def read_conditions(html, url=""):
     conditions = Conditions(fields=fields, has_form=has_form)
     evidence = {"text_chars": len(text), "form_fields": fields}
 
-    # 费用：先看否定，再看免费，最后看付费。顺序错了 "not free" 会被判成 free。
+    # 强信号直接采信；弱信号（"no charge"、"100% free"）要求两点：
+    # 和提交语义相邻，且来自正文而不是表单控件。
+    free_match = FREE_SIGNALS.search(haystack)
+    if not free_match:
+        weak = WEAK_FREE.search(haystack)
+        if weak and _near_submission(haystack, weak):
+            page_only = _text_without_forms(soup)
+            weak = WEAK_FREE.search(page_only)
+            if weak and _near_submission(page_only, weak):
+                free_match = weak
+
+    # 费用：先看否定，再看暂停，再看免费，最后看付费。顺序错了 "not free" 会被判成 free。
     if NOT_FREE.search(haystack):
         conditions.cost = "paid"
         evidence["cost_match"] = NOT_FREE.search(haystack).group(0)[:60]
-    elif FREE_SIGNALS.search(haystack):
+    elif SUSPENDED.search(haystack):
+        # 免费档存在但当前关着，等于现在做不了。标 unknown 而不是 free。
+        conditions.cost = "unknown"
+        evidence["cost_match"] = SUSPENDED.search(haystack).group(0)[:60]
+        evidence["suspended"] = True
+    elif free_match:
         conditions.cost = "free"
-        evidence["cost_match"] = FREE_SIGNALS.search(haystack).group(0)[:60]
+        evidence["cost_match"] = free_match.group(0)[:60]
+        # 免费档存在，但页面上还有付费档的说明——记下来，清单里要能看到。
+        if PAID_OPTION.search(haystack) or PAID_SIGNALS.search(haystack):
+            evidence["paid_option"] = True
+            option = PAID_OPTION.search(haystack) or PAID_SIGNALS.search(haystack)
+            evidence["paid_option_match"] = option.group(0)[:60]
+    elif PAID_OPTION.search(haystack):
+        # 只有"免费和付费都有"的说法，没有明确的免费提交短语。
+        # 免费档确实存在（"free and paid submissions"），判 paid 会让人直接放弃。
+        conditions.cost = "free"
+        evidence["cost_match"] = PAID_OPTION.search(haystack).group(0)[:60]
+        evidence["paid_option"] = True
+        evidence["paid_option_match"] = PAID_OPTION.search(haystack).group(0)[:60]
     elif PAID_SIGNALS.search(haystack) and submission_context:
         # 有价格 + 有提交上下文才判付费。否则页脚的 "$99/mo" 会把免费目录判成付费。
         conditions.cost = "paid"

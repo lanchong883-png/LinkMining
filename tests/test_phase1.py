@@ -1348,6 +1348,106 @@ class EntryConditionsTest(unittest.TestCase):
         self.assertEqual(c.cost, "paid")
         self.assertEqual(c.price_hint, "$15")
 
+    def test_listing_is_free_phrasing(self):
+        """实测里最常见的三种免费表述，旧规则全部漏判。"""
+        for sentence in ("Listing is free.",
+                         "Submitting costs nothing.",
+                         "Submit yours, it's free."):
+            with self.subTest(sentence=sentence):
+                html = f"""<html><body><h1>Submit</h1>
+                <p>{sentence}</p><form><input name="url"></form></body></html>"""
+                self.assertEqual(self.read(html).cost, "free")
+
+    def test_free_and_paid_tiers_mark_paid_option(self):
+        """目录站的常态：免费档和付费档都有。判 paid 会让人直接放弃。"""
+        html = """
+        <html><body><h1>Submit</h1>
+        <p>What's the difference between free and paid submissions?</p>
+        <form><input name="url"></form></body></html>"""
+        c = self.read(html)
+        self.assertEqual(c.cost, "free")
+        self.assertTrue(c.evidence.get("paid_option"))
+        self.assertTrue(conditions.is_actionable(c))
+
+    def test_site_name_free_does_not_count(self):
+        """站名里的 Free（"Free Fonts Download"）和免费提交无关。"""
+        html = """
+        <html><head><title>Befonts - Free Fonts Download</title></head><body>
+        <h1>Submission &amp; Font Approval Policy</h1>
+        <p>Read the policy before submitting a font.</p>
+        <form><input name="name"><input name="url"></form></body></html>"""
+        self.assertEqual(self.read(html).cost, "unknown")
+
+    def test_product_free_plan_field_does_not_count(self):
+        """表单里问"你的产品有没有免费套餐"，不是在说提交免费。"""
+        html = """
+        <html><body><h1>Submit your AI tool</h1>
+        <form><input name="app_name"><input name="url">
+        <select name="has_free_plan"><option>Yes</option></select>
+        <input name="free_trial"><span>Starting Price (USD/month)</span></form>
+        </body></html>"""
+        self.assertEqual(self.read(html).cost, "unknown")
+
+    def test_pricing_dropdown_freemium_is_not_submission_cost(self):
+        """提交表单里的产品定价下拉框有 "Free / Freemium / Paid"，那是产品属性。
+
+        第一版把 `freemium` 当免费档信号，insidr.ai 因此被误判成 free。
+        """
+        html = """
+        <html><body><h1>Submit a tool</h1>
+        <form><input name="url">
+        <select name="pricing"><option>Free</option><option>Freemium</option>
+        <option>Free trial</option><option>Paid</option></select></form>
+        </body></html>"""
+        self.assertEqual(self.read(html).cost, "unknown")
+
+    def test_conversion_fee_is_not_submission_cost(self):
+        """"We do not charge ... for currency conversion" 是汇率说明，不是提交免费。"""
+        html = """
+        <html><body><h1>Submit your tool</h1>
+        <p>We will bear the currency conversion fee. We do not charge our customers
+        any additional fees for conversion.</p>
+        <form><input name="url"></form></body></html>"""
+        self.assertEqual(self.read(html).cost, "unknown")
+
+    def test_suspended_free_listing_is_not_free(self):
+        """"suspended free listings" —— 免费档当前关着，判 free 会让人白跑。"""
+        html = """
+        <html><body><h1>Submit your startup</h1>
+        <p>Getting featured is free but we have currently suspended free listings.</p>
+        <form><input name="url"></form></body></html>"""
+        c = self.read(html)
+        self.assertEqual(c.cost, "unknown")
+        self.assertTrue(c.evidence.get("suspended"))
+
+    def test_tagline_completely_free_is_not_submission_cost(self):
+        """wix 的 "It's completely free to start a blog" 是产品宣传，不是提交免费。
+
+        泛化短语（no charge / 100% free / completely free）必须和提交语义相邻。
+        """
+        html = """
+        <html><body><h1>Start a blog</h1>
+        <p>Is it free to start a blog? It's completely free to start a blog with us.</p>
+        </body></html>"""
+        self.assertEqual(self.read(html).cost, "unknown")
+
+    def test_license_option_free_is_not_submission_cost(self):
+        """表单里的 License 选项 "100% Free" 是被提交资源的属性。"""
+        html = """
+        <html><body><h1>Submit a resource</h1>
+        <form><input name="url"><span>License 100% Free</span>
+        <select name="license"><option>Free</option></select></form></body></html>"""
+        self.assertEqual(self.read(html).cost, "unknown")
+
+    def test_weak_free_next_to_publish_counts(self):
+        """"There is no cost to ... publish articles" —— 弱信号但紧挨提交语义，算免费。"""
+        html = """
+        <html><body><h1>Write for us</h1>
+        <p>Is it free to publish? Yes. There is no cost to create an account or
+        publish articles on our network.</p>
+        <form><input name="title"><textarea name="body"></textarea></form></body></html>"""
+        self.assertEqual(self.read(html).cost, "free")
+
 
 if __name__ == "__main__":
     unittest.main()

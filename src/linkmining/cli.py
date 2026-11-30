@@ -706,17 +706,18 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
 
 
 def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, delay=1.0,
-                     capability=None):
+                     capability=None, retry_cost=None):
     """读入口页，判定要不要钱、要不要注册、要不要互链。
 
     跳过已判定为死站/停放的入口——站点都没了，判断提交条件没有意义。
     `unknown` 是正常结果：只有明确短语才下结论，猜错会让人白跑一次提交。
+    `retry_cost` 重跑指定结论的入口（unknown/free/paid），用于规则改动后重判存量。
     """
     set_request_delay(delay)
     queue = []
     after = None
     while len(queue) < limit:
-        params = {"conditioned": "false"}
+        params = {"cost": retry_cost} if retry_cost else {"conditioned": "false"}
         if capability:
             params["capability"] = capability
         if after:
@@ -811,6 +812,8 @@ def parser():
     conditioning.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
     conditioning.add_argument("--capability", help="只判定指定能力的入口（article/product/directory 等）")
     conditioning.add_argument("--dry-run", action="store_true", help="只判定不写回")
+    conditioning.add_argument("--retry-cost", choices=["unknown", "free", "paid"],
+                              help="重跑指定结论的入口（规则改动后重判存量）")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -889,7 +892,7 @@ def main():
             elif args.command == "check-conditions":
                 response = check_conditions(
                     worker, args.limit, args.workers, args.timeout,
-                    args.dry_run, args.delay, args.capability,
+                    args.dry_run, args.delay, args.capability, args.retry_cost,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")
