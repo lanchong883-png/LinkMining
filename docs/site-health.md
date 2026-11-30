@@ -5,7 +5,7 @@
 | 实现日期 | 2026-11-30 |
 | 代码 | `src/linkmining/health.py`、`check-sites` 命令、迁移 `0006_site_health.sql` |
 | 数据表 | `site_checks`（按天留历史）+ `resources.site_verdict`（最近一次结论） |
-| 实测 | 847 条站点：alive 788、blocked 23、dead 20、transient 15、parked 1 |
+| 实测 | 全量 13915 条：alive 11535、blocked 953、dead 832、transient 578、parked 17 |
 
 ## 1. 为什么入口分析替代不了它
 
@@ -87,32 +87,34 @@ RECHECK_DAYS = {"dead": 90, "parked": 90, "blocked": 14, "transient": 3, "alive"
 
 ## 6. 实测
 
-**随机 300 条**（`check-sites --limit 300`，12 并发，0.5s 间隔）：
+**全量 13915 条**（`check-sites --limit 14000`，14 并发，0.4s 间隔，约 2 小时）：
 
 | verdict | 条数 | 占比 |
 | --- | --- | --- |
-| alive | 256 | 85.3% |
-| blocked | 18 | 6.0% |
-| dead | 16 | 5.3% |
-| transient | 9 | 3.0% |
-| parked | 1 | 0.3% |
+| alive | 11535 | 82.9% |
+| blocked | 953 | 6.8% |
+| dead | 832 | 6.0% |
+| transient | 578 | 4.2% |
+| parked | 17 | 0.1% |
 
-**467 个有入口的站**（`--entry-status found --force`）：
+`site_verdict` 现在 13915 条全部有值，没有一条是未知状态。
 
-| verdict | 条数 | 占比 |
-| --- | --- | --- |
-| alive | 466 | 99.8% |
-| transient | 1 | 0.2% |
+**先跑的两批抽样**（随机 400 + 全部 467 个有入口的站）作为对照：
+
+| 批次 | alive | blocked | dead | transient | parked |
+| --- | --- | --- | --- | --- | --- |
+| 随机 300 | 256 (85.3%) | 18 (6.0%) | 16 (5.3%) | 9 (3.0%) | 1 (0.3%) |
+| 有入口的 467 | 466 (99.8%) | 0 | 0 | 1 (0.2%) | 0 |
 
 **467 条入口全部指向活着的站点，没有一条是死站。** 这反过来说明入口分析的判定是可靠的：能判 `found` 的站，基本都是真在运营的站。
 
-两批合起来去重后是 847 个资源（有 20 个站两批都测过）：alive 788、blocked 23、dead 20、transient 15、parked 1。
+全量的 alive 比例（82.9%）比抽样（85.3%）低 2.4 个百分点，差距主要落在 `blocked`（6.0% → 6.8%）和 `transient`（3.0% → 4.2%）上——抽样的前 300 条按 `site_checked_at` 排序，恰好赶上库里较新的资源，长尾里的老站更容易失效。
 
 `dead` 的构成（抽查 20 条）：DNS 解析失败 10 条（`affiliate.itunes.apple.com`、`forums.adobe.com`、`cs.usfca.edu` 这类子域确实没了）、HTTP 404 9 条（`nodejs.dev` 已迁到 `nodejs.org`）、HTTP 410 1 条（`topcoder.com`）。
 
 `transient` 的构成：`download_transport_failure` 7 条、HTTP 500/504 3 条、`redirect_loop` 1 条、HTTP 421/423 各 1 条。
 
-`parked` 只命中 1 条（`zmok.io`，`Index of /` 目录列表页）。**停放页在库里本来就少**——这些资源是从搜索结果采来的，搜索引擎不会把停放页排到前面。
+`parked` 只命中 17 条（占 0.1%）。**停放页在库里本来就少**——这些资源是从搜索结果采来的，搜索引擎不会把停放页排到前面。
 
 ## 7. 已知局限
 

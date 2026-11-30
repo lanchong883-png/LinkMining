@@ -64,9 +64,9 @@
 | Phase 5 · 链接验证 | 有来源页和已发布链接可观察，具备稳定入口身份 | 针对同页多链和 rel 多值样本验证属性、跳转及复检，索引信号可单查。 |
 | Phase 6 · 评分和持续运营 | 可用的前序验证记录及质量基线 | 自动重评分、失效降级、历史对比与筛选可用。最终库达到基于实测设定的精度门槛。 |
 
-- [~] **Phase 2** 站点存活与性质检测已落地（R2-01）：DNS / HTTP / 内容三层判定，五类结论 `alive`/`parked`/`blocked`/`transient`/`dead`，`check-sites` 批量命令、迁移 0006、`site_checks` 按天留历史 + `resources.site_verdict` 投影，复检间隔按结论分级（3/14/30/90 天）。实测 847 条：alive 788、blocked 23、dead 20、transient 15、parked 1；**467 个有入口的站全部活着**（见 [site-health.md](site-health.md)）。**未完成**：垃圾页识别（关键词堆砌、隐藏链接）、连续失败计数转 `dead`（R2-02）、可重复的有效性评估集。
+- [~] **Phase 2** 站点存活与性质检测已落地（R2-01）：DNS / HTTP / 内容三层判定，五类结论 `alive`/`parked`/`blocked`/`transient`/`dead`，`check-sites` 批量命令、迁移 0006、`site_checks` 按天留历史 + `resources.site_verdict` 投影，复检间隔按结论分级（3/14/30/90 天）。**全量 13915 条已跑完**：alive 11535（82.9%）、blocked 953、dead 832、transient 578、parked 17；**467 个有入口的站全部活着**（见 [site-health.md](site-health.md)）。**未完成**：垃圾页识别（关键词堆砌、隐藏链接）、连续失败计数转 `dead`（R2-02）、可重复的有效性评估集。
 - [~] **Phase 3** 入口识别已落地：8 类站点性质、9 种能力、七态结论、入口页验证、`analyze-entries` 批量命令、迁移 0003/0004/0005（见 [entry-discovery.md](entry-discovery.md)）。**多入口已可独立存储**：`resource_entries` 按 (资源, URL, 能力) 存行，`discover_entries` 保留全部候选，621 行入口 100% 带锚文本证据，`submission_url` 降级为主入口投影。**未完成**：按类型的 Precision/Recall 评估样本（R3-01）、`http_status` 与 `page_hash` 两列证据（抓取层不返回状态码）。
-- [ ] **Phase 4** 实现注册、表单、收费及互链观测；测试同一入口多条件及条件变化（R4-01）。
+- [~] **Phase 4** 条件识别已落地（R4-01）：`conditions.read_conditions` 判费用（free/paid/unknown）、注册、互链、表单字段，迁移 0007、`check-conditions` 命令。**621 条入口全判定**：free 70、paid 53、unknown 493，可直接执行 63 条（见 [entry-conditions.md](entry-conditions.md)）。**未完成**：条件变化的复检、多语言站点的费用识别（中文/日文站全部落 unknown）。
 - [ ] **Phase 5** 实现存在性、rel 属性、重定向和索引信号观测；保存证据并验证链接变更复检（R5-01）。
 - [ ] **Phase 6** 校准评分和置信度；配置增量发现、定期复检与最终筛选；上线管理界面并按数据收益接入更多来源（R6-01、R6-02）。
 
