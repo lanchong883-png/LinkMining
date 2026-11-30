@@ -19,6 +19,7 @@ import linkmining.conditions as conditions
 import linkmining.downloads as downloads
 import linkmining.entries as entries
 import linkmining.health as health
+import linkmining.plan as plan
 import linkmining.verify as verify
 from linkmining import cli
 from linkmining.collectors import SearchProviders
@@ -1584,6 +1585,132 @@ class LinkPairCsvTest(unittest.TestCase):
     def test_skips_blank_rows(self):
         pairs = self.read("source,target\n\n,\nhttps://a.example/x,https://b.example/\n")
         self.assertEqual(len(pairs), 1)
+
+
+class AccountStepTest(unittest.TestCase):
+    """注册/登录页不是投稿页。库里 54 条入口落在这类地址上。"""
+
+    def test_account_steps(self):
+        for url in (
+            "https://x.example/signup",
+            "https://x.example/sign-up/",
+            "https://x.example/register/",
+            "https://x.example/join",
+            "https://x.example/login",
+            "https://x.example/create-account",
+            "https://forum.example/ucp.php?mode=register",
+            "https://forum.example/member.php?action=register",
+            "https://x.example/wp-login.php",
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(entries.is_account_step(url), url)
+
+    def test_submission_pages_are_not_account_steps(self):
+        for url in (
+            "https://x.example/submit",
+            "https://x.example/write-for-us/",
+            "https://x.example/add-your-tool",
+            # 只是名字里带 login/signup，不是账号步骤
+            "https://x.example/login-help",
+            "https://x.example/signup-guide",
+            "https://x.example/blog/how-to-register-a-domain",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(entries.is_account_step(url), url)
+
+    def test_empty_url(self):
+        self.assertFalse(entries.is_account_step(""))
+
+
+class PlanTierTest(unittest.TestCase):
+    """清单分层：每一层对应一个能说清的动作，不靠权重打分。"""
+
+    def entry(self, **overrides):
+        base = {
+            "hostname": "x.example",
+            "entry_url": "https://x.example/submit",
+            "capability": "directory",
+            "cost": "free",
+            "registration": "unknown",
+            "reciprocal": "unknown",
+            "site_verdict": "alive",
+            "fields": ["title", "url"],
+            "evidence": {"has_form": True},
+            "is_primary": True,
+            "price_hint": None,
+        }
+        base.update(overrides)
+        return plan.Entry(**base)
+
+    def test_free_with_form_is_ready(self):
+        self.assertEqual(plan.classify(self.entry())[0], "ready")
+
+    def test_unpriced_with_form_is_likely(self):
+        self.assertEqual(plan.classify(self.entry(cost="unknown"))[0], "likely")
+
+    def test_paid_is_excluded_even_with_form(self):
+        """能填也做不了——付费是硬排除，优先级高于"有表单"。"""
+        tier, reason = plan.classify(self.entry(cost="paid", price_hint="$99"))
+        self.assertEqual(tier, "costly")
+        self.assertIn("$99", reason)
+
+    def test_reciprocal_is_excluded(self):
+        self.assertEqual(plan.classify(self.entry(reciprocal="required"))[0], "costly")
+
+    def test_account_step_comes_before_form_check(self):
+        """注册页也有表单，但它不是投稿页。"""
+        tier, reason = plan.classify(self.entry(entry_url="https://x.example/signup"))
+        self.assertEqual(tier, "account")
+        self.assertIn("注册", reason)
+
+    def test_registration_required_is_account(self):
+        self.assertEqual(plan.classify(self.entry(registration="required"))[0], "account")
+
+    def test_no_form_is_manual_contact(self):
+        tier, reason = plan.classify(self.entry(evidence={"has_form": False}, fields=[]))
+        self.assertEqual(tier, "contact")
+        self.assertIn("没有表单", reason)
+
+    def test_form_without_url_field_still_counts(self):
+        """字段名归一不出来不等于没有表单——url 字段只影响排序，不影响分层。
+
+        topai.tools/submit 的字段读不出来，但它确实是投稿表单。
+        """
+        self.assertEqual(plan.classify(self.entry(fields=["email"]))[0], "ready")
+
+    def test_has_form_falls_back_to_field_names(self):
+        """has_form 是后补的，旧行没有这个键时退回看字段名。"""
+        entry = self.entry(evidence={"form_fields": ["title", "url"]})
+        self.assertTrue(entry.has_form)
+        self.assertEqual(plan.classify(entry)[0], "ready")
+
+    def test_url_field_orders_within_tier(self):
+        """同层里「表单要网址」的排前面。"""
+        items = plan.build([
+            self.entry(hostname="b.example", fields=["title"]),
+            self.entry(hostname="a.example", fields=["title", "url"]),
+        ])
+        self.assertEqual([item[0].hostname for item in items], ["a.example", "b.example"])
+
+    def test_dead_site_is_unreachable(self):
+        tier, reason = plan.classify(self.entry(site_verdict="dead"))
+        self.assertEqual(tier, "unreachable")
+        self.assertIn("dead", reason)
+
+    def test_order_puts_actionable_first(self):
+        items = plan.build([
+            self.entry(hostname="costly.example", cost="paid"),
+            self.entry(hostname="ready.example"),
+            self.entry(hostname="likely.example", cost="unknown"),
+        ])
+        self.assertEqual([item[0].hostname for item in items],
+                         ["ready.example", "likely.example", "costly.example"])
+
+    def test_summary_covers_every_tier(self):
+        summary = plan.summarize(plan.build([self.entry()]))
+        self.assertEqual(set(summary), set(plan.TIERS))
+        self.assertEqual(summary["ready"], 1)
+        self.assertEqual(summary["costly"], 0)
 
 
 if __name__ == "__main__":

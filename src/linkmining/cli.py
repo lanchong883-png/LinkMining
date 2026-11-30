@@ -14,8 +14,10 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
-from . import conditions, health, verify
+from . import conditions, health, plan, verify
 from . import entries as entry_rules
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
@@ -717,7 +719,12 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
     queue = []
     after = None
     while len(queue) < limit:
-        params = {"cost": retry_cost} if retry_cost else {"conditioned": "false"}
+        if retry_cost == "all":
+            params = {}
+        elif retry_cost:
+            params = {"cost": retry_cost}
+        else:
+            params = {"conditioned": "false"}
         if capability:
             params["capability"] = capability
         if after:
@@ -849,6 +856,73 @@ def verify_links(worker, pairs, workers=4, timeout=10, dry_run=False, delay=0.5)
     return summary
 
 
+TIER_FILL = {
+    "ready": "E2EFDA",      # 浅绿
+    "likely": "DDEBF7",     # 浅蓝
+    "account": "FFF2CC",    # 浅黄
+    "contact": "FCE4D6",    # 浅橙
+    "costly": "F2F2F2",     # 浅灰
+    "unreachable": "EDEDED",
+}
+
+
+def export_plan(worker, output):
+    """把全部入口按可执行性分层，导出 xlsx。
+
+    数据全部来自库里的既有证据，不重新抓取——分层是对已有结论的重新组织，
+    不是新一轮判定。
+    """
+    entries = []
+    after = None
+    while True:
+        params = {"after": after} if after else {}
+        result = worker.request("GET", "/entries", params=params)
+        entries.extend(plan.from_row(item) for item in result["items"])
+        after = result["after"]
+        if not after:
+            break
+
+    items = plan.build(entries)
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "可执行清单"
+    sheet.append(["下一步", "站点", "能力", "入口 URL", "费用", "价格", "注册", "互链",
+                  "表单字段", "要网址", "主入口", "理由"])
+
+    for entry, tier, reason in items:
+        sheet.append([
+            plan.TIERS[tier][0],
+            entry.hostname,
+            entry.capability,
+            entry.entry_url,
+            entry.cost or "unknown",
+            entry.price_hint or "",
+            entry.registration or "unknown",
+            entry.reciprocal or "unknown",
+            ", ".join(entry.fields),
+            "是" if entry.asks_for_url else "",
+            "是" if entry.is_primary else "",
+            reason,
+        ])
+
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E79")
+    for index, width in enumerate([16, 30, 12, 62, 10, 10, 10, 10, 26, 8, 8, 34], start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A2"
+    for row in sheet.iter_rows(min_row=2):
+        tier = next((key for key, (name, _order) in plan.TIERS.items() if name == row[0].value), None)
+        fill = PatternFill("solid", fgColor=TIER_FILL[tier]) if tier else None
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if fill:
+                cell.fill = fill
+
+    book.save(output)
+    return {"entries": len(items), "tiers": plan.summarize(items), "file": str(output)}
+
+
 def parser():
     root = argparse.ArgumentParser(prog="linkmining")
     root.add_argument("--worker-url", default=os.environ.get("LINKMINING_WORKER_URL", "http://127.0.0.1:8787"))
@@ -881,8 +955,8 @@ def parser():
     conditioning.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
     conditioning.add_argument("--capability", help="只判定指定能力的入口（article/product/directory 等）")
     conditioning.add_argument("--dry-run", action="store_true", help="只判定不写回")
-    conditioning.add_argument("--retry-cost", choices=["unknown", "free", "paid"],
-                              help="重跑指定结论的入口（规则改动后重判存量）")
+    conditioning.add_argument("--retry-cost", choices=["unknown", "free", "paid", "all"],
+                              help="重跑指定结论的入口（规则改动后重判存量；all 表示全部）")
     verifying = sub.add_parser("verify-link")
     verifying.add_argument("--source", help="来源页地址（哪篇文章/哪个目录页挂着这条链接）")
     verifying.add_argument("--target", help="被链接的地址（我们的站）")
@@ -892,6 +966,9 @@ def parser():
     verifying.add_argument("--timeout", type=float, default=12.0, help="单页抓取超时（秒）")
     verifying.add_argument("--delay", type=float, default=0.5, help="同一站点两次请求的最小间隔（秒）")
     verifying.add_argument("--dry-run", action="store_true", help="只验证不写回")
+    planning = sub.add_parser("plan")
+    planning.add_argument("--output", type=Path, default=Path("submission-plan.xlsx"),
+                          help="xlsx 输出路径")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -978,6 +1055,8 @@ def main():
                     worker, pairs[:args.limit], args.workers, args.timeout,
                     args.dry_run, args.delay,
                 )
+            elif args.command == "plan":
+                response = export_plan(worker, args.output)
             elif args.command == "check-conditions":
                 response = check_conditions(
                     worker, args.limit, args.workers, args.timeout,

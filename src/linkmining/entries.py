@@ -286,6 +286,30 @@ def _entry_shaped(path):
     return not any(LONG_ID.match(part) for part in parts)
 
 
+# 账号步骤：注册、登录、建账号。这些 URL 不是投稿页，是投稿之前的门槛。
+# 库里 54 条入口落在这类地址上——论坛的 `ucp.php?mode=register` 注册完才能发帖，
+# `weebly.com/signup` 干脆就是建站注册，和留外链没关系。混在一起会让人白跑。
+ACCOUNT_STEP = re.compile(
+    r"^/(signup|sign-?up|register|registration|join|login|log-?in|signin|sign-?in"
+    r"|create-account|create_account|account/create|user/register|users/sign_up)(/|$)"
+    r"|/(ucp|member|profile)\.php$"
+    r"|/wp-login\.php$",
+    re.I,
+)
+
+
+def is_account_step(url):
+    """这个 URL 是不是注册/登录这类账号步骤，而不是投稿页。
+
+    只看路径，不看查询串里的 `mode=register`——查询串会被归一化丢掉一部分，
+    而且 `member.php?action=register` 的路径本身已经说明问题。
+    """
+    if not url:
+        return False
+    path = urlsplit(url).path or "/"
+    return bool(ACCOUNT_STEP.search(path))
+
+
 def _paths(soup, base_url):
     paths = []
     for anchor in soup.find_all("a", href=True):

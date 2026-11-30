@@ -220,7 +220,10 @@ def read_conditions(html, url=""):
     )
 
     conditions = Conditions(fields=fields, has_form=has_form)
-    evidence = {"text_chars": len(text), "form_fields": fields}
+    # has_form 要存下来：它是"这个入口能不能直接提交"最直接的证据。
+    # 第一版只算了不存，导出时只能看 form_fields 是否为空，而字段名归一失败的表单
+    # （中文站、自定义字段）会被当成没有表单。
+    evidence = {"text_chars": len(text), "form_fields": fields, "has_form": has_form}
 
     # 强信号直接采信；弱信号（"no charge"、"100% free"）要求两点：
     # 和提交语义相邻，且来自正文而不是表单控件。

@@ -1,0 +1,149 @@
+"""可执行清单：把入口按「下一步该做什么」分层。
+
+为什么不给综合打分：分数需要权重，权重需要标注样本，现在一个都没有。拍出来的权重
+只会让清单看起来精确，实际无法解释——有人问「为什么这条 78 分那条 72 分」时答不上来。
+分层不需要权重，每一层对应一个能说清的动作：直接填表、先注册、只能发邮件、要花钱。
+
+分层的判据全部来自已经落库的证据，不新增抓取：
+  site_verdict  站点还活着吗
+  cost          页面有没有写费用
+  reciprocal    要不要互链
+  registration  页面有没有要求注册
+  has_form      入口页有没有表单
+  fields        表单字段（有没有 url 字段——投稿表单必须问你网址）
+  入口 URL 形态  是不是注册/登录页（账号步骤，不是投稿页）
+"""
+
+import json
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from .entries import is_account_step
+
+# 层级定义：key -> (显示名, 排序权重)。数字越小越先做。
+TIERS = {
+    "ready": ("可直接做", 1),
+    "likely": ("值得试", 2),
+    "account": ("要先注册", 3),
+    "contact": ("只能人工联系", 4),
+    "costly": ("要花钱或互链", 8),
+    "unreachable": ("站点不可达", 9),
+}
+
+
+@dataclass
+class Entry:
+    """一条入口加上它的证据，供分层使用。"""
+
+    hostname: str
+    entry_url: str
+    capability: str
+    cost: str | None
+    registration: str | None
+    reciprocal: str | None
+    site_verdict: str | None
+    fields: list[str]
+    evidence: dict
+    is_primary: bool
+    price_hint: str | None = None
+
+    @property
+    def has_form(self):
+        """has_form 是后补进证据的，旧行没有这个键时退回看字段名。"""
+        value = self.evidence.get("has_form")
+        if value is None:
+            return bool(self.evidence.get("form_fields"))
+        return bool(value)
+
+    @property
+    def asks_for_url(self):
+        """表单里有没有「网址」字段。
+
+        这是比 has_form 更强的信号：投稿表单必须问你网址，否则没链接可放。
+        实测 621 条里只有 97 条的表单能归一出 url 字段，其余多半是邮箱订阅框
+        ——88 条表单只有 email 一个字段。
+        """
+        return "url" in self.fields
+
+    @property
+    def paid_option(self):
+        return bool(self.evidence.get("paid_option"))
+
+    @property
+    def suspended(self):
+        return bool(self.evidence.get("suspended"))
+
+
+def classify(entry):
+    """返回 (层级 key, 理由)。理由要能直接说给用户听。"""
+    if entry.site_verdict not in (None, "alive"):
+        return "unreachable", f"站点当前 {entry.site_verdict}"
+    # 花钱和要求互链是硬排除，优先级高于"有表单"——能填也做不了。
+    if entry.cost == "paid":
+        return "costly", f"页面标价 {entry.price_hint or '未知'}"
+    if entry.reciprocal == "required":
+        return "costly", "要求互链，违背外链建设目的"
+    if is_account_step(entry.entry_url):
+        return "account", "注册/登录页，投稿前要先建账号"
+    if entry.registration == "required":
+        return "account", "页面明确要求先注册"
+    if not entry.has_form:
+        return "contact", "入口页没有表单，只能邮件联系"
+    if entry.cost == "free":
+        return "ready", "免费 + 有表单，可以直接填"
+    return "likely", "有表单但页面没写费用，先试"
+
+
+def sort_key(item):
+    """同层内先排「表单要网址」的——那是能直接提交的最强证据。
+
+    字段名归一不出来不等于没有表单：`topai.tools/submit` 的字段读不出来，
+    但它确实是个投稿表单。所以 url 字段只用来排序，不用来分层。
+    """
+    entry, tier, _reason = item
+    return (
+        TIERS[tier][1],
+        0 if entry.asks_for_url else 1,
+        0 if entry.is_primary else 1,
+        entry.hostname,
+        entry.capability,
+    )
+
+
+def build(rows):
+    """把入口行分成 (entry, tier, reason) 列表，已按执行顺序排好。"""
+    items = []
+    for entry in rows:
+        tier, reason = classify(entry)
+        items.append((entry, tier, reason))
+    return sorted(items, key=sort_key)
+
+
+def summarize(items):
+    counts = {}
+    for _entry, tier, _reason in items:
+        counts[tier] = counts.get(tier, 0) + 1
+    return {tier: counts.get(tier, 0) for tier in TIERS}
+
+
+def from_row(row):
+    """从库行构造 Entry。row 需要带 condition_evidence / fields_json。"""
+    fields = json.loads(row["fields_json"]) if row["fields_json"] else []
+    evidence = json.loads(row["condition_evidence"]) if row["condition_evidence"] else {}
+    return Entry(
+        hostname=row["hostname"],
+        entry_url=row["entry_url"],
+        capability=row["capability"],
+        cost=row["cost"],
+        registration=row["registration"],
+        reciprocal=row["reciprocal"],
+        site_verdict=row["site_verdict"],
+        fields=fields,
+        evidence=evidence,
+        is_primary=bool(row["is_primary"]),
+        price_hint=row["price_hint"],
+    )
+
+
+def host_of(url):
+    return (urlsplit(url).hostname or "").removeprefix("www.")
