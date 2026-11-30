@@ -1,0 +1,283 @@
+"""站点存活与性质检测（Phase 2）。
+
+入口发现回答的是"这站有没有投稿入口"，不回答"这站还活着吗"。库里 834 条 dead
+是抓入口时顺带发现的，不是系统性检测——一个站今天 200、下个月变成停放页，
+从 `entry_status` 上看不出来。
+
+判定分五类，对应验收门槛"可区分正常、访问受限、临时失败、停放及持续失效"：
+
+    alive      正常可访问
+    parked     域名停放或待售（200，但内容不是真站点）
+    blocked    访问受限（403/429、Cloudflare 挑战、robots 拒绝）
+    transient  临时失败（超时、5xx、连接重置）——过几天可能就好，不能当死站
+    dead       持续失效（DNS 无解析、404/410、域名过期）
+
+`transient` 和 `dead` 必须分开：把 5xx 当死站会误杀正在维护的站点，这是入口
+分析阶段踩过的同一个坑（`blocked` 不能当 `no_entry`）。
+"""
+
+import re
+import time
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from . import downloads
+from .parsers import text as decode_text
+
+# 停放页的标题或正文特征。要求整句出现，避免 "for sale" 撞上正常电商页面。
+PARKED_PHRASES = (
+    "this domain is for sale",
+    "this domain may be for sale",
+    "this domain name is for sale",
+    "buy this domain",
+    "domain is parked",
+    "this domain has expired",
+    "the domain has expired",
+    "this domain is parked",
+    "inquire about this domain",
+    "make an offer on this domain",
+    "域名出售",
+    "此域名出售",
+    "该域名正在出售",
+    "域名停放",
+)
+
+# 标题里的停放句式。正文短语要求整句，标题可以放宽到"域名 + for sale"：
+# `example.com is for sale` 是停放页的标准标题，但正文可能被停放商塞满模板文字，
+# 靠"正文很短"这条兜不住。
+PARKED_TITLE = re.compile(
+    r"(this |the )?domain\b.{0,30}\bfor sale"
+    r"|\bfor sale\b.{0,30}\bdomain\b"
+    r"|(\.com|\.net|\.org|\.io|\.co)\b.{0,20}\bfor sale"
+    r"|\bfor sale\b.{0,20}\b(\.com|\.net|\.org|\.io|\.co)\b"
+    r"|\bdomain (is )?parked\b",
+    re.I,
+)
+
+# 停放商链接。正文短语可能被改写，链接到这几家是更硬的证据。
+PARKING_HOSTS = (
+    "sedo.com",
+    "dan.com",
+    "afternic.com",
+    "hugedomains.com",
+    "bodis.com",
+    "parkingcrew.net",
+    "above.com",
+    "undeveloped.com",
+    "domainmarket.com",
+    "buydomains.com",
+    "squadhelp.com",
+)
+
+# 服务器默认页。200 + 极短正文 + 这些特征，说明域名解析到了机器但站点没部署。
+PLACEHOLDER_PHRASES = (
+    "welcome to nginx",
+    "apache2 ubuntu default page",
+    "it works!",
+    "this is the default welcome page",
+    "index of /",
+    "site not configured",
+)
+
+# 账号被停用。内容站被主机商封掉时常见，和域名过期不同——站点可能还会回来。
+SUSPENDED_PHRASES = (
+    "account suspended",
+    "this account has been suspended",
+    "website is currently unavailable",
+    "this site has been suspended",
+)
+
+# Cloudflare / 人机验证。这类页面返回 200 也可能是挑战页。
+CHALLENGE_PHRASES = (
+    "just a moment",
+    "checking your browser",
+    "cf-browser-verification",
+    "challenge-platform",
+    "enable javascript and cookies to continue",
+    "ddos protection by",
+    "attention required",
+)
+
+# 正文低于这个长度才做停放判定。正常站点很少这么短。
+SHORT_PAGE_CHARS = 2500
+
+# 复检间隔（天）。按结论分级：死站不用天天看，临时失败要尽快回看。
+RECHECK_DAYS = {
+    "dead": 90,
+    "parked": 90,
+    "blocked": 14,
+    "transient": 3,
+    "alive": 30,
+}
+
+
+@dataclass
+class SiteCheck:
+    """一次站点检测的完整结论。"""
+
+    verdict: str
+    reason: str
+    dns_ok: bool = False
+    address: str | None = None
+    http_status: int | None = None
+    final_url: str | None = None
+    elapsed_ms: int | None = None
+    content_kind: str | None = None
+    evidence: dict = field(default_factory=dict)
+
+
+def _text_of(html):
+    """粗略取正文：去掉 script/style，压掉标签和多余空白。"""
+    stripped = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", html)
+    stripped = re.sub(r"(?s)<[^>]+>", " ", stripped)
+    stripped = re.sub(r"\s+", " ", stripped)
+    return stripped.strip()
+
+
+def _title_of(html):
+    match = re.search(r"(?is)<title[^>]*>(.*?)</title>", html)
+    return re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
+
+
+def _hosts_in(html):
+    return {host.removeprefix("www.") for host in re.findall(r"https?://([^/\"'\s>]+)", html, re.I)}
+
+
+def _hit(phrases, haystack):
+    lowered = haystack.lower()
+    for phrase in phrases:
+        if phrase in lowered:
+            return phrase
+    return ""
+
+
+def classify_content(html, url=""):
+    """按正文和链接判断页面是什么性质。
+
+    返回 (content_kind, evidence)。content_kind 取 normal / parked / for_sale /
+    placeholder / suspended / challenge 之一。
+
+    停放判定要求"短语命中"且（标题命中 或 正文很短）：正常电商页也可能写
+    "for sale"，但正文不会只有几百字。
+    """
+    title = _title_of(html)
+    text = _text_of(html)
+    short = len(text) <= SHORT_PAGE_CHARS
+    evidence = {"title": title[:200], "text_chars": len(text)}
+
+    challenge = _hit(CHALLENGE_PHRASES, title) or _hit(CHALLENGE_PHRASES, text[:3000])
+    if challenge:
+        evidence["matched"] = challenge
+        return "challenge", evidence
+
+    parked = _hit(PARKED_PHRASES, title)
+    if not parked:
+        title_hit = PARKED_TITLE.search(title)
+        if title_hit:
+            parked = f"title:{title_hit.group(0)[:40]}"
+    if not parked and short:
+        parked = _hit(PARKED_PHRASES, text)
+    parking_host = sorted(_hosts_in(html) & set(PARKING_HOSTS))
+    if not parked and parking_host and short:
+        parked = f"link:{parking_host[0]}"
+    if parked:
+        evidence["matched"] = parked
+        return "for_sale", evidence
+
+    suspended = _hit(SUSPENDED_PHRASES, title) or (_hit(SUSPENDED_PHRASES, text) if short else "")
+    if suspended:
+        evidence["matched"] = suspended
+        return "suspended", evidence
+
+    placeholder = _hit(PLACEHOLDER_PHRASES, title)
+    if not placeholder and short:
+        placeholder = _hit(PLACEHOLDER_PHRASES, text)
+    if placeholder:
+        evidence["matched"] = placeholder
+        return "placeholder", evidence
+
+    return "normal", evidence
+
+
+def _status_of(code):
+    """从 `download_http_403` 这类错误码里取状态码。"""
+    match = re.search(r"download_http_(\d{3})", code or "")
+    return int(match.group(1)) if match else None
+
+
+def check_site(url, timeout=10):
+    """抓一次站点并给出五类结论。
+
+    失败也要给出结论，不能抛异常：检测是批量的，一条站点出错不该中断整批。
+    """
+    started = time.monotonic()
+    # DNS 先单独解析一次：既把 IP 留作证据，也让"域名没了"和"页面打不开"分开。
+    try:
+        _parsed, _port, address = downloads.public_address(url)
+    except downloads.CollectionError as error:
+        elapsed = int((time.monotonic() - started) * 1000)
+        return SiteCheck("dead", error.code or "invalid_url", elapsed_ms=elapsed)
+    try:
+        page = downloads.fetch(url, robots=False, timeout=timeout)
+    except downloads.CollectionError as error:
+        elapsed = int((time.monotonic() - started) * 1000)
+        status = _status_of(error.code)
+        code = error.code or ""
+        if code == "robots_disallowed":
+            return SiteCheck("blocked", "robots_disallowed", dns_ok=True, address=address,
+                             elapsed_ms=elapsed)
+        if status in (404, 410):
+            return SiteCheck("dead", f"http_{status}", dns_ok=True, address=address,
+                             http_status=status, elapsed_ms=elapsed)
+        if status in (401, 403, 429):
+            return SiteCheck("blocked", f"http_{status}", dns_ok=True, address=address,
+                             http_status=status, elapsed_ms=elapsed)
+        if status and status >= 500:
+            return SiteCheck("transient", f"http_{status}", dns_ok=True, address=address,
+                             http_status=status, elapsed_ms=elapsed)
+        # 超时、连接重置、TLS 失败、重定向打转：先当临时失败，下次复检再确认。
+        return SiteCheck("transient", code or type(error).__name__, dns_ok=True, address=address,
+                         http_status=status, elapsed_ms=elapsed)
+
+    elapsed = int((time.monotonic() - started) * 1000)
+    try:
+        html = decode_text(page.body) if page.body else ""
+    except (downloads.CollectionError, UnicodeError, ValueError):
+        # 编码识别不出来时按 UTF-8 兜底：停放页和挑战页几乎都是 ASCII，
+        # 为了一个编码问题把整批检测打断不值得。
+        html = page.body.decode("utf-8", "replace") if page.body else ""
+    kind, evidence = classify_content(html, page.url or url)
+    evidence["bytes"] = len(page.body)
+
+    if kind == "challenge":
+        return SiteCheck("blocked", "challenge_page", dns_ok=True, address=address, http_status=200,
+                         final_url=page.url, elapsed_ms=elapsed, content_kind=kind,
+                         evidence=evidence)
+    if kind == "for_sale":
+        return SiteCheck("parked", "domain_for_sale", dns_ok=True, address=address, http_status=200,
+                         final_url=page.url, elapsed_ms=elapsed, content_kind=kind,
+                         evidence=evidence)
+    if kind == "suspended":
+        return SiteCheck("parked", "account_suspended", dns_ok=True, address=address, http_status=200,
+                         final_url=page.url, elapsed_ms=elapsed, content_kind=kind,
+                         evidence=evidence)
+    if kind == "placeholder":
+        return SiteCheck("parked", "server_placeholder", dns_ok=True, address=address, http_status=200,
+                         final_url=page.url, elapsed_ms=elapsed, content_kind=kind,
+                         evidence=evidence)
+
+    host = (urlsplit(page.url or url).hostname or "").removeprefix("www.")
+    evidence["final_host"] = host
+    return SiteCheck("alive", "ok", dns_ok=True, address=address, http_status=200, final_url=page.url,
+                     elapsed_ms=elapsed, content_kind=kind, evidence=evidence)
+
+
+def next_check_at(verdict, checked_at):
+    """按结论给下次复检时间（ISO 日期）。"""
+    from datetime import date, timedelta
+
+    try:
+        base = date.fromisoformat(checked_at[:10])
+    except (TypeError, ValueError):
+        base = date.today()
+    return (base + timedelta(days=RECHECK_DAYS.get(verdict, 30))).isoformat()

@@ -8,6 +8,7 @@ import time
 import tomllib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -15,6 +16,7 @@ import httpx
 from openpyxl import Workbook
 
 from . import entries as entry_rules
+from . import health
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
 from .parsers import (
@@ -630,6 +632,79 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     return summary
 
 
+def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=False,
+                force=False, delay=1.0, entry_status=None):
+    """检测站点是否还活着，写回五类结论。
+
+    `force=False` 时只检测到期或从没检测过的站，间隔按结论分级：死站/停放 90 天、
+    访问受限 14 天、临时失败 3 天、正常 30 天。临时失败给最短间隔，因为它最可能是
+    临时波动，早一天回看就能把它挪回 alive。
+
+    `transient` 不能当死站处理——5xx 和超时多半是维护或网络抖动，判死会误杀。
+    """
+    set_request_delay(delay)
+    today = date.today().isoformat()
+    pending = []
+    for row in rows(worker, {}):
+        if entry_status and row.get("entry_status") != entry_status:
+            continue
+        current = row.get("site_verdict")
+        if verdict and current != verdict:
+            continue
+        if not force and current:
+            checked = (row.get("site_checked_at") or "")[:10]
+            if health.next_check_at(current, checked) > today:
+                continue
+        pending.append(row)
+    # 从没检测过的排前面，然后是到期最久的——否则每轮都会重复测同一批。
+    pending.sort(key=lambda row: (row.get("site_checked_at") or "", row["id"]))
+    queue = pending[:limit]
+
+    def probe(row):
+        target = row.get("website_url") or ""
+        if not target:
+            return row, health.SiteCheck("dead", "no_url")
+        # 检测是批量的，任何一条出意外都不能打断整批——并发池里抛异常会把
+        # 前面已经跑完的结果一起丢掉（入口分析阶段踩过这个坑）。
+        try:
+            return row, health.check_site(target, timeout=timeout)
+        except Exception as error:  # noqa: BLE001 - 单站异常降级成临时失败
+            return row, health.SiteCheck("transient", type(error).__name__)
+
+    summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
+               "dead": 0}
+    checked_at = datetime.now(UTC).isoformat(timespec="seconds")
+    batch = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for index, (row, result) in enumerate(pool.map(probe, queue), start=1):
+            summary[result.verdict] = summary.get(result.verdict, 0) + 1
+            batch.append({
+                "id": row["id"],
+                "verdict": result.verdict,
+                "reason": result.reason,
+                "dns_ok": result.dns_ok,
+                "address": result.address,
+                "http_status": result.http_status,
+                "final_url": result.final_url,
+                "elapsed_ms": result.elapsed_ms,
+                "content_kind": result.content_kind,
+                "evidence": result.evidence,
+                "checked_at": checked_at,
+            })
+            print(
+                f"[{index}/{len(queue)}] {row['hostname']:<38} {result.verdict:<10} {result.reason}",
+                file=sys.stderr,
+            )
+            if len(batch) >= 20:
+                if not dry_run:
+                    worker.request("POST", "/sites/checks", json={"items": batch})
+                batch = []
+    if batch and not dry_run:
+        worker.request("POST", "/sites/checks", json={"items": batch})
+    summary["written"] = 0 if dry_run else len(queue)
+    return summary
+
+
 def parser():
     root = argparse.ArgumentParser(prog="linkmining")
     root.add_argument("--worker-url", default=os.environ.get("LINKMINING_WORKER_URL", "http://127.0.0.1:8787"))
@@ -646,6 +721,15 @@ def parser():
     for name in ("resume", "status", "report"):
         sub.add_parser(name).add_argument("--run-id", required=True)
     sub.add_parser("query")
+    checking = sub.add_parser("check-sites")
+    checking.add_argument("--limit", type=int, default=100, help="本次最多检测的资源数")
+    checking.add_argument("--workers", type=int, default=8, help="并发检测的站点数")
+    checking.add_argument("--timeout", type=float, default=10.0, help="单站抓取超时（秒）")
+    checking.add_argument("--delay", type=float, default=1.0, help="同一站点两次请求的最小间隔（秒）")
+    checking.add_argument("--verdict", help="只处理当前结论为指定值的资源（alive/parked/blocked/transient/dead）")
+    checking.add_argument("--entry-status", help="只处理入口状态为指定值的资源（found/not_found 等）")
+    checking.add_argument("--force", action="store_true", help="忽略复检间隔，全部重测")
+    checking.add_argument("--dry-run", action="store_true", help="只检测不写回")
     analyzing = sub.add_parser("analyze-entries")
     analyzing.add_argument("--limit", type=int, default=100, help="本次最多分析的资源数")
     analyzing.add_argument("--category", help="只分析指定分类")
@@ -715,6 +799,11 @@ def main():
                     args.retry_not_found, args.dry_run,
                     args.delay, args.timeout, args.workers, args.deep, args.sitemap,
                     args.retry_found,
+                )
+            elif args.command == "check-sites":
+                response = check_sites(
+                    worker, args.limit, args.workers, args.timeout, args.verdict,
+                    args.dry_run, args.force, args.delay, args.entry_status,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")

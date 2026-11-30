@@ -17,6 +17,7 @@ from openpyxl import Workbook, load_workbook
 
 import linkmining.downloads as downloads
 import linkmining.entries as entries
+import linkmining.health as health
 from linkmining import cli
 from linkmining.collectors import SearchProviders
 from linkmining.downloads import (
@@ -1123,6 +1124,21 @@ class CloudIntegrationTest(unittest.TestCase):
             # 不认识的状态直接拒绝
             self.assertEqual(post("abandoned", "dropped").status_code, 400)
 
+    def test_site_checks_reject_unknown_verdict(self):
+        """存活结论只认五类。写进一个拼错的 verdict，下游按它筛站就全乱了。"""
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            url = os.environ["LINKMINING_TEST_URL"] + "/v1/sites/checks"
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+
+            def post(verdict):
+                return client.post(url, headers=headers, json={"items": [
+                    {"id": "0" * 64, "verdict": verdict}]})
+
+            for verdict in ("alive", "parked", "blocked", "transient", "dead"):
+                self.assertEqual(post(verdict).status_code, 200, verdict)
+            for verdict in ("expired", "ALIVE", ""):
+                self.assertEqual(post(verdict).status_code, 400, verdict)
+
 
 class MultiEntryTest(unittest.TestCase):
     """一个站上的多个入口要各自独立保存，不能只留最高分那一条。
@@ -1188,6 +1204,61 @@ class MultiEntryTest(unittest.TestCase):
         urls = {url for _, url, _ in found}
         self.assertEqual(urls, {"https://tools.example.net/submit"})
         self.assertGreaterEqual(len(found), 1)
+
+
+class SiteHealthTest(unittest.TestCase):
+    """站点存活判定：五类结论必须分得开。
+
+    最容易错的是把 transient 当 dead——5xx 和超时多半是维护或网络抖动，
+    判死会把还能用的站误杀，这和入口分析阶段"blocked 不能当 no_entry"是同一个坑。
+    """
+
+    def classify(self, html):
+        return health.classify_content(html)[0]
+
+    def test_parked_short_page(self):
+        html = "<html><title>example.com</title><body>This domain is for sale! Contact us.</body></html>"
+        self.assertEqual(self.classify(html), "for_sale")
+
+    def test_parked_title_even_when_body_is_long(self):
+        """停放商常把模板文字塞满正文，靠"正文很短"兜不住，标题才是硬证据。"""
+        html = "<html><title>example.com is for sale</title><body>" + "x" * 6000 + "</body></html>"
+        self.assertEqual(self.classify(html), "for_sale")
+
+    def test_normal_shop_mentioning_for_sale_is_not_parked(self):
+        """正常电商页也会写 for sale。没有域名特征、正文又长，就不能判停放。"""
+        html = (
+            "<html><title>Used cars</title><body>"
+            + "Buy this domain name cheap, cars for sale. " * 200
+            + "</body></html>"
+        )
+        self.assertEqual(self.classify(html), "normal")
+
+    def test_cloudflare_challenge(self):
+        html = "<html><title>Just a moment...</title><body>Checking your browser</body></html>"
+        self.assertEqual(self.classify(html), "challenge")
+
+    def test_nginx_default_page(self):
+        html = "<html><title>Welcome to nginx!</title><body>If you see this page, nginx is installed.</body></html>"
+        self.assertEqual(self.classify(html), "placeholder")
+
+    def test_suspended_account(self):
+        html = "<html><title>Account Suspended</title><body>This account has been suspended.</body></html>"
+        self.assertEqual(self.classify(html), "suspended")
+
+    def test_real_site_is_normal(self):
+        html = "<html><title>Awesome Tools</title><body>" + "We list developer tools. " * 100 + "</body></html>"
+        self.assertEqual(self.classify(html), "normal")
+
+    def test_recheck_interval_follows_verdict(self):
+        """临时失败 3 天回看，死站 90 天。间隔错了会天天重复测同一批死站。"""
+        self.assertEqual(health.next_check_at("transient", "2026-11-30"), "2026-12-03")
+        self.assertEqual(health.next_check_at("alive", "2026-11-30"), "2026-12-30")
+        self.assertEqual(health.next_check_at("dead", "2026-11-30"), "2027-02-28")
+
+    def test_status_code_from_error_code(self):
+        self.assertEqual(health._status_of("download_http_403"), 403)
+        self.assertEqual(health._status_of("dns_failure"), None)
 
 
 if __name__ == "__main__":

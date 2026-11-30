@@ -19,6 +19,8 @@ const idPattern = /^[a-f0-9-]{36}$/;
 const entryStatuses = new Set(["pending", "found", "no_entry", "not_found", "blocked", "dead", "disallowed"]);
 const droppableEntryStatuses = new Set(["no_entry", "dead"]);
 const resourceStatuses = new Set(["initial", "active", "dropped"]);
+// 站点存活判定。transient 和 dead 必须分开：5xx/超时当死站会误杀正在维护的站点。
+const siteVerdicts = new Set(["alive", "parked", "blocked", "transient", "dead"]);
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 async function digest(content: BufferSource) {
@@ -228,6 +230,46 @@ async function analyzeResources(env: Env, request: Request) {
   return response({ updated: statements.length });
 }
 
+async function recordSiteChecks(env: Env, request: Request) {
+  const { body } = await json(request);
+  const items = body && (body as { items?: unknown }).items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > 200) throw new ApiError(400, "invalid_checks");
+  const statements: Statement[] = [];
+  for (const raw of items) {
+    const item = raw as Record<string, unknown>;
+    if (!item || typeof item.id !== "string" || !hashPattern.test(item.id)) throw new ApiError(400, "invalid_checks");
+    if (typeof item.verdict !== "string" || !siteVerdicts.has(item.verdict)) throw new ApiError(400, "invalid_checks");
+    const resourceId: string = item.id;
+    const verdict: string = item.verdict;
+    const stamp = typeof item.checked_at === "string" && item.checked_at ? item.checked_at : new Date().toISOString();
+    // 同一天同一站只留一条：复检覆盖当天结论，历史按天累积，复检时能看出"连续失败"。
+    statements.push(env.DB.prepare(
+      `INSERT OR REPLACE INTO site_checks
+        (id, resource_id, checked_at, verdict, reason, dns_ok, address, http_status,
+         final_url, elapsed_ms, content_kind, evidence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      `${resourceId}:${stamp.slice(0, 10)}`,
+      resourceId,
+      stamp,
+      verdict,
+      typeof item.reason === "string" ? item.reason.slice(0, 200) : null,
+      item.dns_ok ? 1 : 0,
+      typeof item.address === "string" ? item.address.slice(0, 64) : null,
+      typeof item.http_status === "number" ? item.http_status : null,
+      typeof item.final_url === "string" ? item.final_url.slice(0, 2000) : null,
+      typeof item.elapsed_ms === "number" ? Math.round(item.elapsed_ms) : null,
+      typeof item.content_kind === "string" ? item.content_kind.slice(0, 24) : null,
+      item.evidence ? JSON.stringify(item.evidence).slice(0, 4000) : null,
+    ));
+    statements.push(env.DB.prepare(
+      "UPDATE resources SET site_verdict=?, site_checked_at=? WHERE id=?",
+    ).bind(verdict, stamp, resourceId));
+  }
+  await env.DB.batch(statements);
+  return response({ updated: items.length });
+}
+
 async function dispatch(request: Request, env: Env) {
   const url = new URL(request.url);
   const path = url.pathname.split("/").slice(1);
@@ -272,6 +314,7 @@ async function dispatch(request: Request, env: Env) {
   }
   if (path.join("/") === "v1/resources" && method === "GET") return resources(env, url.searchParams);
   if (path.join("/") === "v1/resources/analysis" && method === "POST") return analyzeResources(env, request);
+  if (path.join("/") === "v1/sites/checks" && method === "POST") return recordSiteChecks(env, request);
   if (path[0] === "v1" && path[1] === "runs") {
     if (path.length === 2 && method === "POST") {
       const { body } = await json(request);

@@ -64,7 +64,7 @@
 | Phase 5 · 链接验证 | 有来源页和已发布链接可观察，具备稳定入口身份 | 针对同页多链和 rel 多值样本验证属性、跳转及复检，索引信号可单查。 |
 | Phase 6 · 评分和持续运营 | 可用的前序验证记录及质量基线 | 自动重评分、失效降级、历史对比与筛选可用。最终库达到基于实测设定的精度门槛。 |
 
-- [ ] **Phase 2** 接入 DNS、HTTP、内容及垃圾特征检测；建立复检规则与可重复的有效性评估集（R2-01、R2-02）。
+- [~] **Phase 2** 站点存活与性质检测已落地（R2-01）：DNS / HTTP / 内容三层判定，五类结论 `alive`/`parked`/`blocked`/`transient`/`dead`，`check-sites` 批量命令、迁移 0006、`site_checks` 按天留历史 + `resources.site_verdict` 投影，复检间隔按结论分级（3/14/30/90 天）。实测 847 条：alive 788、blocked 23、dead 20、transient 15、parked 1；**467 个有入口的站全部活着**（见 [site-health.md](site-health.md)）。**未完成**：垃圾页识别（关键词堆砌、隐藏链接）、连续失败计数转 `dead`（R2-02）、可重复的有效性评估集。
 - [~] **Phase 3** 入口识别已落地：8 类站点性质、9 种能力、七态结论、入口页验证、`analyze-entries` 批量命令、迁移 0003/0004/0005（见 [entry-discovery.md](entry-discovery.md)）。**多入口已可独立存储**：`resource_entries` 按 (资源, URL, 能力) 存行，`discover_entries` 保留全部候选，621 行入口 100% 带锚文本证据，`submission_url` 降级为主入口投影。**未完成**：按类型的 Precision/Recall 评估样本（R3-01）、`http_status` 与 `page_hash` 两列证据（抓取层不返回状态码）。
 - [ ] **Phase 4** 实现注册、表单、收费及互链观测；测试同一入口多条件及条件变化（R4-01）。
 - [ ] **Phase 5** 实现存在性、rel 属性、重定向和索引信号观测；保存证据并验证链接变更复检（R5-01）。
@@ -88,7 +88,7 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 
 | 项 | 命令 / 方式 | 结果 |
 | --- | --- | --- |
-| 离线用例 | `python -m unittest discover -s tests -q` | 71 项通过（4 项集成跳过） |
+| 离线用例 | `python -m unittest discover -s tests -q` | 80 项通过（5 项集成跳过） |
 | 静态检查 | `ruff check src tests` / `npx tsc --noEmit` | 均通过 |
 | D1 迁移 | `migrate:local` | 0001–0004 应用成功 |
 | 入口发现全量 | `analyze-entries` 跑完 7801 条 | `found` 326（4.2%） |
