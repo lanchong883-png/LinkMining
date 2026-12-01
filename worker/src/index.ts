@@ -140,6 +140,9 @@ async function applyBatch(env: Env, run: string, request: Request) {
 async function resources(env: Env, params: URLSearchParams) {
   const conditions = ["r.id > ?"];
   const values: Scalar[] = [params.get("after") || ""];
+  // 归并之后默认只看代表行：一个目录站的不同详情页算一个站。要看全量加
+  // `include_merged=true`（归并命令自己要用它算当前状态）。
+  if (params.get("include_merged") !== "true") conditions.push("r.merged_into IS NULL");
   for (const [name, column] of [
     ["domain", "hostname"],
     ["category", "category"],
@@ -486,6 +489,26 @@ async function analyzeResources(env: Env, request: Request) {
   return response({ updated: statements.length });
 }
 
+async function mergeResources(env: Env, request: Request) {
+  const { body } = await json(request);
+  const items = body && (body as { items?: unknown }).items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > 500) throw new ApiError(400, "invalid_merge");
+  const statements: Statement[] = [];
+  for (const raw of items) {
+    const item = raw as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id : "";
+    if (!id) throw new ApiError(400, "invalid_merge");
+    // `merged_into` 传 null 表示撤销归并——`merge-sites --undo` 走同一条路径，
+    // 不需要为"反向操作"另开一个接口。
+    const into = typeof item.merged_into === "string" && item.merged_into
+      ? item.merged_into.slice(0, 128) : null;
+    if (into === id) throw new ApiError(400, "invalid_merge");
+    statements.push(env.DB.prepare("UPDATE resources SET merged_into=? WHERE id=?").bind(into, id));
+  }
+  await env.DB.batch(statements);
+  return response({ updated: items.length });
+}
+
 async function recordSiteChecks(env: Env, request: Request) {
   const { body } = await json(request);
   const items = body && (body as { items?: unknown }).items;
@@ -601,6 +624,7 @@ async function dispatch(request: Request, env: Env) {
   if (path.join("/") === "v1/submissions" && method === "POST") return recordSubmissions(env, request);
   if (path.join("/") === "v1/submissions" && method === "GET") return submissions(env, url.searchParams);
   if (path.join("/") === "v1/resources/analysis" && method === "POST") return analyzeResources(env, request);
+  if (path.join("/") === "v1/resources/merge" && method === "POST") return mergeResources(env, request);
   if (path.join("/") === "v1/sites/checks" && method === "POST") return recordSiteChecks(env, request);
   if (path[0] === "v1" && path[1] === "runs") {
     if (path.length === 2 && method === "POST") {

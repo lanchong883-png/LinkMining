@@ -21,6 +21,7 @@ import linkmining.downloads as downloads
 import linkmining.entries as entries
 import linkmining.evaluation as evaluation
 import linkmining.health as health
+import linkmining.merge as merge
 import linkmining.plan as plan
 import linkmining.verify as verify
 from linkmining import cli
@@ -2269,6 +2270,78 @@ class HostDedupTest(unittest.TestCase):
             cli.check_sites(worker, limit=10, workers=1, force=True)
 
         self.assertEqual(calls, ["https://x.example/"])
+
+
+class MergeSitesTest(unittest.TestCase):
+    """目录站归并：一个站只留一条代表资源。
+
+    资源身份含 `target_url`，同一个目录站的不同详情页各自成了独立资源
+    （`addons.mozilla.org` 26 条、`reddit.com` 71 条）。13915 条资源只对应
+    11560 个域名，多出来的会被重复检测、重复分析、在导出里重复出现。
+    """
+
+    def row(self, resource_id, hostname="x.example", entry_status=None, merged_into=None):
+        return {"id": resource_id, "hostname": hostname, "entry_status": entry_status,
+                "merged_into": merged_into}
+
+    def test_row_with_an_entry_represents_the_site(self):
+        """代表行要承担"这个站还能不能投"的判断，手里有入口的那条信息最多。"""
+        rows = [self.row("a", entry_status="not_found"),
+                self.row("b", entry_status="found"),
+                self.row("c", entry_status=None)]
+        self.assertEqual(merge.canonical_of(rows)["id"], "b")
+
+    def test_undecided_row_beats_a_known_empty_one(self):
+        """判过没入口的（not_found）不如没判过的——后者还可能有入口。"""
+        rows = [self.row("a", entry_status="not_found"), self.row("b", entry_status=None)]
+        self.assertEqual(merge.canonical_of(rows)["id"], "b")
+
+    def test_ties_break_by_id_so_the_choice_is_stable(self):
+        """同一档按 id 取最小：否则每次跑都可能换代表行，白写一堆更新。"""
+        rows = [self.row("b"), self.row("a"), self.row("c")]
+        self.assertEqual(merge.canonical_of(rows)["id"], "a")
+
+    def test_duplicates_point_at_the_canonical(self):
+        rows = [self.row("a"), self.row("b"), self.row("c")]
+        changes = merge.plan_merge(rows)
+        self.assertEqual(sorted(change["id"] for change in changes), ["b", "c"])
+        self.assertEqual({change["merged_into"] for change in changes}, {"a"})
+
+    def test_single_row_hosts_are_untouched(self):
+        rows = [self.row("a", hostname="one.example"), self.row("b", hostname="two.example")]
+        self.assertEqual(merge.plan_merge(rows), [])
+
+    def test_already_merged_rows_produce_no_changes(self):
+        """跑第二遍不该再写一次——否则每次同步都是 2355 条无意义的 UPDATE。"""
+        rows = [self.row("a"), self.row("b", merged_into="a"), self.row("c", merged_into="a")]
+        self.assertEqual(merge.plan_merge(rows), [])
+
+    def test_stale_pointer_is_corrected(self):
+        """代表行换了（原来指向 c，现在该指向 a）要改过来，不能只算"该合并的"。"""
+        rows = [self.row("a", entry_status="found"), self.row("b", merged_into="c"),
+                self.row("c")]
+        changes = merge.plan_merge(rows)
+        self.assertIn({"id": "b", "merged_into": "a"}, changes)
+
+    def test_rows_without_hostname_are_left_alone(self):
+        """没有 hostname 的行不能凭"都是空字符串"被撮成一组。"""
+        rows = [self.row("a", hostname=None), self.row("b", hostname=None)]
+        self.assertEqual(merge.plan_merge(rows), [])
+
+    def test_undo_clears_every_pointer(self):
+        rows = [self.row("a"), self.row("b", merged_into="a"), self.row("c", merged_into="a")]
+        self.assertEqual(merge.unmerge(rows),
+                         [{"id": "b", "merged_into": None},
+                          {"id": "c", "merged_into": None}])
+
+    def test_summary_counts_both_directions(self):
+        rows = [self.row("a"), self.row("b", merged_into="a"), self.row("c")]
+        summary = merge.summarize(rows, [{"id": "c", "merged_into": "a"},
+                                         {"id": "b", "merged_into": None}])
+        self.assertEqual(summary["resources"], 3)
+        self.assertEqual(summary["sites"], 1)
+        self.assertEqual(summary["merging"], 1)
+        self.assertEqual(summary["unmerging"], 1)
 
 
 class EntryRowsTest(unittest.TestCase):

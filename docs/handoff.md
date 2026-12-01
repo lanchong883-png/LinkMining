@@ -9,7 +9,7 @@
 
 ## 1. 一页速览
 
-**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出六层可执行清单 → 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
+**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出六层可执行清单 → 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（13915 条资源 → 11560 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
 
 **还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、JS 渲染页里的链接、增量发现与自动重评分、价值分与置信度、管理界面、外部数据源导入、A9 远端验收（`wrangler.jsonc` 的 `database_id` 仍是全零占位）。
 
@@ -35,12 +35,13 @@
 | `src/linkmining/health.py` | 站点存活与性质检测：DNS/HTTP/内容三层，五类结论，复检间隔 | `check-sites` 命令；见 [站点健康](site-health.md) |
 | `src/linkmining/conditions.py` | 入口提交条件：费用、注册、互链、表单字段 | `check-conditions` 命令；见 [入口条件](entry-conditions.md) |
 | `src/linkmining/verify.py` | 已发布链接验证：存在性、rel 标记、落点与跳转链 | `verify-link` 命令；见 [链接验证](link-verification.md) |
-| `src/linkmining/plan.py` | 可执行清单：六层分级与排序 | `plan` 命令；见 [可执行清单](submission-plan.md) |
+| `src/linkmining/plan.py` | 可执行清单：六层分级与排序、按站点收敛 | `plan` 命令；见 [可执行清单](submission-plan.md) |
+| `src/linkmining/merge.py` | 目录详情页归并：选代表行、算 `merged_into`、撤销 | `merge-sites` 命令；迁移 0013 |
 | `src/linkmining/evaluation.py` | 分层抽样与分类指标（混淆矩阵、每类 P/R） | `sample-sites` / `evaluate-sites`；见 [质量评估](evaluation.md) |
 | `eval/` | 可复算的判定质量评估集（样本 + 人工标注 + 取证） | 进仓库而不是 `tmp/`——第一次的 20 条就是这么丢的 |
 | `worker/migrations/0009_submissions.sql` | 提交执行记录（`submissions` 表，入口唯一） | `submit-record` / `submissions` 命令；见 [提交记录](submission-tracking.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 300 行；`analyzeResources` 同时写 `resources` 与 `resource_entries` |
-| `worker/migrations/` | D1 迁移（0001–0012） | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表；`0011_site_reason.sql` 把最近一次检测原因投影到资源上（复检间隔按原因分级）；`0012_entry_page_hash.sql` 加入口页内容指纹（`page_hash` / `page_changed_at` / `previous_page_hash`） |
+| `worker/migrations/` | D1 迁移（0001–0013） | `check_batch_progress` 触发器是幂等关键；`0005_multi_entry.sql` 建入口表；`0011_site_reason.sql` 把最近一次检测原因投影到资源上（复检间隔按原因分级）；`0012_entry_page_hash.sql` 加入口页内容指纹；`0013_resource_merge.sql` 加 `merged_into` 做目录详情页归并 |
 | `config/queries.toml` | 查询、分页、页面相关性阈值、请求间隔、`github_api` | 30 组 Google + 20 组 GitHub |
 
 ## 3. 已完成并验证
@@ -227,12 +228,13 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。
 11. **配独立 Cloudflare 测试环境跑 A9**（迁移、鉴权、R2 上传、幂等写入、导出）——唯一未验收的里程碑，
    需要用户提供测试 Worker / D1 / R2。
-12. **归并目录详情页**：13915 条资源只对应 11560 个独立 hostname，
-   3279 条资源位于多页站点上、2355 次重复抓取（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57）。
-   一个目录站只需要判定一次。**导出层已做（2026-12-01）**：`plan --one-per-site` 按站点收敛，
-   628 条入口 → **408 个站点**，收掉 **220 条（35%）** 重复（`publicapis.lol` 14 条指向同一地址、
-   `news.ycombinator.com` 12 条）。默认不开，因为少数站真有 2–3 个不同入口。
-   **库层仍未做**：资源身份含 `target_url`，要归并得全量重放，代价大——先看导出层够不够用。
+12. ~~归并目录详情页~~ **已做（2026-12-01）**：迁移 `0013_resource_merge.sql` 加 `resources.merged_into`，
+    `merge-sites` 按 hostname 选代表行（有入口的优先），把其余 2355 条指过去。**不删数据**——
+    被归并的行照旧在库里，默认查询隐藏它们，`include_merged=true` 看全量，`--undo` 清空即撤销。
+    实测 13915 → **11560 条可见**（正好等于域名数），重跑 `changing: 0` 幂等，导出行数 11560。
+    **入口行没跟着搬**：`submissions.entry_id` 引用 `<resource_id>:<capability>`，改挂会让已记录的
+    提交指向不存在的入口，所以入口层的去重由 `plan --one-per-site` 负责（628 → 408 个站）。
+    两层的分工见 [submission-plan.md](submission-plan.md) 5.1。
 13. **`not_found` 8153 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
    常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
    收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 1426 条需要住宅 IP，

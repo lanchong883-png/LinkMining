@@ -73,6 +73,9 @@ linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
 linkmining entries --changed                             # 入口页改版过的（内容指纹变了）
+linkmining merge-sites --dry-run                         # 目录详情页归并：先看要改多少条
+linkmining merge-sites                                   # 写回 merged_into（13915 → 11560 条可见）
+linkmining merge-sites --undo                            # 撤销归并，清空 merged_into
 linkmining verify-link --from-submissions --target https://mysite.com --due-days 14  # 按记录复检
 
 # 判定质量评估（先抽样，人工填 label，再算指标）

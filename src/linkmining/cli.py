@@ -17,7 +17,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from . import conditions, downloads, evaluation, health, plan, verify
+from . import conditions, downloads, evaluation, health, merge, plan, verify
 from . import entries as entry_rules
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
@@ -856,6 +856,26 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
     return summary
 
 
+def merge_sites(worker, dry_run=False, undo=False):
+    """把同一 hostname 下的详情页资源归并到一个代表行（`merged_into`）。
+
+    13915 条资源只对应 11560 个域名：`addons.mozilla.org` 的 26 个插件页、`reddit.com`
+    的 71 个帖子页各自成了独立资源，对外链机会来说它们都是一个站。归并之后默认查询
+    只看代表行，检测和分析也就不会再对同一个站重复跑。
+
+    **不删数据**：被归并的行留在库里，只是 `merged_into` 指向代表行；`--undo` 清空即可撤销。
+    """
+    rows_ = list(rows(worker, {"include_merged": "true"}))
+    changes = merge.unmerge(rows_) if undo else merge.plan_merge(rows_)
+    summary = merge.summarize(rows_, changes)
+    if not dry_run:
+        for offset in range(0, len(changes), 500):
+            worker.request("POST", "/resources/merge",
+                           json={"items": changes[offset:offset + 500]})
+    summary["written"] = 0 if dry_run else len(changes)
+    return summary
+
+
 def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, delay=1.0,
                      capability=None, retry_cost=None, due_days=None):
     """读入口页，判定要不要钱、要不要注册、要不要互链。
@@ -1443,6 +1463,9 @@ def parser():
                                help="只看入口页改版过的（page_hash 与上一次不同）")
     entry_listing.add_argument("--capability", help="只看指定能力的入口")
     entry_listing.add_argument("--limit", type=int, default=200, help="最多输出多少条")
+    merging = sub.add_parser("merge-sites")
+    merging.add_argument("--dry-run", action="store_true", help="只算要改哪些，不写回")
+    merging.add_argument("--undo", action="store_true", help="撤销全部归并（清空 merged_into）")
     sampling = sub.add_parser("sample-sites")
     sampling.add_argument("--per-verdict", type=int, default=10, help="每个结论抽多少条")
     sampling.add_argument("--seed", default="lm", help="抽样种子（同一 seed 抽到同一批）")
@@ -1581,6 +1604,10 @@ def main():
                 for item in result["items"]:
                     print(pack(item))
                 print(json.dumps({"count": result["count"]}, ensure_ascii=False))
+                return 0
+            elif args.command == "merge-sites":
+                print(json.dumps(merge_sites(worker, args.dry_run, args.undo),
+                                 ensure_ascii=False))
                 return 0
             elif args.command == "entries":
                 filters = {}
