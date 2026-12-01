@@ -106,7 +106,8 @@ Recall = TP / (TP + FN)
 资源里，47 个直接写回；另 25 个被 `--retry-found` 的保护挡住（重抓判成非 `found` 时不写回，
 防止临时抽风改结论），用 `--allow-downgrade` 点名重跑后 23 条降成 `not_found`、1 条
 `no_entry`、1 条改判 `directory`。还有 7 条挂在已归并资源上（`analyze-entries` 不碰这类），
-确认 `submissions` 为 0 条、无引用风险后直接删行。**最终 profile 10 条**（删前 81 条）。
+确认 `submissions` 为 0 条、无引用风险后直接删行。**最终 profile 10 条**（删前 81 条；
+其中 6 条是 4.2 节按 URL 去重时合并掉的，不是规则判错）。
 清单侧的直接后果：33 条"先去注册"的假动作消失，2 个站改指向更准的 URL
 （`getlatka.com` `/auth/signup` → `/add`，`thesaasdirectory.com` `/register-here/` →
 `/create-listing/`）。
