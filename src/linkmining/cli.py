@@ -453,7 +453,7 @@ def export(worker, filters, output, kind):
 
 def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not_found=False,
                     dry_run=False, delay=1.0, timeout=8, workers=4, deep=False, sitemap=False,
-                    retry_found=False):
+                    retry_found=False, only_ids=None):
     """抓首页判定提交入口，结果批量写回。
 
     只有 `no_entry`（站点性质决定没有入口）才会把资源置为 dropped。抓取失败记 `blocked`、
@@ -463,10 +463,19 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     全量实测首页只能覆盖 3.7%，入口大多挂在 /contact、/write-for-us 这类子页上。
 
     并发只提高不同站点之间的吞吐；同一站点的请求间隔仍由 `set_request_delay` 保证。
+
+    `only_ids` 按 id 精确选取（`--input` 从 CSV 取）。`--retry-not-found` 会把全库
+    8153 条 `not_found` 一起排进队列，只想补跑新导入的一批时，靠 `--limit` 取前 N 条
+    是在赌排序，不是选择——2026-12-01 导入 1253 个站那次就需要只跑这一批。
     """
     # 同一个站可能有多条资源（marketingtoolslist.com 有 44 条），必须限速。
     set_request_delay(delay)
     filters = {"category": category} if category else {}
+    wanted = set(only_ids) if only_ids is not None else None
+
+    def keep(row):
+        return wanted is None or row["id"] in wanted
+
     statuses = ["pending"]
     if retry_blocked:
         statuses.append("blocked")
@@ -481,6 +490,8 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     for status in statuses:
         if status == "pending":
             for row in rows(worker, {**filters, "entry_status": status}):
+                if not keep(row):
+                    continue
                 queue.append(row)
                 if len(queue) >= limit:
                     break
@@ -488,7 +499,8 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
         # 重试必须轮转。接口按 id 排序返回，直接取前 N 条会让每轮重试同一批站点
         # （实测 retry 2、retry 3 命中数与 retry 1 几乎完全相同，found 为 1 和 0）。
         # 按上次检查时间升序，刚重试过的自然排到后面。
-        retry_rows = list(rows(worker, {**filters, "entry_status": status}))
+        retry_rows = [row for row in rows(worker, {**filters, "entry_status": status})
+                      if keep(row)]
         retry_rows.sort(key=lambda row: row.get("entry_checked_at") or "")
         queue.extend(retry_rows[: max(0, limit - len(queue))])
 
@@ -1493,6 +1505,8 @@ def parser():
                            help="首页没入口时下探页脚/导航子页（每站最多 4 个额外请求）")
     analyzing.add_argument("--sitemap", action="store_true",
                            help="首页没入口时在 sitemap 里找投稿路径（每站最多 7 个额外请求）")
+    analyzing.add_argument("--input", type=Path,
+                           help="只分析 CSV 里 id 列列出的资源（补跑某一批，不碰存量）")
     exporting = sub.add_parser("export")
     exporting.add_argument("--format", choices=["csv", "xlsx"], required=True)
     exporting.add_argument("--output", type=Path, required=True)
@@ -1545,7 +1559,7 @@ def main():
                     worker, args.limit, args.category, args.retry_blocked,
                     args.retry_not_found, args.dry_run,
                     args.delay, args.timeout, args.workers, args.deep, args.sitemap,
-                    args.retry_found,
+                    args.retry_found, read_ids(args.input) if args.input else None,
                 )
             elif args.command == "check-sites":
                 only_ids = read_ids(args.input) if args.input else None

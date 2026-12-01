@@ -3260,6 +3260,55 @@ class FakeWorker:
         raise AssertionError(f"unexpected {method} {path}")
 
 
+class AnalyzeInputTest(unittest.TestCase):
+    """`analyze-entries --input` 只跑指定 id。
+
+    `--retry-not-found` 会把全库 8000 多条 `not_found` 一起排进队列。只想补跑刚导入
+    的一批时，靠 `--limit` 取前 N 条是在赌排序（接口按 id 排，新导入的 id 是哈希，
+    没有任何顺序上的保证），不是在做选择。
+    """
+
+    def row(self, rid, hostname):
+        return {"id": rid, "hostname": hostname, "website_url": f"https://{hostname}/",
+                "category": "directory", "entry_status": "not_found",
+                "entry_checked_at": None}
+
+    class StatusWorker(FakeWorker):
+        """/resources 按 entry_status 过滤。
+
+        共享的 FakeWorker 不看查询参数，于是同一条资源会在 `pending` 和 `not_found`
+        两个轮次里各排一次，把"队列里有几条"测成两倍——过滤器坏没坏都看不出来。
+        """
+
+        def request(self, method, path, *, params=None, json=None, **kwargs):
+            if method == "GET" and path == "/resources":
+                status = (params or {}).get("entry_status")
+                items = [r for r in self.resources
+                         if status is None or r.get("entry_status") == status]
+                return {"items": items, "after": None}
+            return super().request(method, path, params=params, json=json, **kwargs)
+
+    def run_with(self, only_ids):
+        worker = self.StatusWorker([], resources=[self.row("a", "a.example"),
+                                                  self.row("b", "b.example")])
+        # 抓取全部失败：这个用例只关心"谁进了队列"，不关心判定结果。
+        with patch.object(cli, "fetch", side_effect=CollectionError("download_http_403")):
+            return cli.analyze_entries(worker, limit=10, retry_not_found=True, workers=1,
+                                       dry_run=True, only_ids=only_ids)
+
+    def test_only_ids_limits_the_queue(self):
+        summary = self.run_with({"a"})
+        self.assertEqual(summary["queued"], 1)
+        self.assertEqual(summary["blocked"], 1)
+
+    def test_no_filter_queues_everything(self):
+        self.assertEqual(self.run_with(None)["queued"], 2)
+
+    def test_unknown_id_queues_nothing(self):
+        # 传了库里不存在的 id 时不能退化成"全跑"——那会静默跑一整个库。
+        self.assertEqual(self.run_with({"zzz"})["queued"], 0)
+
+
 class SubmissionRecordTest(unittest.TestCase):
     """记录提交：entry_id 必须真实存在，resource_id / entry_url 由库里的入口补齐。"""
 
