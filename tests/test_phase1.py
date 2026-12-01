@@ -2239,6 +2239,21 @@ class HostDedupTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual({item["verdict"] for item in worker.checks}, {"dead"})
 
+    def test_rows_without_hostname_are_not_merged(self):
+        """没有 hostname 的行各自成组——空 key 会把它们撮成一堆，当成同一个站判一次。"""
+        rows = [{"id": "a" * 64, "hostname": None, "website_url": "https://x.example/one",
+                 "site_verdict": None, "site_checked_at": None, "site_failures": 0},
+                {"id": "b" * 64, "hostname": None, "website_url": "https://y.example/two",
+                 "site_verdict": None, "site_checked_at": None, "site_failures": 0}]
+        worker = FakeWorker([], resources=rows)
+        calls = []
+        with patch("linkmining.cli.health.check_site",
+                   side_effect=lambda url, timeout=10: (calls.append(url),
+                                                        health.SiteCheck("alive", "ok"))[1]):
+            summary = cli.check_sites(worker, limit=10, workers=1, force=True)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(summary["deduped"], 0)
+
     def test_blocked_root_does_not_trigger_a_second_request(self):
         """只有 404/410 才回探：403 是对方在挡，换个路径问也一样，白花一次请求。"""
         rows = [self.row("a" * 64, "https://x.example/repo/"),

@@ -715,7 +715,9 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
     # 一次，只有也死了才认。
     groups: dict[str, list] = {}
     for row in queue:
-        groups.setdefault(row.get("hostname") or "", []).append(row)
+        # 没有 hostname 的（数据异常）各自成组，别被空 key 撮成一堆当成同一个站。
+        key = row.get("hostname") or f"id:{row.get('id')}"
+        groups.setdefault(key, []).append(row)
 
     def path_of(row):
         return urlsplit(row.get("website_url") or "").path or "/"
@@ -813,7 +815,7 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             if health.is_environment_failure(result.reason):
                 environment_broken += 1
             print(
-                f"[{index}/{len(queue)}] {row['hostname']:<38} {effective:<10} {result.reason}"
+                f"[{index}/{len(queue)}] {(row.get('hostname') or ''):<38} {effective:<10} {result.reason}"
                 + (f" → dead（连续 {failures} 次）" if escalated else ""),
                 file=sys.stderr,
             )
@@ -908,7 +910,7 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
         for index, (item, result) in enumerate(pool.map(probe, queue), start=1):
             if result is None:
                 summary["skipped"] += 1
-                print(f"[{index}/{len(queue)}] {item.get('hostname',''):<34} skip", file=sys.stderr)
+                print(f"[{index}/{len(queue)}] {(item.get('hostname') or ''):<34} skip", file=sys.stderr)
                 continue
             summary[result.cost] = summary.get(result.cost, 0) + 1
             batch.append({
@@ -921,7 +923,7 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
                 "evidence": result.evidence,
             })
             print(
-                f"[{index}/{len(queue)}] {item.get('hostname',''):<34} "
+                f"[{index}/{len(queue)}] {(item.get('hostname') or ''):<34} "
                 f"cost={result.cost:<8} reg={result.registration:<9} recip={result.reciprocal}",
                 file=sys.stderr,
             )
