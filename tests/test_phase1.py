@@ -2271,6 +2271,31 @@ class HostDedupTest(unittest.TestCase):
         self.assertEqual(calls, ["https://x.example/"])
 
 
+class EntryRowsTest(unittest.TestCase):
+    """`/entries` 每页 50 条、按 id 排序，游标是上一页最后一条的 id。
+
+    分页写错有两种表现，都不会报错：只看第一页（628 条入口只拿到 50 条），
+    或者游标不前进（无限循环）。
+    """
+
+    def test_walks_every_page(self):
+        class Paged:
+            def __init__(self):
+                self.pages = [([{"id": "a"}, {"id": "b"}], "b"), ([{"id": "c"}], None)]
+                self.calls = []
+
+            def request(self, method, path, *, params=None, **kwargs):
+                self.calls.append(dict(params or {}))
+                items, after = self.pages[len(self.calls) - 1]
+                return {"items": items, "after": after}
+
+        worker = Paged()
+        rows = list(cli.entry_rows(worker, {"changed": "true"}))
+        self.assertEqual([row["id"] for row in rows], ["a", "b", "c"])
+        self.assertEqual(worker.calls, [{"changed": "true"},
+                                        {"changed": "true", "after": "b"}])
+
+
 class PageFingerprintTest(unittest.TestCase):
     """入口页内容指纹：回答状态码回答不了的问题。
 

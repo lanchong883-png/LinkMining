@@ -920,6 +920,9 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
         try:
             return item, conditions.read_conditions(html, target), fingerprint
         except Exception:  # noqa: BLE001 - 单页解析异常不该中断整批
+            # 解析失败时把指纹一起丢掉，不要"只写指纹"：写回会顺带把
+            # `conditioned_at` 刷成现在，等于替一条没读成功的入口记了一次复检，
+            # 到期复检就再也挑不到它了。
             return item, None, fingerprint
 
     summary = {"queued": len(queue), "free": 0, "paid": 0, "unknown": 0, "skipped": 0,
