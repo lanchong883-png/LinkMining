@@ -1428,16 +1428,19 @@ TIER_FILL = {
     "noform": "FCE4D6",     # 浅橙
     "costly": "F2F2F2",     # 浅灰
     "unreachable": "EDEDED",
+    "excluded": "EDEDED",   # 只在 --include-dropped 时出现
 }
 
 
-def export_plan(worker, output, one_per_site=False):
+def export_plan(worker, output, one_per_site=False, include_dropped=False):
     """把全部入口按可执行性分层，导出 xlsx。
 
     数据全部来自库里的既有证据，不重新抓取——分层是对已有结论的重新组织，
     不是新一轮判定。已有提交记录的入口会被排除：清单是待办，不是全量。
 
     `one_per_site` 按站点收敛：同一个站的同一个入口只留一条（见 `plan.one_per_site`）。
+    `include_dropped` 把「没有投稿表单又没有登录入口」「站点性质不收」这两类也写进去，
+    默认不写——它们在清单里没有下一步动作，只会让人一行行翻。
     """
     entries = [plan.from_row(item) for item in entry_rows(worker, {})]
     done = {item["entry_id"] for item in list_submissions(worker, {}).get("items", [])}
@@ -1445,6 +1448,9 @@ def export_plan(worker, output, one_per_site=False):
     # 记录里可能有已失效的入口（站点改版后入口被重建），它们不会出现在 entries 里，
     # 所以按实际排除的行数报，而不是记录总数。
     excluded = sum(1 for entry in entries if entry.entry_id in done)
+    dropped = {}
+    if not include_dropped:
+        items, dropped = plan.executable(items)
     collapsed = 0
     if one_per_site:
         before = len(items)
@@ -1458,7 +1464,7 @@ def export_plan(worker, output, one_per_site=False):
 
     for entry, tier, reason in items:
         sheet.append([
-            plan.TIERS[tier][0],
+            plan.tier_name(tier),
             entry.hostname,
             entry.capability,
             entry.entry_url,
@@ -1481,7 +1487,8 @@ def export_plan(worker, output, one_per_site=False):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
     for row in sheet.iter_rows(min_row=2):
-        tier = next((key for key, (name, _order) in plan.TIERS.items() if name == row[0].value), None)
+        tier = next((key for key in (*plan.TIERS, *plan.OTHER_TIER_NAMES)
+                     if plan.tier_name(key) == row[0].value), None)
         fill = PatternFill("solid", fgColor=TIER_FILL[tier]) if tier else None
         for cell in row:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
@@ -1490,7 +1497,7 @@ def export_plan(worker, output, one_per_site=False):
 
     book.save(output)
     return {"entries": len(items), "already_submitted": excluded,
-            "collapsed": collapsed,
+            "collapsed": collapsed, "dropped": dropped,
             "tiers": plan.summarize(items), "file": str(output)}
 
 
@@ -1580,6 +1587,8 @@ def parser():
                           help="xlsx 输出路径")
     planning.add_argument("--one-per-site", action="store_true",
                           help="同一个站只留一条（按站点收敛，默认保留全部入口）")
+    planning.add_argument("--include-dropped", action="store_true",
+                          help="连「没有投稿表单也没有登录入口」「站点性质不收」一起导出（默认不导出）")
     recording = sub.add_parser("submit-record")
     recording.add_argument("--entry-id", help="入口 id（<resource_id>:<capability>）")
     recording.add_argument("--status", choices=SUBMIT_STATUSES, default="submitted",
@@ -1713,7 +1722,8 @@ def main():
                         args.dry_run, args.delay,
                     )
             elif args.command == "plan":
-                response = export_plan(worker, args.output, args.one_per_site)
+                response = export_plan(worker, args.output, args.one_per_site,
+                                       args.include_dropped)
             elif args.command == "submit-record":
                 if args.input:
                     records = read_submission_rows(args.input)

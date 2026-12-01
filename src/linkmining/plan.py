@@ -42,6 +42,28 @@ TIERS = {
     "unreachable": ("站点不可达", 9),
 }
 
+# 结论是"别做"的层。**不进清单**，但要能报出条数——不然"为什么少了"没人答得上。
+#
+# 为什么去掉而不是留着：清单是待办。这两类留在里面没有下一步动作，用户只能一行行
+# 翻"这行我该干嘛"：
+#   noform    页面没有表单，也没有登录入口——要么只能发邮件，要么根本没入口。
+#             发邮件不在本工具射程内（没有邮箱字段，也没有发送通道）。
+#   excluded  站点性质不接受博客或产品提交（文档站、公司站）。
+DROPPED_TIERS = ("noform", "excluded")
+
+# 能收博客（guest post）或产品信息的站点性质。`docs`（文档站）和 `corporate`
+# （公司站）不收——在那上面找到的"入口"多半是联系我们表单。
+SUBMISSION_SITE_KINDS = {"directory", "editorial", "forum", "profile_site", "platform"}
+
+# 不在 `TIERS` 里的结论也要有显示名，`--include-dropped` 导出时要用。
+OTHER_TIER_NAMES = {"excluded": "站点性质不收博客或产品"}
+
+
+def tier_name(tier):
+    if tier in TIERS:
+        return TIERS[tier][0]
+    return OTHER_TIER_NAMES.get(tier, tier)
+
 # 有账号信誉门槛的平台：注册完还不能发，新号发带链接的内容会被删/折叠/限流。
 #
 # 这份名单是人工维护的，只收**已经确认**有门槛的平台，宁可漏也不滥：
@@ -75,6 +97,7 @@ class Entry:
     is_primary: bool
     price_hint: str | None = None
     entry_id: str = ""
+    site_kind: str | None = None
 
     @property
     def has_form(self):
@@ -83,6 +106,11 @@ class Entry:
         if value is None:
             return bool(self.evidence.get("form_fields"))
         return bool(value)
+
+    @property
+    def login_entry(self):
+        """页面上有没有登录/注册入口。没跑过这一版 `check-conditions` 的老数据返回 False。"""
+        return bool(self.evidence.get("login_entry"))
 
     @property
     def form_kind(self):
@@ -137,9 +165,16 @@ def classify(entry):
 
     但页面写明"要注册才能提交"时，注册要求排在这一串判断前面：这类页常常只露出
     登录口或搜索框，投稿表单在登录后才给，按结构判会误报成"没有投稿表单"。
+
+    最后一道：没有投稿表单的页面，看它有没有登录入口。能登录说明表单在登录之后，
+    值得先去建账号；连登录口都没有的，就是只能发邮件或者根本没入口——不进清单。
     """
     if entry.site_verdict not in (None, "alive"):
         return "unreachable", f"站点当前 {entry.site_verdict}"
+    # 站点性质不对就不用往下看了：文档站和公司站不收博客，也不收产品信息。
+    # `site_kind` 为 None 的老数据不在这里排除——不知道不等于不行。
+    if entry.site_kind and entry.site_kind not in SUBMISSION_SITE_KINDS:
+        return "excluded", f"站点性质是 {entry.site_kind}，不收博客或产品提交"
     # 花钱和要求互链是硬排除，优先级高于"有表单"——能填也做不了。
     if entry.cost == "paid":
         return "costly", f"页面标价 {entry.price_hint or '未知'}"
@@ -169,12 +204,13 @@ def classify(entry):
             return "account", "页面写明要先注册才能提交，当前页面没露出表单"
         return "account", "页面明确要求先注册"
 
-    if kind == "subscribe":
-        return "noform", "页面只有邮箱订阅框，不是投稿表单"
-    if kind == "search":
-        return "noform", "页面只有搜索框，不是投稿表单"
-    if kind == "none":
-        return "noform", "入口页没有表单，只能邮件联系"
+    if kind in ("subscribe", "search", "none"):
+        # 没有投稿表单时，唯一还能往下走的路是"先登录"。有登录入口就归到注册层，
+        # 没有就说明这一页确实没戏——只能发邮件或者压根没入口，不进清单。
+        what = {"subscribe": "只有邮箱订阅框", "search": "只有搜索框"}.get(kind, "没有表单")
+        if entry.login_entry:
+            return "account", f"页面{what}，但有登录入口，先建账号再看"
+        return "noform", f"页面{what}，也没有登录入口"
     if kind == "unknown":
         # 有表单，但结构上判断不出是不是投稿表单（单个输入框、没有 textarea/select，
         # 路径也不是 /submit 这类）。这种情况不能算"有投稿表单"——那正是「值得试」
@@ -182,7 +218,10 @@ def classify(entry):
         return "unclear", "有表单，但看不出是不是投稿表单"
 
     if not entry.has_form:
-        return "noform", "入口页没有表单，只能邮件联系"
+        # 老数据没有 `form_kind`，只能看"有没有可填控件"。这里同样按登录入口分流。
+        if entry.login_entry:
+            return "account", "页面没有表单，但有登录入口，先建账号再看"
+        return "noform", "页面没有表单，也没有登录入口"
     if entry.cost == "free":
         return "free", "免费 + 有投稿表单，可以直接填"
     return "unpriced", "已确认投稿表单，页面没写价格"
@@ -252,6 +291,23 @@ def summarize(items):
     return {tier: counts.get(tier, 0) for tier in TIERS}
 
 
+def executable(items):
+    """去掉"别做"的层，返回 (留下的, 被去掉的条数)。
+
+    清单是待办。没有投稿表单又没有登录入口的、站点性质不收博客/产品的，留在里面
+    没有下一步动作——用户只能一行行翻"这行我该干嘛"。去掉不等于丢数据：入口行还在
+    库里，`dropped` 把每层去掉了多少条报出来，要查随时查得到。
+    """
+    kept = []
+    dropped = {}
+    for item in items:
+        if item[1] in DROPPED_TIERS:
+            dropped[item[1]] = dropped.get(item[1], 0) + 1
+            continue
+        kept.append(item)
+    return kept, {tier: dropped.get(tier, 0) for tier in DROPPED_TIERS}
+
+
 def from_row(row):
     """从库行构造 Entry。row 需要带 condition_evidence / fields_json。"""
     fields = json.loads(row["fields_json"]) if row["fields_json"] else []
@@ -269,6 +325,7 @@ def from_row(row):
         is_primary=bool(row["is_primary"]),
         price_hint=row["price_hint"],
         entry_id=row.get("id") or "",
+        site_kind=row.get("site_kind"),
     )
 
 

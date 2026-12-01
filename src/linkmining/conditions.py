@@ -185,6 +185,82 @@ def _price_hint(text):
     return match.group(0)
 
 
+# 内嵌表单的**地址形态**。收的是"这条 URL 就是一个表单"，不是"这个域名是表单服务"。
+#
+# 为什么不能按域名匹配：
+#   1. `convertflow.com/write-for-us` 页脚有 "ConvertFlow vs Typeform"、"vs Jotform"
+#      的对比链接，按域名会把这一页判成投稿页。
+#   2. 实测 40 个判成 `none` 的提交页里 7 个带 `googletagmanager.com/ns.html` 的
+#      noscript iframe——统计图不是表单。
+# 所以只认这些路径形态：真正内嵌的表单长这样 `loxr142exnq.typeform.com/to/xxx`、
+# `docs.google.com/forms/d/e/xxx`、`tally.so/r/xxx`。
+EMBEDDED_FORM_URLS = (
+    re.compile(r"//[a-z0-9-]+\.typeform\.com/to/", re.I),
+    re.compile(r"//docs\.google\.com/forms/d/(?:e/)?", re.I),
+    re.compile(r"//forms\.gle/", re.I),
+    re.compile(r"//(?:form\.)?jotform\.com/(?:form/)?\d{6,}", re.I),
+    re.compile(r"//airtable\.com/(?:embed|shr)", re.I),
+    re.compile(r"//tally\.so/r/", re.I),
+    re.compile(r"//(?:forms\.)?fillout\.com/(?:t|fill)/", re.I),
+    re.compile(r"//forms\.office\.com/r/", re.I),
+    re.compile(r"//[a-z0-9-]+\.wufoo\.com/forms/", re.I),
+    re.compile(r"//share\.hsforms\.com/", re.I),
+    re.compile(r"//forms\.zohopublic\.com/", re.I),
+    re.compile(r"//paperform\.co/[a-z0-9-]+/", re.I),
+)
+
+
+def embedded_form(soup):
+    """页面里塞的第三方表单地址；没有就返回空串。
+
+    只看属性值（`href` / `src` / `data-*`），不看正文——正文里提到 Typeform 是在写文章，
+    属性里的 typeform 链接才是让人去填的表单。
+    """
+    for tag in soup.find_all(True):
+        for value in tag.attrs.values():
+            for item in value if isinstance(value, list) else (value,):
+                if not isinstance(item, str) or len(item) > 500:
+                    continue
+                for pattern in EMBEDDED_FORM_URLS:
+                    match = pattern.search(item)
+                    if match:
+                        return match.group(0).lstrip("/")
+    return ""
+
+
+# 登录/注册入口。**没有投稿表单**的页面还值不值得留，全看这个：能登录说明表单在
+# 登录之后，注册完还有戏；连登录口都没有，就是只能发邮件或者根本没入口，留着没用。
+#
+# 边界要卡死：`/join-our-newsletter`、`/register-domain`、`/signup-guide` 都不是入口，
+# 所以只认路径段正好是这些词（后面紧跟 `/` `?` `#` `.` 或结尾）。
+LOGIN_PATH = re.compile(
+    r"/(wp-login|log-?in|sign-?in|sign-?up|signup|register|registration|create-?account|"
+    r"create-an-account|join|account)(?=[/?#.]|$)",
+    re.I,
+)
+LOGIN_TEXT = re.compile(
+    r"^(log ?in|sign ?in|sign ?up|register|registration|create (a free |an )?account|"
+    r"join( for free)?|my account|account)$",
+    re.I,
+)
+
+
+def login_entry(soup):
+    """页面上有没有登录/注册入口。
+
+    看锚文本也看地址：很多站的页头只有一个 "Log in" 链接，地址是 `/auth/login`；
+    也有反过来的，地址是 `/wp-login.php`、锚文本是 "Enter"。两边都看才不漏。
+    """
+    for anchor in soup.find_all("a", href=True):
+        href = (anchor["href"] or "").strip()
+        if href and LOGIN_PATH.search(urlsplit(href).path or ""):
+            return True
+        text = anchor.get_text(" ", strip=True)
+        if text and LOGIN_TEXT.match(text):
+            return True
+    return False
+
+
 def form_kind(soup, url=""):
     """这个页面上的表单是干什么的。
 
@@ -205,9 +281,18 @@ def form_kind(soup, url=""):
     表单否则会一直落在 unknown 里。路径规则复用 `entries.ENTRY_RULES`，不另写一份。
 
     多个表单时取最强的：页脚订阅框 + 正文投稿表单 = submission。
+
+    有些站的投稿表根本不在自己的 HTML 里，而是塞了一个第三方表单（Typeform、Google
+    Forms、Jotform）。这种页面 `find_all("form")` 是空的，判 `none` 会把真机会说成
+    "没有投稿表单"——所以再看一眼 iframe，见 `embedded_form`。
     """
     forms = soup.find_all("form")
     if not forms:
+        embedded = embedded_form(soup)
+        if embedded:
+            # 内嵌表单 + 投稿路径 = 投稿页。路径不像投稿页时只能说"不知道"，
+            # 不能凭"页面上有个 Typeform"就说是投稿表单——它可能是报名表。
+            return "submission" if url and _is_submission_path(url) else "unknown"
         return "none"
     rank = {"submission": 4, "login": 3, "unknown": 2, "subscribe": 1, "search": 0}
     # 从 None 开始，不能从 unknown 开始：unknown 的优先级比 subscribe 高，会让
@@ -280,7 +365,10 @@ def read_conditions(html, url=""):
     haystack = f"{text} {form_text}"
 
     fields = _form_fields(soup)
-    has_form = bool(soup.select("form textarea, form input:not([type=hidden]):not([type=password])"))
+    embedded = embedded_form(soup)
+    # 内嵌的第三方表单也算"有东西可填"：`has_form` 只查 `<form>`，Typeform 那种页面
+    # 一个 `<form>` 都没有，不算进来会让它掉回「没有投稿表单」。
+    has_form = bool(soup.select("form textarea, form input:not([type=hidden]):not([type=password])")) or bool(embedded)
     kind = form_kind(soup, url)
     submission_context = bool(
         fields or kind in ("submission", "unknown")
@@ -292,7 +380,9 @@ def read_conditions(html, url=""):
     # 第一版只算了不存，导出时只能看 form_fields 是否为空，而字段名归一失败的表单
     # （中文站、自定义字段）会被当成没有表单。
     evidence = {"text_chars": len(text), "form_fields": fields, "has_form": has_form,
-                "form_kind": kind}
+                "form_kind": kind, "login_entry": login_entry(soup)}
+    if embedded:
+        evidence["embedded_form"] = embedded
 
     # 强信号直接采信；弱信号（"no charge"、"100% free"）要求两点：
     # 和提交语义相邻，且来自正文而不是表单控件。

@@ -201,7 +201,7 @@ async function entries(env: Env, params: URLSearchParams) {
   const after = params.get("after") || "";
   if (after) { conditions.push("e.id > ?"); values.push(after); }
   const { results } = await env.DB.prepare(
-    `SELECT e.*, r.hostname, r.entry_status, r.site_verdict
+    `SELECT e.*, r.hostname, r.entry_status, r.site_verdict, r.site_kind
        FROM resource_entries e JOIN resources r ON r.id=e.resource_id
       WHERE ${conditions.join(" AND ")} ORDER BY e.id LIMIT 50`,
   ).bind(...values).all<{ id: string }>();

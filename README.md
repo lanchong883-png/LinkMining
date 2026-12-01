@@ -68,7 +68,7 @@ linkmining analyze-entries --retry-blocked               # 重试上次抓取失
 linkmining check-conditions --limit 100                  # 入口要不要钱/注册/互链
 linkmining check-conditions --due-days 90                # 复检：只重判 90 天前判过的入口
 linkmining verify-link --source SRC --target DST         # 已发布链接还在不在、是否 dofollow
-linkmining plan --output submission-plan.xlsx            # 八层清单，已提交的自动排除
+linkmining plan --output submission-plan.xlsx            # 分层清单，已提交的自动排除
 linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（628 行 → 408 个站）
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
@@ -143,7 +143,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [eval/README.md](eval/README.md) | **可复算的评估集**：118 条样本 + 人工标注 + 取证，修复前后各一份 |
 | [docs/entry-conditions.md](docs/entry-conditions.md) | 入口提交条件：费用、注册、互链、六条判定防线、到期复检 |
 | [docs/link-verification.md](docs/link-verification.md) | 链接验证：存在性、rel 标记、落点与跳转链 |
-| [docs/submission-plan.md](docs/submission-plan.md) | 可执行清单：八层分级、为什么分层不打分 |
+| [docs/submission-plan.md](docs/submission-plan.md) | 可执行清单：分层判定、为什么分层不打分、哪些不进清单 |
 | [docs/submission-tracking.md](docs/submission-tracking.md) | 提交执行记录：五态流转、为什么一个入口一行、冗余列的作用 |
 | [docs/handoff.md](docs/handoff.md) | **交接文档**：当前进度、已验证项、阻塞、下一步 |
 | [docs/retrospective.md](docs/retrospective.md) | **复盘**：核验方法、误判类型、投入产出账、哪些结论还不成立 |
@@ -151,7 +151,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 
 ## 当前状态
 
-**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22），**Phase 2/3/4/5 核心已落地**（站点存活五类、多入口存储与证据链、提交条件判定、链接验证），**Phase 6 有清单与执行记录**（八层分级 + 提交五态流转）。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，**38 组查询（Google 17 + GitHub 21）实测得到 13915 个资源、11560 个独立站点、9 个分类**。
+**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22），**Phase 2/3/4/5 核心已落地**（站点存活五类、多入口存储与证据链、提交条件判定、链接验证），**Phase 6 有清单与执行记录**（分层清单 + 提交五态流转）。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，**38 组查询（Google 17 + GitHub 21）实测得到 13915 个资源、11560 个独立站点、9 个分类**。
 
 **未做**：垃圾页识别、按类型 P/R 评估集、索引信号、管理界面、价值分。**已决定不做**：远端 Cloudflare 部署（本地验收已覆盖同一份代码与迁移，见 [docs/acceptance.md](docs/acceptance.md)）。
 

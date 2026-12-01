@@ -2751,6 +2751,76 @@ class EntryConditionsTest(unittest.TestCase):
                 '<form><input name="title"><textarea></textarea></form>')
         self.assertEqual(self.read(html).evidence["form_kind"], "submission")
 
+    def test_embedded_third_party_form_is_a_submission_form(self):
+        """投稿表塞在 Typeform / Google Forms 里时，页面一个 `<form>` 都没有。
+
+        实测 40 个判成 `none` 的提交页里 4 个是这样（`aitools.inc/submit` 是 Typeform、
+        `promo.com/blog/write-for-us` 是 Google Forms）。判 `none` 会把真机会说成
+        "没有投稿表单，只能邮件联系"。
+        """
+        html = ('<html><body><h1>Submit your tool</h1>'
+                '<iframe src="https://form.typeform.com/to/abc123"></iframe></body></html>')
+        c = self.read(html)
+        self.assertEqual(c.evidence["form_kind"], "submission")
+        self.assertTrue(c.has_form)
+        self.assertIn("typeform.com/to/", c.evidence["embedded_form"])
+
+    def test_a_link_to_a_form_counts_as_an_embedded_form(self):
+        """`promo.com/blog/write-for-us` 的投稿表是一个 `docs.google.com/forms/d/e/…` 链接。
+
+        没有 iframe、没有 `<form>`，只有一个 `<a href>`——不认这个就会把真投稿页判成
+        "没有投稿表单"。
+        """
+        html = ('<html><body><p>Submit your article</p>'
+                '<a href="https://docs.google.com/forms/d/e/1FAIpQLSf/viewform">Open form</a>'
+                '</body></html>')
+        c = self.read(html)
+        self.assertEqual(c.evidence["form_kind"], "submission")
+        self.assertIn("docs.google.com/forms/d/e/", c.evidence["embedded_form"])
+
+    def test_competitor_comparison_links_are_not_forms(self):
+        """`convertflow.com/write-for-us` 页脚有 "ConvertFlow vs Typeform"、"vs Jotform"。
+
+        按域名匹配会把这一页判成投稿页；按表单地址形态匹配就不会。
+        """
+        html = ('<html><body><h1>Write for us</h1>'
+                '<a href="/vs/typeform">ConvertFlow vs Typeform</a>'
+                '<a href="/vs/jotform">ConvertFlow vs Jotform</a></body></html>')
+        c = self.read(html)
+        self.assertEqual(c.evidence["form_kind"], "none")
+        self.assertFalse(c.has_form)
+        self.assertNotIn("embedded_form", c.evidence)
+
+    def test_tracking_iframe_is_not_a_form(self):
+        """`googletagmanager.com` 的 noscript 图也是 iframe——那不是表单。
+
+        抽查的 40 个页面里 7 个带这个 iframe，把它当表单会凭空造出一批"投稿页"。
+        """
+        html = ('<html><body><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-X">'
+                '</iframe></body></html>')
+        c = self.read(html)
+        self.assertEqual(c.evidence["form_kind"], "none")
+        self.assertFalse(c.has_form)
+
+    def test_embedded_form_on_a_non_submit_path_is_unclear(self):
+        """页面上有个内嵌表单，但路径不像投稿页——只能说不知道，不能说是投稿表单。"""
+        html = '<iframe src="https://tally.so/r/xyz"></iframe>'
+        c = conditions.read_conditions(html, "https://example.com/about")
+        self.assertEqual(c.evidence["form_kind"], "unknown")
+
+    def test_login_entry_detected_from_a_nav_link(self):
+        """没有投稿表单的页面还值不值得留，全看有没有登录入口。"""
+        self.assertTrue(self.read('<a href="/auth/login">Log in</a>').evidence["login_entry"])
+        self.assertTrue(self.read('<a href="/register/">Sign up</a>').evidence["login_entry"])
+        # 地址看不出、锚文本说了的也算（`/wp-login.php` + "Enter"）。
+        self.assertTrue(self.read('<a href="/wp-login.php">Enter</a>').evidence["login_entry"])
+
+    def test_login_entry_ignores_lookalike_links(self):
+        """`/join-our-newsletter`、`/signup-guide` 不是登录入口，别把页面留成"有戏"。"""
+        html = ('<a href="/join-our-newsletter">Join our newsletter</a>'
+                '<a href="/signup-guide">How to sign up</a>')
+        self.assertFalse(self.read(html).evidence["login_entry"])
+
     def test_free_submission(self):
         html = """
         <html><body><h1>Submit your tool</h1>
@@ -3160,6 +3230,44 @@ class PlanTierTest(unittest.TestCase):
         tier, _reason = plan.classify(self.entry(
             registration="unknown", evidence={"has_form": False, "form_kind": "none"}))
         self.assertEqual(tier, "noform")
+
+    def test_missing_form_with_a_login_entry_is_kept_as_account(self):
+        """没有投稿表单，但页面有登录入口——表单在登录之后，值得先去建账号。"""
+        tier, reason = plan.classify(self.entry(
+            evidence={"has_form": False, "form_kind": "none", "login_entry": True}))
+        self.assertEqual(tier, "account")
+        self.assertIn("登录入口", reason)
+
+    def test_missing_form_without_a_login_entry_is_dropped(self):
+        """连登录口都没有：要么只能发邮件，要么根本没入口，留在清单里没有下一步动作。"""
+        tier, reason = plan.classify(self.entry(
+            evidence={"has_form": False, "form_kind": "none", "login_entry": False}))
+        self.assertEqual(tier, "noform")
+        self.assertIn("没有登录入口", reason)
+
+    def test_search_box_with_a_login_entry_is_kept(self):
+        tier, _reason = plan.classify(self.entry(
+            evidence={"has_form": True, "form_kind": "search", "login_entry": True}))
+        self.assertEqual(tier, "account")
+
+    def test_dropped_tiers_leave_the_plan(self):
+        items = [(self.entry(), "free", "x"), (self.entry(), "noform", "y"),
+                 (self.entry(), "excluded", "z")]
+        kept, dropped = plan.executable(items)
+        self.assertEqual([item[1] for item in kept], ["free"])
+        self.assertEqual(dropped, {"noform": 1, "excluded": 1})
+
+    def test_site_kind_that_cannot_take_submissions_is_excluded(self):
+        """文档站和公司站不收博客，也不收产品信息。"""
+        for kind in ("docs", "corporate"):
+            tier, reason = plan.classify(self.entry(site_kind=kind))
+            self.assertEqual(tier, "excluded", kind)
+            self.assertIn(kind, reason)
+
+    def test_unknown_site_kind_is_not_excluded(self):
+        """不知道站点性质不等于不行——老数据 `site_kind` 是 None。"""
+        self.assertEqual(plan.classify(self.entry(site_kind=None))[0], "free")
+        self.assertEqual(plan.classify(self.entry(site_kind="directory"))[0], "free")
 
     def test_nurture_beats_registration(self):
         """Reddit 注册完照样发不出去，不能说成"投稿前要先建账号"。
