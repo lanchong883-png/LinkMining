@@ -4,12 +4,12 @@
 | --- | --- |
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `cf4b4e2`（Measure verdict accuracy on 118 labelled sites） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（628 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（六层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（628 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（七层分级 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) · [质量评估](evaluation.md) · [验收](acceptance.md) |
 
 ## 1. 一页速览
 
-**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出六层可执行清单 → 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（13915 条资源 → 11560 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
+**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出七层可执行清单（「要先养号」单列一层，见 [可执行清单](submission-plan.md) 4.1）→ 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（13915 条资源 → 11560 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
 
 **还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、JS 渲染页里的链接、增量发现与自动重评分、价值分与置信度、管理界面、外部数据源导入。远端 Cloudflare 部署**已决定不做**（见 [验收](acceptance.md)），`wrangler.jsonc` 的 `database_id` 保持全零占位，本地跑不受影响。
 
@@ -37,7 +37,7 @@
 | `src/linkmining/health.py` | 站点存活与性质检测：DNS/HTTP/内容三层，五类结论，复检间隔 | `check-sites` 命令；见 [站点健康](site-health.md) |
 | `src/linkmining/conditions.py` | 入口提交条件：费用、注册、互链、表单字段 | `check-conditions` 命令；见 [入口条件](entry-conditions.md) |
 | `src/linkmining/verify.py` | 已发布链接验证：存在性、rel 标记、落点与跳转链 | `verify-link` 命令；见 [链接验证](link-verification.md) |
-| `src/linkmining/plan.py` | 可执行清单：六层分级与排序、按站点收敛 | `plan` 命令；见 [可执行清单](submission-plan.md) |
+| `src/linkmining/plan.py` | 可执行清单：七层分级与排序、按站点收敛 | `plan` 命令；见 [可执行清单](submission-plan.md) |
 | `src/linkmining/merge.py` | 目录详情页归并：选代表行、算 `merged_into`、撤销 | `merge-sites` 命令；迁移 0013 |
 | `src/linkmining/evaluation.py` | 分层抽样与分类指标（混淆矩阵、每类 P/R） | `sample-sites` / `evaluate-sites`；见 [质量评估](evaluation.md) |
 | `eval/` | 可复算的判定质量评估集（样本 + 人工标注 + 取证） | 进仓库而不是 `tmp/`——第一次的 20 条就是这么丢的 |
@@ -57,7 +57,7 @@ LINKMINING_TEST_URL=http://127.0.0.1:8788 \
   LINKMINING_TOKEN=<token> python -m unittest discover -s tests -v   # 共 134 项
 ```
 
-134 项全通过（128 离线 + 6 集成），其中 6 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认、存活结论只认五类、链接结论只认四类。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），`MultiEntryTest` 5 项覆盖多入口保留、`discover` 签名不变、证据字段、主入口与 `submission_url` 一致、同 URL 多能力，`SiteHealthTest` 9 项覆盖停放页宽严、挑战页优先、占位页、账号停用、复检间隔与状态码解析，`AccountStepTest` 3 项覆盖注册页识别与误判边界，`PlanTierTest` 13 项覆盖六层分级、硬排除优先级与同层排序，`LinkVerifyTest` 11 项覆盖同页多链、rel 多值、跟踪参数、www 归一与落点分离，`LinkPairCsvTest` 3 项覆盖输入解析，`EntryConditionsTest` 18 项覆盖免费/付费/注册/互链判定、`$1` 噪声、站名与表单选项误判、`suspended` 与 `paid_option`，抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
+134 项全通过（128 离线 + 6 集成），其中 6 项集成用例跑在 8788 端口的隔离实例上（`tmp/test-state`），不碰开发库。集成用例覆盖：双渠道采集、断点恢复后续跑、对象先上传后登记失败再补写、资料版本变化、429 进重试队列、CSV/XLSX 导出、放弃资源必须已确认、存活结论只认五类、链接结论只认四类。`EntryDiscoveryTest` 41 项覆盖本文档记录的全部误判场景（词边界、内容页/浏览页排除、`mode=register`、跨站、深挖与 sitemap 候选），`MultiEntryTest` 5 项覆盖多入口保留、`discover` 签名不变、证据字段、主入口与 `submission_url` 一致、同 URL 多能力，`SiteHealthTest` 9 项覆盖停放页宽严、挑战页优先、占位页、账号停用、复检间隔与状态码解析，`AccountStepTest` 3 项覆盖注册页识别与误判边界，`PlanTierTest` 24 项覆盖七层分级、硬排除优先级、养号的域名边界匹配与同层排序，`LinkVerifyTest` 11 项覆盖同页多链、rel 多值、跟踪参数、www 归一与落点分离，`LinkPairCsvTest` 3 项覆盖输入解析，`EntryConditionsTest` 18 项覆盖免费/付费/注册/互链判定、`$1` 噪声、站名与表单选项误判、`suspended` 与 `paid_option`，抓取层的证书降级、Host 不带端口、gzip 解压、重定向自循环另有 4 项在 `ParsingTest`。CI 在 `.github/workflows/ci.yml`，分 lint + 离线测试、Worker 类型检查与构建、集成测试三个 job。
 
 **集成测试必须用隔离实例**，否则测试数据会写进本地开发库（本轮核验时发现库里混入了 `example` 查询产生的假资源，已清理）：
 
@@ -237,7 +237,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `site_verdict`，alive 11839、blocked 1082、transient 579、dead 402、parked 13。
    464 个有入口的站里 463 个 alive。`dead` 每条都有硬证据（NXDOMAIN 285 / 404 112 / 410 5）。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
-7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 六层分级（53/321/68/116/69/1）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
+7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 七层分级（53/321/68/0/116/69/1，其中「要先养号」当前为空）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
 8. ~~等本机出口恢复后重跑评估集~~ **已做（2026-12-01），而且"网络坏了"这个前提本身是错的**：
    `198.18.0.0/15` 不是解析器故障，是本机 TUN 代理的正常 fake-IP 模式，直连虚拟地址能拿到真
    内容（证书是真的）。真正的问题是 `is_global` 对这一段返回 False，我们把它当成"URL 写了内网
