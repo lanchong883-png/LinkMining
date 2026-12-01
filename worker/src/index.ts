@@ -160,6 +160,11 @@ async function resources(env: Env, params: URLSearchParams) {
       WHERE f.resource_id=r.id AND (fs.id=? OR fs.channel=?))`);
     values.push(source, source);
   }
+  // 有候选入口地址的：外部清单导入的站带着一个没验证过的 URL。要把它们挑出来
+  // 逐个验证，否则只能按 entry_status 全量翻一遍库（8000+ 条）。
+  if (params.get("has_submission") === "true") {
+    conditions.push("r.submission_url IS NOT NULL AND r.submission_url <> ''");
+  }
   const { results } = await env.DB.prepare(`SELECT r.*,
     (SELECT json_group_array(json_object('source_id', s.id, 'source_url', s.url, 'asset_url', a.final_url,
         'asset_hash', a.blob_hash, 'locator', rec.locator, 'parser_version', rec.version,

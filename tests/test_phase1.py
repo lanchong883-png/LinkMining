@@ -3309,6 +3309,116 @@ class AnalyzeInputTest(unittest.TestCase):
         self.assertEqual(self.run_with({"zzz"})["queued"], 0)
 
 
+class CandidateEntryTest(unittest.TestCase):
+    """`analyze-entries --from-submission`：验证外部清单给的候选地址。
+
+    这批地址是人工填的，没验证过就不能进清单；但也不能因为"没验证过"就丢掉——
+    验证一次只要一个请求。三种结果必须分开，否则以后分不清是谁的问题：
+      地址没了（404）→ 清单过时了
+      页面不是入口页   → 清单指错了地方
+      抓不到（403/robots）→ 我们没看到，不能下结论
+    """
+
+    def row(self, url, category="directory"):
+        return {"id": "a" * 64, "hostname": "x.example", "website_url": "https://x.example/",
+                "submission_url": url, "category": category, "entry_status": "blocked",
+                "entry_checked_at": None}
+
+    def run_one(self, url, page=None, error=None, category="directory"):
+        worker = FakeWorker([], resources=[self.row(url, category)])
+        fetch = patch.object(cli, "fetch", side_effect=error) if error else \
+            patch.object(cli, "fetch", return_value=page)
+        with fetch:
+            summary = cli.analyze_entries(worker, limit=10, workers=1, dry_run=True,
+                                          only_ids={"a" * 64}, from_submission=True)
+        return summary
+
+    def page(self, html, url="https://x.example/submit"):
+        return Download(body=html.encode("utf-8"), url=url, content_type="text/html")
+
+    def test_capability_comes_from_the_sheet_category(self):
+        self.assertEqual(cli.candidate_capability({"category": "guest_post"})[0], "article")
+        self.assertEqual(cli.candidate_capability({"category": "product_launch"})[0], "product")
+
+    def test_capability_falls_back_to_path(self):
+        url = "https://x.example/write-for-us"
+        self.assertEqual(cli.candidate_capability({"category": "unknown",
+                                                   "submission_url": url})[0], "article")
+
+    def test_capability_default_is_recorded_as_a_guess(self):
+        capability, basis = cli.candidate_capability(
+            {"category": "unknown", "submission_url": "https://x.example/"})
+        self.assertEqual(capability, "directory")
+        self.assertIn("默认", basis)
+
+    def test_confirmed_candidate_becomes_found(self):
+        summary = self.run_one("https://x.example/submit",
+                               page=self.page('<form><textarea name="a"></textarea></form>'))
+        self.assertEqual(summary["found"], 1)
+
+    def test_confirmed_candidate_is_tagged_as_a_candidate(self):
+        """入口行要能区分"首页找到的"和"外部清单给的"。
+
+        Worker 读的是顶层 `method`；只写在 evidence 里会落成默认值 `homepage`，
+        以后回看时会把清单地址当成自己抓到的。
+        """
+        captured = []
+
+        class Recording(FakeWorker):
+            def request(self, method, path, *, params=None, json=None, **kwargs):
+                if method == "POST" and path == "/resources/analysis":
+                    captured.extend(json["items"])
+                    return {"updated": len(json["items"])}
+                return super().request(method, path, params=params, json=json, **kwargs)
+
+        worker = Recording([], resources=[self.row("https://x.example/submit")])
+        with patch.object(cli, "fetch",
+                          return_value=self.page('<form><textarea name="a"></textarea></form>')):
+            cli.analyze_entries(worker, limit=10, workers=1,
+                                only_ids={"a" * 64}, from_submission=True)
+        self.assertEqual(captured[0]["entries"][0]["method"], "candidate")
+
+    def test_rejected_candidate_creates_no_entry_row(self):
+        """被拒的候选不能留下入口行。
+
+        Worker 写库时不看 entry_status，`entries` 里有几条就建几条。第一次跑真实数据时
+        忘了清空，97 个"没通过验证"的地址照样成了入口——清单里混进一批假入口。
+        """
+        captured = []
+
+        class Recording(FakeWorker):
+            def request(self, method, path, *, params=None, json=None, **kwargs):
+                if method == "POST" and path == "/resources/analysis":
+                    captured.extend(json["items"])
+                    return {"updated": len(json["items"])}
+                return super().request(method, path, params=params, json=json, **kwargs)
+
+        worker = Recording([], resources=[self.row("https://x.example/submit")])
+        with patch.object(cli, "fetch",
+                          return_value=self.page("<html><body><h1>Hello</h1></body></html>")):
+            summary = cli.analyze_entries(worker, limit=10, workers=1,
+                                          only_ids={"a" * 64}, from_submission=True)
+        self.assertEqual(summary["not_found"], 1)
+        self.assertEqual(captured[0]["entries"], [])
+
+    def test_dead_candidate_is_not_found_not_blocked(self):
+        """地址 404 是"清单过时了"，不是"我们没看到"。"""
+        summary = self.run_one("https://x.example/submit",
+                               error=CollectionError("download_http_404"))
+        self.assertEqual(summary["not_found"], 1)
+        self.assertEqual(summary["blocked"], 0)
+
+    def test_non_entry_page_is_not_found(self):
+        summary = self.run_one("https://x.example/submit",
+                               page=self.page("<html><body><h1>Hello</h1></body></html>"))
+        self.assertEqual(summary["not_found"], 1)
+
+    def test_blocked_candidate_stays_blocked(self):
+        summary = self.run_one("https://x.example/submit",
+                               error=CollectionError("robots_disallowed"))
+        self.assertEqual(summary["disallowed"], 1)
+
+
 class SubmissionRecordTest(unittest.TestCase):
     """记录提交：entry_id 必须真实存在，resource_id / entry_url 由库里的入口补齐。"""
 

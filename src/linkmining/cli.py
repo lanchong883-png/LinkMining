@@ -451,9 +451,45 @@ def export(worker, filters, output, kind):
         workbook.save(output)
 
 
+# 清单类别 → 能力。外部清单只给了"这是哪一类站"，没给"这是哪种入口"，
+# 验证候选地址时要给入口行填一个能力（能力也是入口 id 的一部分）。
+CAPABILITY_BY_CATEGORY = {
+    "directory": "directory",
+    "guest_post": "article",
+    "product_launch": "product",
+    "profile": "profile",
+    "forum": "forum",
+    "comment": "comment",
+}
+
+# 类别是 unknown 时退回看路径。顺序即优先级。
+PATH_CAPABILITY = (
+    ("article", ("write-for-us", "write_for_us", "guest-post", "guestpost", "contribute")),
+    ("product", ("product", "launch", "showcase", "startup")),
+    ("profile", ("profile", "signup", "register", "join")),
+    ("directory", ("submit", "addurl", "add-url", "add", "listing", "directory")),
+)
+
+
+def candidate_capability(row):
+    """给外部清单的候选入口猜一个能力，返回 (能力, 依据)。
+
+    猜错的影响有限——能力只用来显示和拼入口 id，不参与分层判定；但依据要写进证据，
+    否则以后没人知道这个 `article` 是从哪儿来的。
+    """
+    mapped = CAPABILITY_BY_CATEGORY.get(row.get("category") or "")
+    if mapped:
+        return mapped, "清单类别"
+    path = (urlsplit(row.get("submission_url") or "").path or "").lower()
+    for name, needles in PATH_CAPABILITY:
+        if any(needle in path for needle in needles):
+            return name, "路径关键词"
+    return "directory", "默认（看不出类型，按目录站算）"
+
+
 def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not_found=False,
                     dry_run=False, delay=1.0, timeout=8, workers=4, deep=False, sitemap=False,
-                    retry_found=False, only_ids=None):
+                    retry_found=False, only_ids=None, from_submission=False):
     """抓首页判定提交入口，结果批量写回。
 
     只有 `no_entry`（站点性质决定没有入口）才会把资源置为 dropped。抓取失败记 `blocked`、
@@ -467,6 +503,10 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     `only_ids` 按 id 精确选取（`--input` 从 CSV 取）。`--retry-not-found` 会把全库
     8153 条 `not_found` 一起排进队列，只想补跑新导入的一批时，靠 `--limit` 取前 N 条
     是在赌排序，不是选择——2026-12-01 导入 1253 个站那次就需要只跑这一批。
+
+    `from_submission=True` 换一条完全不同的路：不抓首页找入口，而是拿资源上已经有的
+    `submission_url`（外部清单人工填的）直接当候选，只验证它是不是真的入口页。
+    这类地址没验证过就不能进清单，但也不能因为"没验证过"就丢掉——验证一次只要一个请求。
     """
     # 同一个站可能有多条资源（marketingtoolslist.com 有 44 条），必须限速。
     set_request_delay(delay)
@@ -487,22 +527,32 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     if retry_found:
         statuses.append("found")
     queue = []
-    for status in statuses:
-        if status == "pending":
-            for row in rows(worker, {**filters, "entry_status": status}):
-                if not keep(row):
-                    continue
-                queue.append(row)
-                if len(queue) >= limit:
-                    break
-            continue
-        # 重试必须轮转。接口按 id 排序返回，直接取前 N 条会让每轮重试同一批站点
-        # （实测 retry 2、retry 3 命中数与 retry 1 几乎完全相同，found 为 1 和 0）。
-        # 按上次检查时间升序，刚重试过的自然排到后面。
-        retry_rows = [row for row in rows(worker, {**filters, "entry_status": status})
-                      if keep(row)]
-        retry_rows.sort(key=lambda row: row.get("entry_checked_at") or "")
-        queue.extend(retry_rows[: max(0, limit - len(queue))])
+    if from_submission:
+        # 不看 entry_status：候选地址恰恰出现在 blocked / disallowed / not_found 这些
+        # "抓不到入口"的资源上，按状态挑会正好漏掉要验的那批。
+        for row in rows(worker, {**filters, "has_submission": "true"}):
+            if not keep(row):
+                continue
+            queue.append(row)
+            if len(queue) >= limit:
+                break
+    else:
+        for status in statuses:
+            if status == "pending":
+                for row in rows(worker, {**filters, "entry_status": status}):
+                    if not keep(row):
+                        continue
+                    queue.append(row)
+                    if len(queue) >= limit:
+                        break
+                continue
+            # 重试必须轮转。接口按 id 排序返回，直接取前 N 条会让每轮重试同一批站点
+            # （实测 retry 2、retry 3 命中数与 retry 1 几乎完全相同，found 为 1 和 0）。
+            # 按上次检查时间升序，刚重试过的自然排到后面。
+            retry_rows = [row for row in rows(worker, {**filters, "entry_status": status})
+                          if keep(row)]
+            retry_rows.sort(key=lambda row: row.get("entry_checked_at") or "")
+            queue.extend(retry_rows[: max(0, limit - len(queue))])
 
     def dig(html, base_url, category):
         """首页没有入口时，下探页脚/导航里挑出的子页。"""
@@ -596,7 +646,70 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
             return None
         return None
 
+    def reject(verdict, why):
+        """候选没通过验证：降级 not_found，并且**不能带着入口行**。
+
+        `entry_rules.unconfirmed` 只把 URL 置空、保留了 `entries`，而 Worker 写库时
+        不看 `entry_status`，照样会为 `entries` 里每一条建入口行。结果就是验证失败的
+        地址照样进了库——2026-12-01 第一次跑时 97 条被拒的地址全成了入口行。
+        这里显式清空：没验证过的地址不能变成入口。
+        """
+        return {**entry_rules.unconfirmed(verdict, why), "entries": []}
+
+    def probe_candidate(row):
+        """只验证资源上已有的候选地址，不去首页找入口。
+
+        失败分两种，含义完全不同：
+          - 地址本身没了（404/410）→ `unconfirmed`：站点可能还在，是这个地址过时了
+          - 抓不到（robots/403/超时）→ `blocked`：我们没看到，不能下结论
+        把两者混成 `not_found`，以后就分不清"清单错了"和"我们没看到"。
+        """
+        url = row["submission_url"]
+        capability, basis = candidate_capability(row)
+        verdict = {
+            "site_kind": None,
+            "opportunity": capability,
+            "capabilities": json.dumps([capability], ensure_ascii=False),
+            "entry_status": "found",
+            "entry_reason": "",
+            "submission_url": url,
+            "entries": [
+                {
+                    "capability": capability,
+                    "url": url,
+                    "score": 0,
+                    # method 要写在顶层：Worker 写库时读的是 `entry.method`，
+                    # 只放在 evidence 里会落成默认值 `homepage`，看起来像首页发现的。
+                    "method": "candidate",
+                    "evidence": {
+                        "anchor_text": "",
+                        "matched_path": urlsplit(url).path or "/",
+                        "source_page": url,
+                        "method": "candidate",
+                        "capability_basis": basis,
+                    },
+                }
+            ],
+            "status": "active",
+        }
+        try:
+            page = fetch(url, robots=True, timeout=timeout)
+        except CollectionError as error:
+            reason = str(error)
+            if reason.startswith(("download_http_404", "download_http_410")):
+                return row, reject(verdict, "候选地址已失效")
+            return row, entry_rules.blocked(reason)
+        except (OSError, UnicodeError) as error:
+            return row, entry_rules.blocked(type(error).__name__)
+        ok, why = entry_rules.confirm_entry(decode_text(page.body), url)
+        if not ok:
+            return row, reject(verdict, why)
+        verdict["entry_reason"] = f"外部清单给的候选入口，入口页{why}（能力按{basis}推断）"
+        return row, _attach_page(verdict, page, url)
+
     def probe(row):
+        if from_submission:
+            return probe_candidate(row)
         url = row["website_url"]
         try:
             page = fetch(url, robots=True, timeout=timeout)
@@ -1507,6 +1620,8 @@ def parser():
                            help="首页没入口时在 sitemap 里找投稿路径（每站最多 7 个额外请求）")
     analyzing.add_argument("--input", type=Path,
                            help="只分析 CSV 里 id 列列出的资源（补跑某一批，不碰存量）")
+    analyzing.add_argument("--from-submission", action="store_true",
+                           help="不抓首页找入口，只验证资源上已有的候选地址（外部清单导入的）")
     exporting = sub.add_parser("export")
     exporting.add_argument("--format", choices=["csv", "xlsx"], required=True)
     exporting.add_argument("--output", type=Path, required=True)
@@ -1560,6 +1675,7 @@ def main():
                     args.retry_not_found, args.dry_run,
                     args.delay, args.timeout, args.workers, args.deep, args.sitemap,
                     args.retry_found, read_ids(args.input) if args.input else None,
+                    args.from_submission,
                 )
             elif args.command == "check-sites":
                 only_ids = read_ids(args.input) if args.input else None

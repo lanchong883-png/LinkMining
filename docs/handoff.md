@@ -19,9 +19,9 @@
 
 **当前最大风险**：入口分析已全量跑完，**13915 条资源全部有结论，pending 清零**，但**命中率在长尾衰减**。最后这 5711 条先抽 300 条验算，found 8 条（2.7%）；全量实跑 found 140 条（2.45%），低于前 8104 条的 4.0%。也就是说继续扩查询的边际收益已经很薄——**下一步应该往 Phase 2 走，而不是继续堆资源**。
 
-**当前最大的空档不在工具，在动作**：清单里有 838 个可执行入口（可直接做 102 / 值得试 402 / 要先注册 75 / 只能人工联系 179 / 要花钱 80，按站点收敛后），`submissions` 表 **0 条记录**，`link_checks` 也 **0 条**——一个站都还没投。管线是通的，验证过的部分也够用；剩下的是有人真的去填表。
+**当前最大的空档不在工具，在动作**：清单里有 928 个可执行入口（可直接做 116 / 值得试 442 / 要先注册 85 / 只能人工联系 195 / 要花钱 86 / 不可达 4，按站点收敛后），`submissions` 表 **0 条记录**，`link_checks` 也 **0 条**——一个站都还没投。管线是通的，验证过的部分也够用；剩下的是有人真的去填表。
 
-**2026-12-01 导入了一批外部清单**：Google Sheets 1612 行 → 去重 1566 个域名 → 与库内重叠 312、表单工具 5、占位 1 → 新增 1253、复活 20。全量核实后 alive 1031 / blocked 115 / transient 82 / dead 36 / parked 9；对 1029 个活站跑入口分析，**358 个找到提交入口**（34.8%，远高于长尾的 2.45%——这批是人筛过的外链站），产出 767 条新入口，条件判定后 free 190 / paid 47 / unknown 510。清单从 628 条涨到 1395 条。踩到的坑：入口分析写回时把 `submission_url` 无条件置空，洗掉 818 条人工填的地址（已改 `COALESCE` 并从源表恢复 276 条）。
+**2026-12-01 导入了一批外部清单**：Google Sheets 1612 行 → 去重 1566 个域名 → 与库内重叠 312、表单工具 5、占位 1 → 新增 1253、复活 20。全量核实后 alive 1031 / blocked 115 / transient 82 / dead 36 / parked 9；对 1029 个活站跑入口分析，**358 个找到提交入口**（34.8%，远高于长尾的 2.45%——这批是人筛过的外链站），产出 767 条新入口，条件判定后 free 190 / paid 47 / unknown 510。清单从 628 条涨到 1395 条。踩到的坑：入口分析写回时把 `submission_url` 无条件置空，洗掉 818 条人工填的地址（已改 `COALESCE` 并从源表恢复 276 条）。**候选地址验证**：另有 335 个资源有清单地址但没入口行，用 `analyze-entries --from-submission` 逐个验证——只有 **90 条（27%）确认是入口页**，60 条页面根本不是投稿页、16 条指到登录页、23 条地址已失效、109 条抓不到、36 条 robots 拒绝。这 90 条按 `method=candidate` 入库，清单因此涨到 1485 条。
 
 七态分布（合计 13915）：`not_found` 8153 / `no_entry` 2695 / `blocked` 1426 / `dead` 834 / `found` 467 / `disallowed` 340。入口表 628 行覆盖 464 个资源、446 个不同入口地址，平均 1.35 条；其中 **38 个站真的有多个不同 URL 的入口**（如 `aiagentslisting.com` 同时有 `/write-for-us` 和 `/submit`），另有 112 个站是同一个 URL 对应多种能力（`/submit` 同时算 product 和 directory），不是真多入口。
 
@@ -239,7 +239,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `site_verdict`，alive 11839、blocked 1082、transient 579、dead 402、parked 13。
    464 个有入口的站里 463 个 alive。`dead` 每条都有硬证据（NXDOMAIN 285 / 404 112 / 410 5）。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
-7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 七层分级（180/638/107/0/322/148/0，其中「要先养号」当前为空）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
+7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 七层分级（195/679/117/0/335/155/4，其中「要先养号」当前为空）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
 8. ~~等本机出口恢复后重跑评估集~~ **已做（2026-12-01），而且"网络坏了"这个前提本身是错的**：
    `198.18.0.0/15` 不是解析器故障，是本机 TUN 代理的正常 fake-IP 模式，直连虚拟地址能拿到真
    内容（证书是真的）。真正的问题是 `is_global` 对这一段返回 False，我们把它当成"URL 写了内网
@@ -270,7 +270,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
     被归并的行照旧在库里，默认查询隐藏它们，`include_merged=true` 看全量，`--undo` 清空即撤销。
     实测 13915 → **11560 条可见**（正好等于域名数），重跑 `changing: 0` 幂等，导出行数 11560。
     **入口行没跟着搬**：`submissions.entry_id` 引用 `<resource_id>:<capability>`，改挂会让已记录的
-    提交指向不存在的入口，所以入口层的去重由 `plan --one-per-site` 负责（1395 → 838 个站）。
+    提交指向不存在的入口，所以入口层的去重由 `plan --one-per-site` 负责（1485 → 928 个站）。
     两层的分工见 [submission-plan.md](submission-plan.md) 5.1。
 13. **`not_found` 8153 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
    常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
