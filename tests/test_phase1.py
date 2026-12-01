@@ -594,6 +594,28 @@ class EntryDiscoveryTest(unittest.TestCase):
         self.assertEqual(capability, "product")
         self.assertEqual(entry, "https://launch-list.com/submit-product")
 
+    def test_one_url_is_one_entry_even_when_two_capabilities_match(self):
+        """`directory` 和 `product` 的词表重叠，同一个 URL 不能记两行。
+
+        "Submit a Tool" 同时命中两边（`directory.anchor` 收 tool、`product.anchor` 也收 tool），
+        以前会按两个能力各存一行。库里实测 1448 行有 431 行是这种重复，`directory` 583 行
+        里 393 行是 product 那行的影子——"这个站有几个入口"会被算成两个，实际只有一个表单。
+        完整能力列表由 `resources.capabilities` 保存，所以去重不丢信息。
+        """
+        html = """
+        <html><body>
+          <a href="/submit">Submit a Tool</a>
+          <a href="/about">About</a>
+        </body></html>
+        """
+        verdict = entries.analyze(html, "https://tooldirs.example.com/")
+        urls = [row["url"] for row in verdict["entries"]]
+        self.assertEqual(urls, ["https://tooldirs.example.com/submit"])
+        self.assertEqual(len(urls), len(set(urls)))
+        # 只留一行，但两个能力都还在 resources.capabilities 里。
+        self.assertEqual(verdict["entries"][0]["capability"], "product")
+        self.assertEqual(json.loads(verdict["capabilities"]), ["product", "directory"])
+
     def test_self_serve_capabilities_need_anchor_text(self):
         """`/signup` 每个 SaaS 都有，不能凭它断定能建博客。"""
         signup_only = """
@@ -3594,6 +3616,35 @@ class AnalyzeInputTest(unittest.TestCase):
     def test_unknown_id_queues_nothing(self):
         # 传了库里不存在的 id 时不能退化成"全跑"——那会静默跑一整个库。
         self.assertEqual(self.run_with({"zzz"})["queued"], 0)
+
+    def run_found(self, allow_downgrade):
+        """一个已 found 的资源，重抓直接 403。"""
+        row = self.row("a", "a.example")
+        row["entry_status"] = "found"
+        worker = self.StatusWorker([], resources=[row])
+        # dry_run 只影响写不写库，保护逻辑（kept / blocked 怎么分）照走。
+        with patch.object(cli, "fetch", side_effect=CollectionError("download_http_403")):
+            return cli.analyze_entries(worker, limit=10, retry_found=True, workers=1,
+                                       dry_run=True, only_ids={"a"},
+                                       allow_downgrade=allow_downgrade)
+
+    def test_retry_found_keeps_the_old_conclusion(self):
+        """`--retry-found` 是补入口用的，不是改结论用的：重抓失败不能把 found 抹掉。"""
+        summary = self.run_found(False)
+        self.assertEqual(summary["kept"], 1)
+        self.assertEqual(summary["blocked"], 0)
+
+    def test_allow_downgrade_writes_the_new_conclusion(self):
+        """规则收紧后要能真的撤掉旧结论，否则旧入口行永远留着。"""
+        summary = self.run_found(True)
+        self.assertEqual(summary.get("kept", 0), 0)
+        self.assertEqual(summary["blocked"], 1)
+
+    def test_allow_downgrade_requires_explicit_ids(self):
+        """降级是破坏性的，不能对全库一把梭。"""
+        worker = self.StatusWorker([], resources=[self.row("a", "a.example")])
+        with self.assertRaises(ValueError):
+            cli.analyze_entries(worker, limit=10, workers=1, allow_downgrade=True)
 
 
 class CandidateEntryTest(unittest.TestCase):

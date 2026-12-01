@@ -63,6 +63,8 @@ Recall = TP / (TP + FN)
 
 读这张表的几条注意事项：
 
+- **这张表测的是去重前的总体**。`directory` 那一行的召回分母还是当时的 583 行；2026-12-01
+  按 URL 去重后 `directory` 只剩 190 行，**这一行要重测才能引用**（见 4.2 节）。
 - **`article` 的 100% 召回不是好消息**。漏检样本 146 个站里 0 个有投稿页，所以点估计是
   100%；但样本只够把漏检率的上界压到 2.5% 左右，区间下界只有 41%。**「没抽到」不等于
   「没有」**，要收窄得扩样本。
@@ -73,7 +75,7 @@ Recall = TP / (TP + FN)
 - 置信区间用 95% Wilson，不用正态近似——`profile` 的 0/31 和 `forum` 的 27/27 都贴近边界，
   正态近似会给出超过 [0,1] 的区间。
 
-## 4. 三个发现，和据此做的修改
+## 4. 四个发现，和据此做的修改
 
 ### 4.1 `profile` 精度 0%：81 条里只有 4 条真的是「建资料」
 
@@ -100,10 +102,44 @@ Recall = TP / (TP + FN)
 **代价**：profile 从 81 条掉到个位数，召回也一起掉。这是有意的取舍——一个精度 0% 的能力
 等于没有，留着一个大而全的错集合只会让清单里多出几百条"先去注册"的假动作。
 
-**尚未生效**：库里那 81 条入口还是旧规则判的。要等下一次 `analyze-entries` 重跑才会按新
-规则写回。在那之前，`plan` 导出的清单仍包含这批——这是已知的时序差，不是遗漏。
+**已生效（2026-12-01）**：规则改完后按新规则重跑了这批站。72 个有 profile 入口的 `found`
+资源里，47 个直接写回；另 25 个被 `--retry-found` 的保护挡住（重抓判成非 `found` 时不写回，
+防止临时抽风改结论），用 `--allow-downgrade` 点名重跑后 23 条降成 `not_found`、1 条
+`no_entry`、1 条改判 `directory`。还有 7 条挂在已归并资源上（`analyze-entries` 不碰这类），
+确认 `submissions` 为 0 条、无引用风险后直接删行。**最终 profile 10 条**（删前 81 条）。
+清单侧的直接后果：33 条"先去注册"的假动作消失，2 个站改指向更准的 URL
+（`getlatka.com` `/auth/signup` → `/add`，`thesaasdirectory.com` `/register-here/` →
+`/create-listing/`）。
 
-### 4.2 `article` 未知率 18%：`write-for-us` 页常常没有表单
+### 4.2 同一个 URL 被两个能力各记一行：`directory` 有 2/3 是 `product` 的影子
+
+改完 profile 之后顺手核了一遍"一个站有几个入口"，发现更基础的问题：`directory` 和
+`product` 的锚文本词表大面积重叠，`Submit a Tool`、`Submit your startup` 这类锚文本两边
+都命中，于是**同一个 URL 按两个能力各存一行**。去重前的 1448 行里 431 行是这种重复：
+
+| 被删掉的那一行 | 条数 | 典型 |
+| --- | --- | --- |
+| `directory` | 393 | `tooldirs.com/submit`（锚文本 `Submit Your Tool`，同时算 product） |
+| `product` | 32 | 少数站 product 分低，directory 才是主标签 |
+| `profile` | 6 | `sooperarticles.com/list-your-business`（`List Your Business` 两边都收） |
+
+后果很具体：问"这个站有几个入口"会算成两个，实际只有一个表单；`directory` 583 行里
+393 行是 product 那行的影子，**目录站这个桶里其实大半是产品发布站**。
+
+修法是在 `entries.analyze()` 里按 URL 去重，`ranked` 已按 `(-score, CAPABILITY_ORDER)`
+排好，先到先得留下的就是证据最强的那条。**主入口一个都没变**（0 个资源的主能力改变），
+所以清单本身不受影响——变的只是"能力分布"这个统计口径。去重不丢信息：完整能力列表在
+`resources.capabilities` 里本来就是 `["product", "directory"]`。
+
+去重后：**1017 行 / 959 个资源 / 963 个不同 URL**，能力分布 product 496 / article 287 /
+directory 190 / forum 32 / profile 10 / blog 1 / page 1。
+
+**这张表要重测**。上面第 3 节的 P/R 是在去重前的总体里抽的样，`directory` 的样本里混着
+product 那批的影子，召回公式的分母（判有该能力的站数）也还是 583。去重后 `directory`
+只剩 190 行，样本要重新分层重抽、重新标注才能报数。**在那之前，`directory` 那一行的
+召回不要引用。** 精度受影响小一些（标的是"这页是不是该类入口"，页面本身没变）。
+
+### 4.3 `article` 未知率 18%：`write-for-us` 页常常没有表单
 
 `yes` 26 / `no` 7 / `unclear` 7。`unclear` 全是政策页和指南页：`submission-guidelines`、
 `submission-policy`、`Guest Posting Terms and Guidelines`——页面在讲「我们收什么样的稿」，
@@ -113,7 +149,7 @@ Recall = TP / (TP + FN)
 [可执行清单](submission-plan.md) 按「能不能直接填」算，会落到「没有投稿表单」。**同一批页
 在两个口径下结论不同是正常的**，不要拿一边的数去核另一边。
 
-### 4.3 `forum` 召回 32%：精度满分，但只在认出来的论坛上生效
+### 4.4 `forum` 召回 32%：精度满分，但只在认出来的论坛上生效
 
 `forum` 的前提是 `_is_forum(paths, soup)` 先认出这站是论坛。认不出就没有 forum 候选，
 注册页也不会被当成入口。146 个漏检站里 1 个是这种（`webhelpforums.net`，标题

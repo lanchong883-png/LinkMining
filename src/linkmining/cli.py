@@ -489,7 +489,8 @@ def candidate_capability(row):
 
 def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not_found=False,
                     dry_run=False, delay=1.0, timeout=8, workers=4, deep=False, sitemap=False,
-                    retry_found=False, only_ids=None, from_submission=False):
+                    retry_found=False, only_ids=None, from_submission=False,
+                    allow_downgrade=False):
     """抓首页判定提交入口，结果批量写回。
 
     只有 `no_entry`（站点性质决定没有入口）才会把资源置为 dropped。抓取失败记 `blocked`、
@@ -504,10 +505,18 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     8153 条 `not_found` 一起排进队列，只想补跑新导入的一批时，靠 `--limit` 取前 N 条
     是在赌排序，不是选择——2026-12-01 导入 1253 个站那次就需要只跑这一批。
 
+    `allow_downgrade=True` 解除 `--retry-found` 的保护：重抓后判成 `not_found` / `blocked`
+    的也写回，把原来的 `found` 覆盖掉。保护本身是对的（临时抽风不该改结论），但规则收紧
+    之后必须能真的把旧结论撤掉——2026-12-01 修 profile 的误命中时，25 个站因为这条保护
+    一直留着旧入口行。**只允许配 `--input` 用**，避免手滑对全库降级。
+
     `from_submission=True` 换一条完全不同的路：不抓首页找入口，而是拿资源上已经有的
     `submission_url`（外部清单人工填的）直接当候选，只验证它是不是真的入口页。
     这类地址没验证过就不能进清单，但也不能因为"没验证过"就丢掉——验证一次只要一个请求。
     """
+    # 降级是破坏性的：必须点名一批 id，不能对全库一把梭。
+    if allow_downgrade and only_ids is None:
+        raise ValueError("--allow-downgrade 必须配 --input 指定资源 id")
     # 同一个站可能有多条资源（marketingtoolslist.com 有 44 条），必须限速。
     set_request_delay(delay)
     filters = {"category": category} if category else {}
@@ -756,7 +765,7 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
         for row, verdict in pool.map(probe, queue):
             # 回填模式下这次只关心入口本身。站点临时抽风/改版会让重抓判成
             # not_found 或 blocked，那不是新结论，不该把原来的 found 覆盖掉。
-            if retry_found and verdict["entry_status"] != "found":
+            if retry_found and not allow_downgrade and verdict["entry_status"] != "found":
                 summary["checked"] += 1
                 summary["kept"] = summary.get("kept", 0) + 1
                 continue
@@ -1499,7 +1508,7 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
     它们都会在「已排除」那张表里列出来，理由和证据齐全。
 
     三张表：可执行清单（待办）、已排除（为什么不待办）、汇总（各层条数）。
-    结论全在库里，xlsx 只是把同一份结论换个形状——两张表加起来就是全部 1485 条，
+    结论全在库里，xlsx 只是把同一份结论换个形状——两张表加起来就是全部 1017 条，
     不会有一行既不在待办里也不在排除里。
     """
     entries = [plan.from_row(item) for item in entry_rows(worker, {})]
@@ -1732,6 +1741,8 @@ def parser():
                            help="首页没入口时在 sitemap 里找投稿路径（每站最多 7 个额外请求）")
     analyzing.add_argument("--input", type=Path,
                            help="只分析 CSV 里 id 列列出的资源（补跑某一批，不碰存量）")
+    analyzing.add_argument("--allow-downgrade", action="store_true",
+                           help="配 --retry-found 用：重抓后判成没入口也写回，撤销旧结论（必须配 --input）")
     analyzing.add_argument("--from-submission", action="store_true",
                            help="不抓首页找入口，只验证资源上已有的候选地址（外部清单导入的）")
     exporting = sub.add_parser("export")
@@ -1787,7 +1798,7 @@ def main():
                     args.retry_not_found, args.dry_run,
                     args.delay, args.timeout, args.workers, args.deep, args.sitemap,
                     args.retry_found, read_ids(args.input) if args.input else None,
-                    args.from_submission,
+                    args.from_submission, args.allow_downgrade,
                 )
             elif args.command == "check-sites":
                 only_ids = read_ids(args.input) if args.input else None

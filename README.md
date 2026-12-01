@@ -69,7 +69,7 @@ linkmining check-conditions --limit 100                  # 入口要不要钱/�
 linkmining check-conditions --due-days 90                # 复检：只重判 90 天前判过的入口
 linkmining verify-link --source SRC --target DST         # 已发布链接还在不在、是否 dofollow
 linkmining plan --output submission-plan.xlsx            # 分层清单，已提交的自动排除
-linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（1485 条 → 760 个站）
+linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（1017 条 → 729 个站）
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
 linkmining entries --changed                             # 入口页改版过的（内容指纹变了）
@@ -161,18 +161,18 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | --- | --- |
 | 资源 | **15168**（可见 12813，已归并 2355） |
 | 独立域名 | **12813**（待归并的重复组 0） |
-| 提交入口 | **1485** 条，覆盖 987 个资源 / 929 个域名 |
+| 提交入口 | **1017** 条，覆盖 959 个资源 / 905 个域名（963 个不同 URL，58 个站有多入口） |
 | 站点检测记录 | **16405** 次 |
 | 采集来源 | 271 个查询（Google 141 + GitHub 130） |
 | 原始资料 | 751 份，53480 条记录 |
 
 站点结论（每站最新）：`alive` 12870 / `blocked` 1193 / `transient` 652 / `dead` 433 / `parked` 20。
-入口结论：`not_found` 8713 / `no_entry` 2703 / `blocked` 1626 / **`found` 916** / `dead` 832 / `disallowed` 378，**`pending` 已清零**。
+入口结论：`not_found` 8736 / `no_entry` 2704 / `blocked` 1626 / **`found` 892** / `dead` 832 / `disallowed` 378，**`pending` 已清零**。
 
-可执行清单按站点收敛后 **760 个站**：免费可直接填 97 / 已确认表单未标价 327 / 要先注册 234 / 表单性质不明 11 / 要花钱或互链 87 / 站点不可达 4。分层规则见 [docs/submission-plan.md](docs/submission-plan.md)。
+可执行清单按站点收敛后 **729 个站**：免费可直接填 96 / 已确认表单未标价 314 / 要先注册 221 / 表单性质不明 7 / 要花钱或互链 87 / 站点不可达 4。分层规则见 [docs/submission-plan.md](docs/submission-plan.md)。
 
 **未做**：按类型 P/R 评估（Phase 3 门槛）、条件覆盖率（费用 72% 是 `unknown`）、索引信号、自动重评分、价值分、管理界面、增量发现。**已决定不做**：远端 Cloudflare 部署——本地验收已覆盖同一份代码与同一套迁移，见 [docs/acceptance.md](docs/acceptance.md)。
 
-**最大的空档不在工具，在动作**：`submissions` 0 条、`link_checks` 0 条——清单里有 760 个可执行站，一个都还没投。管线是通的，剩下的是有人真的去填表。
+**最大的空档不在工具，在动作**：`submissions` 0 条、`link_checks` 0 条——清单里有 729 个可执行站，一个都还没投。管线是通的，剩下的是有人真的去填表。
 
 Google 侧只到 17/30——不是代码问题，是搜索引擎自动采集在当前出口 IP 下被全线拦截（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 结果降级、Brave 429 后转人机验证）。要补齐剩下 13 组需要 SerpAPI key 或住宅 IP。GitHub 侧已跑满 20 组。

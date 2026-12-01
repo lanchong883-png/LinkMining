@@ -154,13 +154,14 @@ ENTRY_RULES = {
         #   3. 目录站上 `listing_site` 会把 self_serve 关掉、只凭 `/signup` 路径判 profile，
         #      再占 25 条。那批 URL 的注册页 `directory` 能力已经收了，profile 重复抢一遍
         #      只会让 profile 精度归零。现在不管什么站，profile 都只认锚文本。
+        # 另外 "Get Listed" 不收：它是提交条目，归 directory。两边都收就是同一个 URL
+        # 记两次，问「这个站有几个入口」时会算重。
         "anchor": re.compile(
             r"(create|make|set\s+up|build|add|list|submit)\s+"
             r"(your\s+|a\s+|an\s+)?(free\s+)?"
             r"(member\s+|business\s+|vendor\s+|company\s+|supplier\s+)?"
             r"(profile|listing|company|business)\b"
-            r"|(create|add|list)\s+yourself\b"
-            r"|get\s+listed\b",
+            r"|(create|add|list)\s+yourself\b",
             re.I,
         ),
         "self_serve": True,
@@ -906,10 +907,24 @@ def analyze(html, base_url, category=""):
 
     # 全部候选入口，按证据强度排序。写库时一个站可以有多行，
     # 第一行是 is_primary。没有 URL 的能力（comment 只有信号）不进来。
-    entries = [
-        {
+    #
+    # 一个 URL 只能算一个入口。`directory` 和 `product` 的锚文本词表大面积重叠
+    # （"Submit a Tool" 两边都命中），同一个 URL 会按两个能力各存一行。2026-12-01 实测
+    # 1448 行里 431 行是这种重复，其中 `directory` 583 行有 393 行是 product 那行的影子
+    # ——"这个站有几个入口"会算成两个，实际只有一个表单。
+    # 重复也不带来新信息：完整能力列表在 `resources.capabilities` 里已经是
+    # `["product", "directory"]`。`ranked` 已按 (-score, CAPABILITY_ORDER) 排好，
+    # 先到先得留下的就是证据最强的那条，所以主入口不会因此改变。
+    entries = []
+    seen_urls = set()
+    for name, candidate in ranked:
+        url = candidate[0]
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        entries.append({
             "capability": name,
-            "url": candidate[0],
+            "url": url,
             "score": candidate[1],
             "evidence": {
                 "anchor_text": candidate[2],
@@ -917,10 +932,7 @@ def analyze(html, base_url, category=""):
                 "source_page": base_url,
                 "method": "homepage",
             },
-        }
-        for name, candidate in ranked
-        if candidate[0]
-    ]
+        })
 
     if entry:
         return {
