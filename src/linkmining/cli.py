@@ -706,30 +706,55 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
     #
     # 代表 URL 选根路径：`check_site` 遇到深路径 404 本来就会回探根路径，
     # 直接从根开始少一次请求；没有根路径的取路径最短的那条。
+    #
+    # 反过来也要补：**根路径 404 不等于站点死了**。整站挂在子路径下的站点（GitHub
+    # Pages 的 `<user>.github.io/<repo>/`、`hsdm.harvard.edu/oralhealth/` 这类）根
+    # 路径本来就没有东西。25 个深路径域名实测有 3 个根路径与深路径结论不同，其中
+    # `dmitrybaranovskiy.github.io` 就是"深路径 200、根路径 404"——只探根会把它判成
+    # `dead`，而 `dead` 的复检间隔是 90 天。所以根路径判死时，用该站自己的深路径再问
+    # 一次，只有也死了才认。
     groups: dict[str, list] = {}
     for row in queue:
         groups.setdefault(row.get("hostname") or "", []).append(row)
 
+    def path_of(row):
+        return urlsplit(row.get("website_url") or "").path or "/"
+
     def pick(rows_for_host):
-        def rank(row):
-            path = urlsplit(row.get("website_url") or "").path or "/"
-            return (path != "/", len(path))
-        return min(rows_for_host, key=rank)
+        return min(rows_for_host, key=lambda row: (path_of(row) != "/", len(path_of(row))))
 
     def probe(group):
-        target = pick(group).get("website_url") or ""
+        chosen = pick(group)
+        target = chosen.get("website_url") or ""
         if not target:
             return group, health.SiteCheck("dead", "no_url")
         # 检测是批量的，任何一条出意外都不能打断整批——并发池里抛异常会把
         # 前面已经跑完的结果一起丢掉（入口分析阶段踩过这个坑）。
         try:
-            return group, health.check_site(target, timeout=timeout)
+            result = health.check_site(target, timeout=timeout)
         except Exception as error:  # noqa: BLE001 - 单站异常降级成临时失败
             return group, health.SiteCheck("transient", type(error).__name__)
+        if result.reason in ("http_404", "http_410") and path_of(chosen) == "/":
+            deeper = [row.get("website_url") for row in group
+                      if row.get("website_url") and path_of(row) != "/"]
+            if deeper:
+                retry = min(deeper, key=lambda url: len(urlsplit(url).path))
+                try:
+                    second = health.check_site(retry, timeout=timeout)
+                except Exception:  # noqa: BLE001 - 回探失败就用根路径的结论
+                    return group, result
+                if second.verdict != "dead":
+                    # 结论照给，但要留痕：这批站的结论来自深路径而不是根路径。
+                    second.evidence = {**dict(second.evidence or {}), "root_fallback": True,
+                                       "root_status": result.http_status,
+                                       "root_reason": result.reason, "probed_url": retry}
+                    return group, second
+        return group, result
 
     summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
                "dead": 0, "escalated": 0, "url_gone": 0, "not_counted": 0, "env_skipped": 0,
-               "tls_unverified": 0, "deduped": len(queue) - len(groups), "dns_unchecked": 0}
+               "tls_unverified": 0, "deduped": len(queue) - len(groups), "dns_unchecked": 0,
+               "root_fallback": 0}
     checked_at = datetime.now(UTC).isoformat(timespec="seconds")
     batch = []
     environment_broken = 0
@@ -761,6 +786,9 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             # 证书没过校验、降级抓到的内容：结论照给，但要能数出来有多少条。
             if evidence.get("tls_unverified"):
                 summary["tls_unverified"] += 1
+            # 根路径 404、改用该站深路径才判活的：数量说明"整站挂在子路径下"有多常见。
+            if evidence.get("root_fallback"):
+                summary["root_fallback"] += 1
             # 走了代理虚拟地址、却没能用 DoH 确认域名存在性的：这类站**查不出 NXDOMAIN**，
             # 死域名只能退化成 `transient`。DoH 端点被限流时这个数会突然变大——
             # 看到它就该知道"dead 变少了"不是站点变好了，是我们少了一份事实。

@@ -2198,6 +2198,63 @@ class HostDedupTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(summary["deduped"], 0)
 
+    def test_root_404_falls_back_to_the_deep_path(self):
+        """整站挂在子路径下的站点，根路径本来就是 404。
+
+        GitHub Pages 的 `<user>.github.io/<repo>/` 就是这种：25 个深路径域名实测有 3 个
+        根路径与深路径结论不同，`dmitrybaranovskiy.github.io` 深路径 200、根路径 404。
+        只探根会把它判成 `dead`，而 `dead` 的复检间隔是 90 天。
+        """
+        rows = [self.row("a" * 64, "https://x.example/repo/"),
+                self.row("b" * 64, "https://x.example/")]
+        worker = FakeWorker([], resources=rows)
+        calls = []
+
+        def fake_check(url, timeout=10):
+            calls.append(url)
+            if url == "https://x.example/":
+                return health.SiteCheck("dead", "http_404", http_status=404)
+            return health.SiteCheck("alive", "ok")
+
+        with patch("linkmining.cli.health.check_site", side_effect=fake_check):
+            cli.check_sites(worker, limit=10, workers=1, force=True)
+
+        self.assertEqual(calls, ["https://x.example/", "https://x.example/repo/"])
+        self.assertEqual({item["verdict"] for item in worker.checks}, {"alive"})
+
+    def test_both_paths_dead_stays_dead(self):
+        """回探也死了才认死——多一次请求，但不多一条误判。"""
+        rows = [self.row("a" * 64, "https://x.example/repo/"),
+                self.row("b" * 64, "https://x.example/")]
+        worker = FakeWorker([], resources=rows)
+        calls = []
+
+        def fake_check(url, timeout=10):
+            calls.append(url)
+            return health.SiteCheck("dead", "http_404", http_status=404)
+
+        with patch("linkmining.cli.health.check_site", side_effect=fake_check):
+            cli.check_sites(worker, limit=10, workers=1, force=True)
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual({item["verdict"] for item in worker.checks}, {"dead"})
+
+    def test_blocked_root_does_not_trigger_a_second_request(self):
+        """只有 404/410 才回探：403 是对方在挡，换个路径问也一样，白花一次请求。"""
+        rows = [self.row("a" * 64, "https://x.example/repo/"),
+                self.row("b" * 64, "https://x.example/")]
+        worker = FakeWorker([], resources=rows)
+        calls = []
+
+        def fake_check(url, timeout=10):
+            calls.append(url)
+            return health.SiteCheck("blocked", "download_http_403", http_status=403)
+
+        with patch("linkmining.cli.health.check_site", side_effect=fake_check):
+            cli.check_sites(worker, limit=10, workers=1, force=True)
+
+        self.assertEqual(calls, ["https://x.example/"])
+
 
 class ReconcileTest(unittest.TestCase):
     """规则改过之后，旧结论不会自己变成新规则的形状。
