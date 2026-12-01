@@ -69,6 +69,7 @@ linkmining check-conditions --limit 100                  # 入口要不要钱/�
 linkmining check-conditions --due-days 90                # 复检：只重判 90 天前判过的入口
 linkmining verify-link --source SRC --target DST         # 已发布链接还在不在、是否 dofollow
 linkmining plan --output submission-plan.xlsx            # 六层清单，已提交的自动排除
+linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（628 行 → 408 个站）
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
 linkmining entries --changed                             # 入口页改版过的（内容指纹变了）

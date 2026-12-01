@@ -83,6 +83,20 @@ python -m linkmining.cli plan --output submission-plan.xlsx
 
 配色：可直接做浅绿、值得试浅蓝、要先注册浅黄、只能人工联系浅橙、要花钱或互链浅灰。
 
+### 5.1 同一个站只留一条（`--one-per-site`）
+
+```bash
+python -m linkmining.cli plan --output submission-plan.xlsx --one-per-site
+```
+
+628 条入口只对应 **408 个站点**，**220 条（35%）是重复的站**。根因是资源身份含 `target_url`：同一个目录站的不同详情页被当成不同资源，各自分析出同一个入口。实测 `publicapis.lol` 14 条指向同一个地址、`news.ycombinator.com` 12 条、`exploit-db.com` 10 条。
+
+清单问的是"去哪儿提交"，不是"库里有多少行"，所以这个开关按站点收敛，保留排序最前的那条（最该先做的）。输出里 `collapsed` 是被收掉的行数。
+
+**默认不开**：少数站点确实有 2–3 个不同入口（`allbusiness.com` 3 个、`lovemydress.net` 3 个），收成一条会丢信息。要不要收由调用方定，不是规则替人决定。
+
+注意这不是"归并目录站"那件事——资源身份没动，库的形状没变，只是导出时换个视角。真要动库（13915 资源 → 11560 域名）需要全量重放，代价大得多。
+
 ## 6. 局限
 
 - **`has_form` 会把邮箱订阅框算成表单**：页面上任何可填控件都算。所以「可直接做」里仍可能有几条打开发现只是订阅。要更准得判断表单字段是否包含 url/title/description，但字段名归一覆盖不全（97/628），两害相权取了宽的。

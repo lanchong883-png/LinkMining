@@ -128,6 +128,30 @@ def build(rows, done=()):
     return sorted(items, key=sort_key)
 
 
+def one_per_site(items):
+    """同一个站只留一条：清单问的是"去哪儿提交"，不是"库里有多少行"。
+
+    实测 628 条入口只对应 **408 个站点**，**220 条（35%）是重复的站**。重复的原因
+    是资源身份含 `target_url`——同一个目录站的不同详情页被当成不同资源，各自分析出
+    同一个入口（`publicapis.lol` 14 条指向同一个地址、`news.ycombinator.com` 12 条、
+    `exploit-db.com` 10 条）。同一个站同一个入口提交一次就够了，多出来的行只会让人
+    以为还有活没干。
+
+    保留排序最前的那条——`items` 进来时已经按执行顺序排过，第一条就是最该先做的。
+    少数站点确实有 2–3 个不同入口（`allbusiness.com` 3 个、`lovemydress.net` 3 个），
+    这个函数会把它们也收成一条；要保留多入口就别开这个开关。
+    """
+    seen = set()
+    kept = []
+    for item in items:
+        key = host_of(item[0].entry_url) or item[0].hostname
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(item)
+    return kept
+
+
 def summarize(items):
     counts = {}
     for _entry, tier, _reason in items:

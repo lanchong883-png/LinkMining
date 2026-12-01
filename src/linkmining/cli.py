@@ -1276,27 +1276,25 @@ TIER_FILL = {
 }
 
 
-def export_plan(worker, output):
+def export_plan(worker, output, one_per_site=False):
     """把全部入口按可执行性分层，导出 xlsx。
 
     数据全部来自库里的既有证据，不重新抓取——分层是对已有结论的重新组织，
     不是新一轮判定。已有提交记录的入口会被排除：清单是待办，不是全量。
-    """
-    entries = []
-    after = None
-    while True:
-        params = {"after": after} if after else {}
-        result = worker.request("GET", "/entries", params=params)
-        entries.extend(plan.from_row(item) for item in result["items"])
-        after = result["after"]
-        if not after:
-            break
 
+    `one_per_site` 按站点收敛：同一个站的同一个入口只留一条（见 `plan.one_per_site`）。
+    """
+    entries = [plan.from_row(item) for item in entry_rows(worker, {})]
     done = {item["entry_id"] for item in list_submissions(worker, {}).get("items", [])}
     items = plan.build(entries, done)
     # 记录里可能有已失效的入口（站点改版后入口被重建），它们不会出现在 entries 里，
     # 所以按实际排除的行数报，而不是记录总数。
     excluded = sum(1 for entry in entries if entry.entry_id in done)
+    collapsed = 0
+    if one_per_site:
+        before = len(items)
+        items = plan.one_per_site(items)
+        collapsed = before - len(items)
     book = Workbook()
     sheet = book.active
     sheet.title = "可执行清单"
@@ -1337,6 +1335,7 @@ def export_plan(worker, output):
 
     book.save(output)
     return {"entries": len(items), "already_submitted": excluded,
+            "collapsed": collapsed,
             "tiers": plan.summarize(items), "file": str(output)}
 
 
@@ -1422,6 +1421,8 @@ def parser():
     planning = sub.add_parser("plan")
     planning.add_argument("--output", type=Path, default=Path("submission-plan.xlsx"),
                           help="xlsx 输出路径")
+    planning.add_argument("--one-per-site", action="store_true",
+                          help="同一个站只留一条（按站点收敛，默认保留全部入口）")
     recording = sub.add_parser("submit-record")
     recording.add_argument("--entry-id", help="入口 id（<resource_id>:<capability>）")
     recording.add_argument("--status", choices=SUBMIT_STATUSES, default="submitted",
@@ -1547,7 +1548,7 @@ def main():
                         args.dry_run, args.delay,
                     )
             elif args.command == "plan":
-                response = export_plan(worker, args.output)
+                response = export_plan(worker, args.output, args.one_per_site)
             elif args.command == "submit-record":
                 if args.input:
                     records = read_submission_rows(args.input)

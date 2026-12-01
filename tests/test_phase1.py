@@ -3001,6 +3001,40 @@ class PlanTierTest(unittest.TestCase):
         items = plan.build([self.entry(entry_id="")], done={""})
         self.assertEqual(len(items), 1)
 
+    def test_one_per_site_keeps_the_first_row(self):
+        """同一个站的同一个入口提交一次就够了。
+
+        实测 628 条入口只对应 408 个站点，220 条（35%）是重复的站——`publicapis.lol`
+        14 条指向同一个地址、`news.ycombinator.com` 12 条。
+        """
+        items = plan.build([
+            self.entry(hostname="dup.example", entry_url="https://dup.example/submit",
+                       entry_id="r1:directory"),
+            self.entry(hostname="dup.example", entry_url="https://dup.example/submit",
+                       entry_id="r2:directory", capability="product"),
+            self.entry(hostname="solo.example", entry_id="r3:directory"),
+        ])
+        kept = plan.one_per_site(items)
+        self.assertEqual([item[0].hostname for item in kept], ["dup.example", "solo.example"])
+
+    def test_one_per_site_ignores_www_prefix(self):
+        """`www.` 和裸域名是同一个站，不能因为写法不同留下两行。"""
+        items = plan.build([
+            self.entry(hostname="www.same.example", entry_url="https://www.same.example/submit"),
+            self.entry(hostname="same.example", entry_url="https://same.example/submit",
+                       capability="product"),
+        ])
+        self.assertEqual(len(plan.one_per_site(items)), 1)
+
+    def test_one_per_site_off_by_default_keeps_every_row(self):
+        """默认不动：同一个站的多个入口各有各的用途，收不收是调用方的选择。"""
+        items = plan.build([
+            self.entry(hostname="dup.example", entry_id="r1:directory"),
+            self.entry(hostname="dup.example", entry_id="r2:product", capability="product"),
+        ])
+        self.assertEqual(len(items), 2)
+        self.assertEqual(len(plan.one_per_site(items)), 1)
+
 
 class SubmissionCsvTest(unittest.TestCase):
     """submit-record --input 的输入格式：认表头，也认固定列序。"""
