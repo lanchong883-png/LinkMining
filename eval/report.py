@@ -27,7 +27,7 @@
 import argparse
 import csv
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 # 每类"判对"的证据集合。键是系统判定，值是算判对的 relation。
@@ -160,7 +160,7 @@ def main():
               f"系统={row.get('site_verdict')}({row.get('site_reason') or '—'})  "
               f"oracle={row.get('oracle_state')}")
     if hard:
-        reasons = defaultdict(int)
+        reasons = Counter()
         for row in hard:
             reasons[row.get("site_reason") or "—"] += 1
         summary = "，".join(f"{key} {value}" for key, value in reasons.most_common())

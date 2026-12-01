@@ -176,5 +176,53 @@ class SampleQuotaTest(unittest.TestCase):
                          {"alive", "blocked", "transient", "dead", "parked"})
 
 
+class ReportRunsTest(unittest.TestCase):
+    """整份报告要能从头跑到尾。
+
+    只测纯函数漏过一类错误：报告末尾的汇总段落没有测试覆盖，`defaultdict` 被当成
+    `Counter` 用（`.most_common()` 不存在）——前面的表全打出来了，最后一步崩。
+    这种崩法最糟：数字已经刷屏，人以为看完了。
+    """
+
+    FIELDS = ["hostname", "site_verdict", "site_reason", "label", "oracle_state", "relation"]
+
+    def run_report(self, rows, *extra):
+        import contextlib
+        import io
+        import sys
+        import tempfile
+
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False,
+                                         encoding="utf-8", newline="") as handle:
+            writer = __import__("csv").writer(handle)
+            writer.writerow(self.FIELDS)
+            writer.writerows(rows)
+            path = handle.name
+        argv = sys.argv
+        sys.argv = ["report.py", "--input", path, *extra]
+        buffer = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buffer):
+                report.main()
+        finally:
+            sys.argv = argv
+        return buffer.getvalue()
+
+    def test_hard_errors_section_prints(self):
+        # 一条 false_dead，走「按系统判定原因」那段汇总——崩的就是这里。
+        out = self.run_report([
+            ["a.example", "dead", "http_404", "", "alive", "false_dead"],
+            ["b.example", "alive", "ok", "", "alive", "ok"],
+        ])
+        self.assertIn("硬错判 1 条", out)
+        self.assertIn("按系统判定原因", out)
+        self.assertIn("口径差异", out)
+
+    def test_no_hard_errors_still_finishes(self):
+        out = self.run_report([["b.example", "alive", "ok", "", "alive", "ok"]])
+        self.assertIn("硬错判 0 条", out)
+        self.assertIn("95%", out)
+
+
 if __name__ == "__main__":
     unittest.main()
