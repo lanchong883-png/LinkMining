@@ -26,12 +26,18 @@ from urllib.parse import urlsplit
 from .entries import is_account_step
 
 # 层级定义：key -> (显示名, 排序权重)。数字越小越先做。
+#
+# 每一层的名字都必须是**能验证的事实**，不能是判断。「值得试」这种标签被去掉了：
+# 它听起来像在评价站点质量，其实只说了"页面没写价格"，而且吞掉了半个清单（442/928），
+# 分层本来就失去了意义。现在改成按"表单到底是不是投稿表单"分开，每一层对应一个
+# 确定的动作。
 TIERS = {
-    "ready": ("可直接做", 1),
-    "likely": ("值得试", 2),
+    "free": ("免费，可直接填", 1),
+    "unpriced": ("已确认投稿表单，未标价", 2),
     "account": ("要先注册", 3),
     "nurture": ("要先养号", 4),
-    "contact": ("只能人工联系", 5),
+    "unclear": ("表单性质不明", 5),
+    "noform": ("没有投稿表单", 6),
     "costly": ("要花钱或互链", 8),
     "unreachable": ("站点不可达", 9),
 }
@@ -79,6 +85,15 @@ class Entry:
         return bool(value)
 
     @property
+    def form_kind(self):
+        """入口页的表单是干什么的：submission / subscribe / login / none / unknown。
+
+        没跑过新一版 `check-conditions` 的入口没有这个键，返回空串——调用方按旧口径
+        处理（只看 has_form），不能让老数据凭空多出一个结论。
+        """
+        return self.evidence.get("form_kind") or ""
+
+    @property
     def asks_for_url(self):
         """表单里有没有「网址」字段。
 
@@ -114,7 +129,12 @@ def nurture_reason(hostname):
 
 
 def classify(entry):
-    """返回 (层级 key, 理由)。理由要能直接说给用户听。"""
+    """返回 (层级 key, 理由)。理由要能直接说给用户听，而且必须是事实。
+
+    表单性质优先于"有没有可填控件"：页脚的邮箱订阅框和投稿表单一样有 input，
+    只看 `has_form` 会把前者算成后者。`form_kind` 是 `check-conditions` 抓页面结构
+    判出来的，老数据没有这个键时退回旧口径。
+    """
     if entry.site_verdict not in (None, "alive"):
         return "unreachable", f"站点当前 {entry.site_verdict}"
     # 花钱和要求互链是硬排除，优先级高于"有表单"——能填也做不了。
@@ -128,15 +148,30 @@ def classify(entry):
         reason = nurture_reason(host)
         if reason:
             return "nurture", reason
+
+    kind = entry.form_kind
+    if kind == "login":
+        return "account", "入口是登录/注册表单，先建账号再回来"
+    if kind == "subscribe":
+        return "noform", "页面只有邮箱订阅框，不是投稿表单"
+    if kind == "search":
+        return "noform", "页面只有搜索框，不是投稿表单"
+    if kind == "none":
+        return "noform", "入口页没有表单，只能邮件联系"
+    if kind == "unknown":
+        # 有表单，但结构上判断不出是不是投稿表单（单个输入框、没有 textarea/select）。
+        # 这种情况不能算"有投稿表单"——那正是「值得试」被骂模糊的原因。
+        return "unclear", "有表单，但看不出是不是投稿表单"
+
     if is_account_step(entry.entry_url):
         return "account", "注册/登录页，投稿前要先建账号"
     if entry.registration == "required":
         return "account", "页面明确要求先注册"
     if not entry.has_form:
-        return "contact", "入口页没有表单，只能邮件联系"
+        return "noform", "入口页没有表单，只能邮件联系"
     if entry.cost == "free":
-        return "ready", "免费 + 有表单，可以直接填"
-    return "likely", "有表单但页面没写费用，先试"
+        return "free", "免费 + 有投稿表单，可以直接填"
+    return "unpriced", "已确认投稿表单，页面没写价格"
 
 
 def sort_key(item):

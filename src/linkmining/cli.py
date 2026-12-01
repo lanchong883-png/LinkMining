@@ -1002,7 +1002,7 @@ def merge_sites(worker, dry_run=False, undo=False):
 
 
 def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, delay=1.0,
-                     capability=None, retry_cost=None, due_days=None):
+                     capability=None, retry_cost=None, due_days=None, only_ids=None):
     """读入口页，判定要不要钱、要不要注册、要不要互链。
 
     跳过已判定为死站/停放的入口——站点都没了，判断提交条件没有意义。
@@ -1010,6 +1010,8 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
     `retry_cost` 重跑指定结论的入口（unknown/free/paid），用于规则改动后重判存量。
     `due_days` 重判"上次判定早于 N 天前"的入口——条件会变（免费转收费、
     免费档暂停），但没变过的重判是白花请求，所以按到期挑而不是全量。
+    `only_ids` 按 id 精确选取（`--input`）：只想重判清单里的某一层时，按结论挑
+    （`--retry-cost unknown`）会把库里其它层的入口一起带上。
     """
     if retry_cost and due_days is not None:
         raise ValueError("--retry-cost 和 --due-days 只能选一个：前者按结论挑，后者按时间挑")
@@ -1021,6 +1023,7 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
     # 同样用 UTC 日期：`conditioned_at` 也是 UTC 写的（`datetime('now')`）。
     cutoff = (date.fromisoformat(health.utc_today()) - timedelta(days=due_days)).isoformat() \
         if due_days is not None else None
+    wanted = set(only_ids) if only_ids is not None else None
     queue = []
     after = None
     while len(queue) < limit:
@@ -1039,6 +1042,8 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
         result = worker.request("GET", "/entries", params=params)
         for item in result["items"]:
             if item.get("site_verdict") in ("dead", "parked"):
+                continue
+            if wanted is not None and item.get("id") not in wanted:
                 continue
             queue.append(item)
             if len(queue) >= limit:
@@ -1415,11 +1420,12 @@ def evaluate_sites(path):
 
 
 TIER_FILL = {
-    "ready": "E2EFDA",      # 浅绿
-    "likely": "DDEBF7",     # 浅蓝
+    "free": "E2EFDA",       # 浅绿
+    "unpriced": "DDEBF7",   # 浅蓝
     "account": "FFF2CC",    # 浅黄
     "nurture": "FFE0CC",    # 浅杏：比"先注册"更花时间，颜色也重一档
-    "contact": "FCE4D6",    # 浅橙
+    "unclear": "FDF2E9",    # 浅棕：我们看不出性质，要人眼过一遍
+    "noform": "FCE4D6",     # 浅橙
     "costly": "F2F2F2",     # 浅灰
     "unreachable": "EDEDED",
 }
@@ -1554,6 +1560,8 @@ def parser():
                               help="重跑指定结论的入口（规则改动后重判存量；all 表示全部）")
     conditioning.add_argument("--due-days", type=int,
                               help="重判上次判定早于 N 天前的入口（条件会变：免费转收费、免费档暂停）")
+    conditioning.add_argument("--input", type=Path,
+                              help="只重判 CSV 里 id 列列出的入口（配合 --retry-cost 复判某一层）")
     verifying = sub.add_parser("verify-link")
     verifying.add_argument("--source", help="来源页地址（哪篇文章/哪个目录页挂着这条链接）")
     verifying.add_argument("--target", help="被链接的地址（我们的站）")
@@ -1760,6 +1768,7 @@ def main():
                     worker, args.limit, args.workers, args.timeout,
                     args.dry_run, args.delay, args.capability, args.retry_cost,
                     args.due_days,
+                    read_ids(args.input) if args.input else None,
                 )
             elif args.command in {"status", "report"}:
                 response = worker.request("GET", f"/runs/{args.run_id}")

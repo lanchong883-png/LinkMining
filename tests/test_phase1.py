@@ -2696,6 +2696,36 @@ class EntryConditionsTest(unittest.TestCase):
     def read(self, html):
         return conditions.read_conditions(html, "https://example.com/submit")
 
+    def test_form_kind_tells_a_submission_form_from_a_subscribe_box(self):
+        """`has_form` 只看有没有可填控件，页脚的订阅框也会算"有表单"。
+
+        2026-12-01 清单里 442 条「值得试」有 352 条表单连网址字段都没有，其中一部分
+        就是这个原因。判据只看结构，不看字段名归一（中文站和自定义字段归一不出来）。
+        """
+        submission = self.read(
+            '<form><input name="title"><input name="url"><textarea name="d"></textarea></form>')
+        subscribe = self.read('<form><input type="email" name="email"></form>')
+        login = self.read('<form><input name="u"><input type="password" name="p"></form>')
+        self.assertEqual(submission.evidence["form_kind"], "submission")
+        self.assertEqual(subscribe.evidence["form_kind"], "subscribe")
+        self.assertEqual(login.evidence["form_kind"], "login")
+        # 三个都算"有表单"——这正是只看 has_form 会出错的证据。
+        self.assertTrue(submission.has_form and subscribe.has_form and login.has_form)
+
+    def test_single_unknown_input_is_not_called_a_submission_form(self):
+        """一个来源不明的输入框，判 unknown 而不是 submission。
+
+        猜成投稿表单的代价是让人白跑一趟；判 unknown 只是承认我们没看懂。
+        """
+        self.assertEqual(self.read('<form><input name="q"></form>').evidence["form_kind"],
+                         "unknown")
+
+    def test_footer_subscribe_box_does_not_override_the_real_form(self):
+        """页脚订阅框 + 正文投稿表单 = submission，取最强的那个。"""
+        html = ('<form><input type="email" name="email"></form>'
+                '<form><input name="title"><textarea></textarea></form>')
+        self.assertEqual(self.read(html).evidence["form_kind"], "submission")
+
     def test_free_submission(self):
         html = """
         <html><body><h1>Submit your tool</h1>
@@ -3042,10 +3072,10 @@ class PlanTierTest(unittest.TestCase):
         return plan.Entry(**base)
 
     def test_free_with_form_is_ready(self):
-        self.assertEqual(plan.classify(self.entry())[0], "ready")
+        self.assertEqual(plan.classify(self.entry())[0], "free")
 
     def test_unpriced_with_form_is_likely(self):
-        self.assertEqual(plan.classify(self.entry(cost="unknown"))[0], "likely")
+        self.assertEqual(plan.classify(self.entry(cost="unknown"))[0], "unpriced")
 
     def test_paid_is_excluded_even_with_form(self):
         """能填也做不了——付费是硬排除，优先级高于"有表单"。"""
@@ -3090,7 +3120,7 @@ class PlanTierTest(unittest.TestCase):
     def test_lookalike_domain_is_not_nurture(self):
         """`notreddit.com` 不是 reddit——后缀匹配必须有域名边界。"""
         self.assertEqual(plan.nurture_reason("notreddit.com"), "")
-        self.assertEqual(plan.classify(self.entry(hostname="notreddit.com"))[0], "ready")
+        self.assertEqual(plan.classify(self.entry(hostname="notreddit.com"))[0], "free")
 
     def test_paid_still_beats_nurture(self):
         """付费是硬排除，连养号都轮不上——先花钱就没必要谈养号。"""
@@ -3100,25 +3130,73 @@ class PlanTierTest(unittest.TestCase):
     def test_nurture_sits_after_account_in_order(self):
         """清单顺序：注册是一次性动作，养号要投入时间，排在后面。"""
         self.assertGreater(plan.TIERS["nurture"][1], plan.TIERS["account"][1])
-        self.assertLess(plan.TIERS["nurture"][1], plan.TIERS["contact"][1])
+        self.assertLess(plan.TIERS["nurture"][1], plan.TIERS["noform"][1])
 
     def test_no_form_is_manual_contact(self):
         tier, reason = plan.classify(self.entry(evidence={"has_form": False}, fields=[]))
-        self.assertEqual(tier, "contact")
+        self.assertEqual(tier, "noform")
         self.assertIn("没有表单", reason)
+
+    def test_subscribe_box_is_not_a_submission_form(self):
+        """页脚的邮箱订阅框和投稿表单一样有 input，只看 has_form 会算成后者。
+
+        这就是「值得试」那一层虚高的原因：442 条里 352 条表单连网址字段都没有。
+        """
+        tier, reason = plan.classify(self.entry(
+            evidence={"has_form": True, "form_kind": "subscribe"}))
+        self.assertEqual(tier, "noform")
+        self.assertIn("订阅", reason)
+
+    def test_login_form_is_account(self):
+        self.assertEqual(plan.classify(self.entry(
+            evidence={"has_form": True, "form_kind": "login"}))[0], "account")
+
+    def test_no_form_at_all(self):
+        self.assertEqual(plan.classify(self.entry(
+            evidence={"has_form": False, "form_kind": "none"}))[0], "noform")
+
+    def test_unreadable_form_is_its_own_tier(self):
+        """有表单但结构判断不出来时，不能算"有投稿表单"。
+
+        给一个说明我们没看懂的层，比给一个假结论好：后者让人白跑一趟。
+        """
+        tier, reason = plan.classify(self.entry(
+            evidence={"has_form": True, "form_kind": "unknown"}))
+        self.assertEqual(tier, "unclear")
+        self.assertIn("看不出", reason)
+
+    def test_confirmed_submission_form_without_price(self):
+        tier, reason = plan.classify(self.entry(
+            cost="unknown", evidence={"has_form": True, "form_kind": "submission"}))
+        self.assertEqual(tier, "unpriced")
+        self.assertIn("投稿表单", reason)
+
+    def test_confirmed_submission_form_free(self):
+        self.assertEqual(plan.classify(self.entry(
+            cost="free", evidence={"has_form": True, "form_kind": "submission"}))[0], "free")
+
+    def test_no_judgemental_tier_names(self):
+        """层名必须是事实，不能是判断。
+
+        「值得试」被去掉是因为它听起来像在评价站点，实际只说了"页面没写价格"，
+        而且占了半个清单（442/928），分层因此失去意义。
+        """
+        names = [name for name, _order in plan.TIERS.values()]
+        self.assertNotIn("值得试", names)
+        self.assertNotIn("可直接做", names)
 
     def test_form_without_url_field_still_counts(self):
         """字段名归一不出来不等于没有表单——url 字段只影响排序，不影响分层。
 
         topai.tools/submit 的字段读不出来，但它确实是投稿表单。
         """
-        self.assertEqual(plan.classify(self.entry(fields=["email"]))[0], "ready")
+        self.assertEqual(plan.classify(self.entry(fields=["email"]))[0], "free")
 
     def test_has_form_falls_back_to_field_names(self):
         """has_form 是后补的，旧行没有这个键时退回看字段名。"""
         entry = self.entry(evidence={"form_fields": ["title", "url"]})
         self.assertTrue(entry.has_form)
-        self.assertEqual(plan.classify(entry)[0], "ready")
+        self.assertEqual(plan.classify(entry)[0], "free")
 
     def test_url_field_orders_within_tier(self):
         """同层里「表单要网址」的排前面。"""
@@ -3145,7 +3223,7 @@ class PlanTierTest(unittest.TestCase):
     def test_summary_covers_every_tier(self):
         summary = plan.summarize(plan.build([self.entry()]))
         self.assertEqual(set(summary), set(plan.TIERS))
-        self.assertEqual(summary["ready"], 1)
+        self.assertEqual(summary["free"], 1)
         self.assertEqual(summary["costly"], 0)
 
     def test_submitted_entries_leave_the_plan(self):

@@ -184,6 +184,57 @@ def _price_hint(text):
     return match.group(0)
 
 
+def form_kind(soup):
+    """这个页面上的表单是干什么的。
+
+    为什么需要这一步：`has_form` 只回答"有没有可填控件"，于是页脚的邮箱订阅框和真正的
+    投稿表单一样算"有表单"。2026-12-01 清单里 442 条「值得试」就是被这么混出来的——
+    其中 352 条的表单连"网址"字段都没有，很可能只是订阅框，但当时分不出来。
+
+    判据只看结构，不看字段名归一（字段名归一覆盖不全，中文站和自定义字段都会失败）：
+      login       有 password 字段
+      submission  有 textarea / select / file，或两个以上文本输入
+      subscribe   只有一个 email 输入
+      search      只有一个 search 输入
+      none        没有 form
+      unknown     有 form 但看不出是哪种
+
+    多个表单时取最强的：页脚订阅框 + 正文投稿表单 = submission。
+    """
+    forms = soup.find_all("form")
+    if not forms:
+        return "none"
+    rank = {"submission": 4, "login": 3, "unknown": 2, "subscribe": 1, "search": 0}
+    # 从 None 开始，不能从 unknown 开始：unknown 的优先级比 subscribe 高，会让
+    # "只有一个邮箱输入"的订阅框永远落在 unknown 上（第一版就是这么错的）。
+    best = None
+    for form in forms:
+        kind = _one_form_kind(form)
+        if best is None or rank[kind] > rank[best]:
+            best = kind
+    return best or "unknown"
+
+
+def _one_form_kind(form):
+    inputs = form.select("input")
+    types = [(tag.get("type") or "text").lower() for tag in inputs]
+    if "password" in types:
+        return "login"
+    visible = [tag for tag, kind in zip(inputs, types)
+               if kind in {"text", "email", "url", "tel", "number", "search"}]
+    if form.select("textarea, select") or "file" in types or len(visible) >= 2:
+        return "submission"
+    if len(visible) == 1:
+        tag = visible[0]
+        kind = (tag.get("type") or "text").lower()
+        if kind == "search":
+            return "search"
+        name = (tag.get("name") or "").lower()
+        if kind == "email" or "email" in name or "mail" in name:
+            return "subscribe"
+    return "unknown"
+
+
 def _form_fields(soup):
     """从表单里取字段名，归一到 title/url/description/email 等。"""
     names = set()
@@ -215,15 +266,18 @@ def read_conditions(html, url=""):
 
     fields = _form_fields(soup)
     has_form = bool(soup.select("form textarea, form input:not([type=hidden]):not([type=password])"))
+    kind = form_kind(soup)
     submission_context = bool(
-        fields or has_form or re.search(r"\b(submit|submission|add your|list your)\b", text, re.I)
+        fields or kind in ("submission", "unknown")
+        or re.search(r"\b(submit|submission|add your|list your)\b", text, re.I)
     )
 
     conditions = Conditions(fields=fields, has_form=has_form)
     # has_form 要存下来：它是"这个入口能不能直接提交"最直接的证据。
     # 第一版只算了不存，导出时只能看 form_fields 是否为空，而字段名归一失败的表单
     # （中文站、自定义字段）会被当成没有表单。
-    evidence = {"text_chars": len(text), "form_fields": fields, "has_form": has_form}
+    evidence = {"text_chars": len(text), "form_fields": fields, "has_form": has_form,
+                "form_kind": kind}
 
     # 强信号直接采信；弱信号（"no charge"、"100% free"）要求两点：
     # 和提交语义相邻，且来自正文而不是表单控件。
