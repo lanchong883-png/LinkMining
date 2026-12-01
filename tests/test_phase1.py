@@ -2352,6 +2352,31 @@ class PageFingerprintTest(unittest.TestCase):
         self.assertEqual(len(digest), 64)
         self.assertEqual(length, 0)
 
+    def test_volatile_timestamps_are_masked(self):
+        """页脚的"生成于 21:58"一分钟变一次，但它跟投稿页有没有改毫无关系。
+
+        实测 `freehostforum.com/register` 就是这个形态：正文长度恒为 2415 字符，
+        15 分钟里却出现了三个指纹，差别只在页脚的分钟数。不抹掉这类内容，
+        指纹就退化成"每次复检都报改版"的噪声。
+        """
+        first = entries.page_fingerprint(self.html("Generated at 21:58 PM."))
+        second = entries.page_fingerprint(self.html("Generated at 22:03 PM."))
+        self.assertEqual(first[0], second[0])
+
+    def test_volatile_dates_are_masked(self):
+        for left, right in [("2026-12-01", "2026-12-02"),
+                            ("12/01/2026", "12/02/2026"),
+                            ("Nov 30, 2026", "Dec 1, 2026")]:
+            with self.subTest(pair=(left, right)):
+                self.assertEqual(entries.page_fingerprint(self.html(f"Updated {left}"))[0],
+                                 entries.page_fingerprint(self.html(f"Updated {right}"))[0])
+
+    def test_numbers_still_count_as_content(self):
+        """只抹时间，不抹数字：价格从 $99 变 $199 是真的变了，必须报出来。"""
+        cheap = entries.page_fingerprint(self.html("Listing fee: $99."))
+        pricey = entries.page_fingerprint(self.html("Listing fee: $199."))
+        self.assertNotEqual(cheap[0], pricey[0])
+
     def test_attach_page_adds_the_fingerprint(self):
         page = Download(body=self.html("Tell us about your tool.").encode(),
                         url="https://x.example/submit", content_type="text/html")

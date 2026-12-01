@@ -750,6 +750,24 @@ def confirm_entry(html, url=""):
     return False, "无表单也无提交语义"
 
 
+# 会按分钟变、但跟"投稿页有没有改"无关的内容。不抹掉它们，指纹就退化成
+# "每次复检都报改版"的噪声——实测 `freehostforum.com/register` 的页脚写着
+# "This page was generated at 21:58 PM."，一分钟换一个值，15 分钟里出现三个指纹。
+#
+# 只抹时间/日期，不碰数字：价格从 $99 变成 $199 是**真的**变了，必须能报出来。
+_VOLATILE = (
+    # 21:58 / 21:58:30 / 9:58 PM
+    (re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:[APap]\.?[Mm]\.?)?\b"), "<time>"),
+    # 2026-12-01 / 2026/12/01
+    (re.compile(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b"), "<date>"),
+    # 12/01/2026 / 01/12/26
+    (re.compile(r"\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b"), "<date>"),
+    # Nov 30, 2026 / December 1, 2026
+    (re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
+                r"\s+\d{1,2},?\s+\d{4}\b", re.I), "<date>"),
+)
+
+
 def page_fingerprint(html):
     """入口页内容指纹，返回 (sha256 十六进制, 正文字符数)。
 
@@ -760,6 +778,8 @@ def page_fingerprint(html):
     取"规范化正文 + 表单字段名"：
     - 去掉 script/style/noscript——里面常有时间戳、nonce、构建号，每次都不同；
     - 压掉空白和零宽字符——排版改动不该算改版；
+    - 抹掉正文里的时间和日期——页脚的"生成于 21:58"一分钟变一次，但它跟
+      "投稿页有没有改"毫无关系（见 `_VOLATILE`）；
     - 附上 form 里 input/textarea/select 的 name（排序）——投稿页从"写文章"改成
       "留邮箱等通知"时，正文可能只改一句话，表单结构却完全不同，那一项更值得看。
 
@@ -769,6 +789,8 @@ def page_fingerprint(html):
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
     text = " ".join(soup.get_text(" ", strip=True).split())[:200_000]
+    for pattern, replacement in _VOLATILE:
+        text = pattern.sub(replacement, text)
     fields = sorted({
         element.get("name") or ""
         for element in soup.select("form input, form textarea, form select")
