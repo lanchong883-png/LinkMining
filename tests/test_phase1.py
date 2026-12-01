@@ -291,6 +291,96 @@ class ParsingTest(unittest.TestCase):
                 downloads.fetch("https://loop.example/", robots=False)
         self.assertEqual(str(caught.exception), "redirect_loop")
 
+    def test_non_ascii_redirect_location_is_repaired(self):
+        """`Location` 里的 UTF-8 被 Latin-1 解成乱码时，要还原再跳。
+
+        `chrome.google.com` 的 301 把标题里的 `–` 放进 Location，按 Latin-1 解出来
+        是 `â`；拿这串去请求要么 404、要么在 `encode('ascii')` 上崩掉，整条链被记成
+        `invalid_url`——一个活得好好的站，因为我们读不懂一个破折号。
+        """
+        mojibake = "–".encode().decode("latin-1")
+        self.assertEqual(downloads._header_text(mojibake), "–")
+        # 本来就是 ASCII 的原样返回
+        self.assertEqual(downloads._header_text("https://a.example/x"), "https://a.example/x")
+        self.assertIsNone(downloads._header_text(None))
+
+    def test_request_target_percent_encodes_non_ascii(self):
+        """请求行最后要 `encode('ascii')`，非 ASCII 必须先百分号编码。"""
+        target = downloads._request_target(urlsplit("https://a.example/路径/x?q=值&a=1"))
+        self.assertIn("%E8%B7%AF%E5%BE%84", target)
+        self.assertIn("q=%E5%80%BC", target)
+        # 已经编码过的不许二次编码
+        again = downloads._request_target(urlsplit("https://a.example/a%20b?x=%2F"))
+        self.assertIn("/a%20b", again)
+        self.assertIn("x=%2F", again)
+
+    def test_request_headers_look_like_a_client(self):
+        """请求头不能太"裸"——否则某些 WAF 直接挂起不应答。
+
+        `www.canada.ca` 实测：只发 `Host` + `User-Agent` + `Accept-Encoding: identity`
+        时连 30 秒不吐一个字，最后被记成 `transport_failure`（"连不上"）；补上
+        `Accept` / `Connection` 并把编码声明改成 `gzip, deflate` 就立刻 200。
+        这不是"站点坏了"，是我们的请求不像客户端。
+        """
+        seen = {}
+
+        class FakeHeaders:
+            @staticmethod
+            def get_all(name):
+                return []
+
+        class FakeResponse:
+            status = 200
+            headers = FakeHeaders()
+
+            def getheader(self, name, default=None):
+                return "text/html" if name == "Content-Type" else default
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=0):
+                return b"<html>ok</html>"
+
+        class FakeConnection:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, method, path, headers=None):
+                seen.update(headers or {})
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                pass
+
+        target = urlsplit("https://plain.example/")
+        with patch.object(downloads, "public_address", return_value=(target, 443, "1.2.3.4")), \
+                patch.object(downloads, "PublicConnection", FakeConnection):
+            downloads.fetch("https://plain.example/", robots=False)
+        self.assertEqual(seen["Accept"], "*/*")
+        self.assertEqual(seen["Connection"], "keep-alive")
+        # 不能声明解不了的编码：br/zstd 会变成 unsupported_content_encoding
+        self.assertEqual(seen["Accept-Encoding"], "gzip, deflate")
+
+    def test_compressed_body_is_decoded_within_the_size_cap(self):
+        """声明了 gzip 就得能解，而且解压结果不能无限膨胀。"""
+        import gzip as _gzip
+        import zlib as _zlib
+        payload = b"<html>" + b"x" * 5000 + b"</html>"
+        # gzip 是带头的流，zlib 是裸 deflate 包装——两者不能混用 wbits
+        self.assertEqual(downloads._decode_body(_gzip.compress(payload), "gzip"), payload)
+        self.assertEqual(downloads._decode_body(_zlib.compress(payload), "deflate"), payload)
+        # 压缩炸弹：解压后超过上限就停手，不把内存吃光
+        bomb = _gzip.compress(b"\0" * (downloads.MAX_BYTES + 1024))
+        with self.assertRaises(CollectionError) as caught:
+            downloads._decode_body(bomb, "gzip")
+        self.assertEqual(caught.exception.code, "asset_too_large")
+
     def test_tls_failure_retries_without_verification_once(self):
         """证书有问题的站内容仍是公开的，降级重试一次，而不是直接放弃。"""
         attempts = []
@@ -1597,25 +1687,24 @@ class PublicAddressTest(unittest.TestCase):
             self.resolve(["127.0.0.1", "10.0.0.5"])
         self.assertEqual(caught.exception.code, "non_public_address")
 
-    def test_fake_ip_range_is_its_own_code(self):
-        """整段解析到 `198.18.0.0/15` = 本机代理在拦流量，不是 URL 数据有问题。
+    def test_proxy_virtual_addresses_are_connectable(self):
+        """`198.18.0.0/15` 是 TUN 代理的虚拟地址，**能连、能拿到真内容**。
 
-        2026-11-30：14 并发跑 579 个站，从第 62 条起解析器切到 fake-IP，全部返回
-        `198.18.2.x`。原来这种情况和"数据里写了内网地址"共用一个 `non_public_address`，
-        日志上分不出是"这一条脏"还是"整批被代理拦了"，505 个站被误判成 `dead`。
+        这一段被 `is_global` 判为 False，原来当成"数据里写了个内网地址"直接拒掉，
+        从来没去连过。2026-11-30 那次 579 个站里 505 个被判 `dead`，根因就是这个——
+        不是解析器坏了，是我们拒绝了唯一可用的通路。
         """
-        with self.assertRaises(CollectionError) as caught:
-            self.resolve(["198.18.2.43", "198.18.2.44"])
-        self.assertEqual(caught.exception.code, "dns_intercepted")
-        # 混着真公网地址时照常连——代理常常只拦一部分
-        _parsed, _port, address = self.resolve(["198.18.2.43", "93.184.216.34"])
-        self.assertEqual(address, "93.184.216.34")
+        _parsed, _port, address = self.resolve(["198.18.2.43"])
+        self.assertEqual(address, "198.18.2.43")
+        self.assertTrue(downloads.is_virtual_address(address))
+        self.assertFalse(downloads.is_virtual_address("93.184.216.34"))
 
-    def test_fake_ip_is_an_environment_failure(self):
-        """fake-IP 必须计入环境故障，否则批级防线看不见它。"""
-        self.assertEqual(health.verdict_of_failure("dns_intercepted"), "transient")
-        self.assertFalse(health.counts_as_failure("dns_intercepted"))
-        self.assertTrue(health.is_environment_failure("dns_intercepted"))
+    def test_real_private_addresses_are_still_refused(self):
+        """允许虚拟地址不能顺带放过真正的内网段——SSRF 防护还要在。"""
+        for address in ("169.254.169.254", "10.1.2.3", "192.168.0.1"):
+            with self.assertRaises(CollectionError) as caught:
+                self.resolve([address])
+            self.assertEqual(caught.exception.code, "non_public_address", address)
 
 
 class TrustedContextTest(unittest.TestCase):
@@ -1741,6 +1830,80 @@ class FailureVerdictTest(unittest.TestCase):
             result = health.check_site("https://maintenance.example/")
         self.assertEqual(result.verdict, "transient")
         self.assertTrue(health.counts_as_failure(result.reason))
+
+
+class NxdomainTest(unittest.TestCase):
+    """fake-IP 代理对**任何**域名都返回虚拟地址，包括不存在的。
+
+    实测 `this-domain-really-does-not-exist-xyz123.com` 照样拿到 `198.18.3.168`，
+    于是 `getaddrinfo` 永不抛异常、`dns_failure` 永不触发，死域名全被记成
+    `transport_failure`。118 条评估集里 `dead` 召回因此从 1.0 掉到 0.36。
+    修法是拿 DoH 当第二份事实，但只认 NXDOMAIN。
+    """
+
+    def test_nxdomain_is_dead(self):
+        with patch("linkmining.health.downloads.public_address",
+                   return_value=(urlsplit("https://gone.example/"), 443, "198.18.3.168")), \
+                patch("linkmining.health.downloads.dns_status", return_value=3):
+            result = health.check_site("https://gone.example/")
+        self.assertEqual(result.verdict, "dead")
+        self.assertEqual(result.reason, "dns_nxdomain")
+        self.assertEqual(result.evidence["dns_status"], 3)
+
+    def test_servfail_and_errors_do_not_kill_the_site(self):
+        """SERVFAIL、DoH 超时都不是"域名不存在"的证据——拿它判死会误杀。"""
+        for status in (2, 5, None, 0):
+            with patch("linkmining.health.downloads.public_address",
+                       return_value=(urlsplit("https://maybe.example/"), 443, "198.18.3.9")), \
+                    patch("linkmining.health.downloads.dns_status", return_value=status), \
+                    patch("linkmining.health.downloads.fetch",
+                          side_effect=CollectionError("download_transport_failure")):
+                result = health.check_site("https://maybe.example/")
+            self.assertEqual(result.verdict, "transient", status)
+
+    def test_real_addresses_skip_the_doh_query(self):
+        """地址是真的就没必要多打一次 DNS——正常网络下不该有这个开销。"""
+        with patch("linkmining.health.downloads.public_address",
+                   return_value=(urlsplit("https://plain.example/"), 443, "93.184.216.34")), \
+                patch("linkmining.health.downloads.dns_status") as doh, \
+                patch("linkmining.health.downloads.fetch",
+                      side_effect=CollectionError("download_transport_failure")):
+            health.check_site("https://plain.example/")
+        doh.assert_not_called()
+
+    def test_doh_status_is_cached_per_host(self):
+        calls = []
+
+        class FakeResponse:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"Status": 3}
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def get(self, url, **kwargs):
+                calls.append(kwargs["params"]["name"])
+                return FakeResponse()
+
+        downloads._DNS_STATUS.clear()
+        with patch("linkmining.downloads.httpx.Client", FakeClient):
+            self.assertEqual(downloads.dns_status("gone.example"), 3)
+            self.assertEqual(downloads.dns_status("gone.example"), 3)
+        self.assertEqual(calls, ["gone.example"])
+        downloads._DNS_STATUS.clear()
+
+    def test_nxdomain_counts_as_terminal_dead_when_reconciling(self):
+        self.assertEqual(health.reconcile("dead", "dns_nxdomain", 0), ("dead", 0, False))
 
 
 class DeepUrlTest(unittest.TestCase):
@@ -2001,6 +2164,13 @@ class SiteCheckWiringTest(unittest.TestCase):
         self.assertEqual(sent[0]["evidence"]["escalated_from"], "transient")
 
     def test_same_day_recheck_keeps_the_counter(self):
+        """同一天内重复检测不累加。
+
+        这条同时是**时区 bug 的回归测试**：`site_checked_at` 是 UTC 写的，如果拿
+        `date.today()`（本地日期）去比，在 UTC 之后的时区（PST 下午 4 点以后）本地
+        还是 30 号、UTC 已经是 1 号，`counted` 就变成 True——`--force` 连跑两轮能把
+        一个站判死。这个用例在本机下午 4 点后跑会失败，正是它暴露了那个 bug。
+        """
         today = datetime.now(UTC).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
         summary, sent = self.run_check(self.row(site_checked_at=today), "transient")
         self.assertEqual(summary["escalated"], 0)
@@ -2843,7 +3013,10 @@ class ConditionDueTest(unittest.TestCase):
     """
 
     def cutoff(self, due_days):
-        return (date.today() - timedelta(days=due_days)).isoformat()
+        # 用 UTC 日期：`conditioned_at` 是 UTC 写的，代码也必须按 UTC 算截止日。
+        # 这里原来用 `date.today()`（本地），在 UTC 之后的时区会差一天——
+        # 测试只在本地日期恰好等于 UTC 日期时才过。
+        return (date.fromisoformat(health.utc_today()) - timedelta(days=due_days)).isoformat()
 
     def test_due_days_passes_a_cutoff_date(self):
         worker = FakeWorker([])

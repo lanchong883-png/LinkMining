@@ -642,8 +642,18 @@ def analyze_entries(worker, limit, category=None, retry_blocked=False, retry_not
     return summary
 
 
+def read_ids(path):
+    """从 CSV 里读 `id` 列，返回集合。用于按固定清单复检（评估集）。"""
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        if "id" not in (reader.fieldnames or []):
+            raise ValueError(f"{path} 缺少 id 列（可选列：{reader.fieldnames}）")
+        return {row["id"] for row in reader if row.get("id")}
+
+
 def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=False,
-                force=False, delay=1.0, entry_status=None, domain=None, reason=None):
+                force=False, delay=1.0, entry_status=None, domain=None, reason=None,
+                only_ids=None):
     """检测站点是否还活着，写回五类结论。
 
     `force=False` 时只检测到期或从没检测过的站，间隔按结论分级：死站/停放 90 天、
@@ -656,11 +666,18 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
     `--verdict parked` 这种批量筛选会把无关的站也带上，`--domain` 又只能一条条来；
     2026-11-30 修"解析失败判死"那次，就是靠 `--reason non_public_address` 把 507 条
     被误判的站捞回来重判的。
+
+    `only_ids` 按 id 精确复检（`--input` 从评估集 CSV 取）。评估集要的是"同一批站在
+    当前规则下的结论"：库里那几行是采样那一刻用旧规则写的，只刷库不改判定等于没测。
     """
     set_request_delay(delay)
-    today = date.today().isoformat()
+    # 用 UTC 日期：`site_checked_at` 是 UTC 写的，用本地日期比会在 UTC 之后的时区
+    # 差一天，同一天的重复检测被当成新证据。见 `health.utc_today`。
+    today = health.utc_today()
     pending = []
     for row in rows(worker, {}):
+        if only_ids is not None and row["id"] not in only_ids:
+            continue
         if domain and row.get("hostname") != domain:
             continue
         if reason and row.get("site_reason") != reason:
@@ -780,7 +797,9 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
     if due_days is not None and due_days < 0:
         raise ValueError("--due-days 不能是负数")
     set_request_delay(delay)
-    cutoff = (date.today() - timedelta(days=due_days)).isoformat() if due_days is not None else None
+    # 同样用 UTC 日期：`conditioned_at` 也是 UTC 写的（`datetime('now')`）。
+    cutoff = (date.fromisoformat(health.utc_today()) - timedelta(days=due_days)).isoformat() \
+        if due_days is not None else None
     queue = []
     after = None
     while len(queue) < limit:
@@ -1273,6 +1292,8 @@ def parser():
     checking.add_argument("--entry-status", help="只处理入口状态为指定值的资源（found/not_found 等）")
     checking.add_argument("--domain", help="只处理指定宿主名的资源（判定规则改动后复判单站）")
     checking.add_argument("--reason", help="只处理上次判定原因为指定值的资源（规则改动后定向复判）")
+    checking.add_argument("--input", type=Path,
+                          help="只复检 CSV 里 id 列列出的资源（评估集复测：同一批站、当前规则）")
     checking.add_argument("--force", action="store_true", help="忽略复检间隔，全部重测")
     checking.add_argument("--dry-run", action="store_true", help="只检测不写回")
     conditioning = sub.add_parser("check-conditions")
@@ -1395,10 +1416,11 @@ def main():
                     args.retry_found,
                 )
             elif args.command == "check-sites":
+                only_ids = read_ids(args.input) if args.input else None
                 response = check_sites(
                     worker, args.limit, args.workers, args.timeout, args.verdict,
                     args.dry_run, args.force, args.delay, args.entry_status, args.domain,
-                    args.reason,
+                    args.reason, only_ids,
                 )
             elif args.command == "verify-link":
                 if args.from_submissions:

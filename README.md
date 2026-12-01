@@ -77,6 +77,9 @@ linkmining verify-link --from-submissions --target https://mysite.com --due-days
 linkmining sample-sites --per-verdict 25 --seed lm --output eval/sites-2026-11-30.csv
 linkmining evaluate-sites --input eval/sites-2026-11-30.csv
 
+# 按固定清单复检（评估集复测：同一批站、当前规则；只刷库等于没测）
+linkmining check-sites --input eval/sites-2026-11-30.csv --force
+
 # 定向复判（改了判定规则之后）
 linkmining check-sites --domain example.com --force          # 单站
 linkmining check-sites --reason non_public_address --force   # 上次因某个原因判的那批

@@ -180,9 +180,6 @@ FAILURE_CODES = {
     "download_proxy_failure": ("transient", False),
     "invalid_url": ("transient", False),
     "non_public_address": ("transient", False),
-    # 解析结果整段落在 fake-IP 段（198.18.0.0/15）：本机代理在拦流量，不是域名没了。
-    # 和 `non_public_address` 同类——我们的问题，给不出站点结论，也不算它在变坏。
-    "dns_intercepted": ("transient", False),
 }
 
 
@@ -234,7 +231,7 @@ def counts_as_failure(reason):
 # 这些失败说明**我们这一侧**出了问题，不是站点的：出口代理挂了、策略拦了、
 # 解析器返回了非公网地址。单条无所谓（判 transient、不计失败），但一批里占比过高
 # 就是本机网络坏了——2026-11-30 那次 579 个站里有 507 个是这么来的。
-ENVIRONMENT_CODES = frozenset({"non_public_address", "dns_intercepted", "download_proxy_failure",
+ENVIRONMENT_CODES = frozenset({"non_public_address", "download_proxy_failure",
                                "proxy_redirect_host_not_allowed"})
 
 
@@ -276,8 +273,9 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 
 # 这些原因本身就是"站点/页面确实没了"，不靠连续失败升级得到。
-# 404/410 是服务器明确说"这个地址没有"，`no_url` 是数据里压根没网址。
-TERMINAL_DEAD = frozenset({"http_404", "http_410", "no_url"})
+# 404/410 是服务器明确说"这个地址没有"，`no_url` 是数据里压根没网址，
+# `dns_nxdomain` 是 DoH 明确回答"这个域名不存在"。
+TERMINAL_DEAD = frozenset({"http_404", "http_410", "no_url", "dns_nxdomain"})
 
 
 def is_failure_code(reason):
@@ -451,6 +449,14 @@ def check_site(url, timeout=10):
         # 和 `invalid_url`（数据问题）不算，见 FAILURE_CODES。
         return SiteCheck(verdict_of_failure(error.code), error.code or "invalid_url",
                          elapsed_ms=elapsed)
+    # 解析拿到的是代理的虚拟地址，说明本机解析器在"撒谎"——它对不存在的域名也返回
+    # 地址。这种情况必须另找一份事实，否则死域名会被记成"连接失败"（`transient`），
+    # 永远等不到 `dead`。见 `downloads.dns_status`。
+    if downloads.is_virtual_address(address) and downloads.dns_status(_parsed.hostname) == 3:
+        elapsed = int((time.monotonic() - started) * 1000)
+        return SiteCheck("dead", "dns_nxdomain", dns_ok=False, address=address,
+                         elapsed_ms=elapsed,
+                         evidence={"dns_status": 3, "proxy_virtual_address": True})
     try:
         page = downloads.fetch(url, robots=False, timeout=timeout)
     except downloads.CollectionError as error:
@@ -512,6 +518,10 @@ def check_site(url, timeout=10):
         html = page.body.decode("utf-8", "replace") if page.body else ""
     kind, evidence = classify_content(html, page.url or url)
     evidence["bytes"] = len(page.body)
+    # 走的是 TUN 代理的虚拟地址（`198.18.0.0/15`），不是站点的真实 IP。结论不受影响，
+    # 但要能看出来——否则事后看到 `address=198.18.2.43` 会以为抓错了地方。
+    if downloads.is_virtual_address(address):
+        evidence["proxy_virtual_address"] = True
     # 证书没过校验、降级抓到的内容。结论照给（内容可能是真的），但必须留痕：
     # 2026-11-30 之前这里静默降级，谁也不知道哪些 `alive` 是在不校验证书的前提下
     # 得出的。根因是系统证书库缺 Cloudflare 新根，见 `downloads._trusted_context`。
@@ -553,6 +563,20 @@ def recheck_days(verdict):
     return RECHECK_DAYS.get(verdict, 30)
 
 
+def utc_today():
+    """今天的 UTC 日期（ISO 格式）。
+
+    所有时间戳都是 UTC 写库的（`datetime.now(UTC).isoformat()`、SQLite 的
+    `datetime('now')`、JS 的 `toISOString()`），所以**日期比较也必须用 UTC**。
+    用 `date.today()` 会拿到本地日期：在 UTC 之后的时区（PST 下午 4 点以后），
+    本地还是 30 号、UTC 已经是 1 号，同一天内的重复检测就被当成新证据——
+    `--force` 连跑两轮就能把一个站判死，正是 `counted` 这道防呆要防的事。
+    """
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).date().isoformat()
+
+
 def next_check_at(verdict, checked_at):
     """按结论给下次复检时间（ISO 日期）。"""
     from datetime import date, timedelta
@@ -560,5 +584,5 @@ def next_check_at(verdict, checked_at):
     try:
         base = date.fromisoformat(checked_at[:10])
     except (TypeError, ValueError):
-        base = date.today()
+        base = date.fromisoformat(utc_today())
     return (base + timedelta(days=recheck_days(verdict))).isoformat()

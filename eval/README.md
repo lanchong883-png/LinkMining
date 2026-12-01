@@ -30,6 +30,8 @@ python eval/refresh.py --input eval/sites-2026-11-30.csv \
 | `sites-2026-11-30.csv` | 118 条样本 + `label`（人工标注）+ `note`（标注依据）。**这是修复前的快照** |
 | `sites-2026-11-30-after.csv` | 同一批样本、同一份 `label`，只把 `site_verdict` 刷新成"修完停放正则 + 挑战页标记"后的结论（准确率 0.907） |
 | `sites-2026-11-30-after-split.csv` | 再刷一次，这次是"修完结论分界 + 解析失败不判死"之后（准确率 0.881）。**这一份不可比**——重测窗口撞上本机解析器故障，4 条被环境打回 `transient`，见 [evaluation.md](../docs/evaluation.md) 7.6 |
+| `sites-2026-11-30-after-nxdomain.csv` | 网络恢复后第一次有效重测（准确率 0.873）。这之前先把 118 条按当前规则**重新抓了一遍**（`check-sites --input`），不是只刷库 |
+| `sites-2026-11-30-after-encoding.csv` | 再修掉非 ASCII 跳转后重测，仍是 0.873（103/118）。`chrome.google.com` 从 `invalid_url` 变回 `alive`，同时 `copy.ai` 一次抖动变成 `transient`，净变化为零 |
 | `sites-2026-11-30.evidence.csv` | 取证中间产物：每条的 DNS / HTTP 状态 / 最终地址 / 标题 / 正文字数 / 停放与挑战标记 |
 
 ## 结果（2026-11-30）
@@ -52,6 +54,38 @@ python eval/refresh.py --input eval/sites-2026-11-30.csv \
 | 标注本身可疑 | 2 | `weightlosstriumph.com`、`hoppersroppers.org` 取证时连不上（标 transient），系统后来抓到了。我的证据比系统弱 |
 
 **`transient` 的 0.72 精度是定义问题，不是判定逻辑问题**：它同时装着"真抖动"和"应答了但用不了"。要修得拆结论值，牵动下游所有按五类筛站的地方，单独一轮做。
+
+## 第四次测量（网络恢复后，0.873）
+
+第三次那次撞上环境事故、数不可比（7.6）。这一轮网络正常了，但**结论仍然不能直接和 0.907 比**——期间改了三件事，其中两件会改变结论，一件会改变"我们拿到的事实"：
+
+| 改动 | 影响 |
+| --- | --- |
+| 允许连 TUN 代理的虚拟地址（`198.18.0.0/15`） | 之前这类站一律被拒，从来没连过 |
+| DoH 补 NXDOMAIN 判定（`dns_nxdomain`） | 代理对不存在的域名也返回虚拟地址，`dns_failure` 永不触发 |
+| 请求头补 `Accept` / `Connection`、声明 `gzip, deflate` | 某些 WAF 对"太裸"的请求直接挂起 |
+
+| 指标 | 第二次（0.907） | 第四次（0.873） |
+| --- | --- | --- |
+| 准确率 | 0.907（107/118） | 0.873（103/118） |
+| `alive` P / R | 0.964 / 0.9 | 0.871 / 0.9 |
+| `parked` P / R | 0.923 / 0.923 | 0.846 / 0.846 |
+| `blocked` P / R | 0.926 / 0.833 | 0.933 / 0.933 |
+| `transient` P / R | 0.72 / 0.9 | 0.727 / 0.8 |
+| `dead` P / R | 1.0 / 1.0 | 0.955 / 0.84 |
+
+`dead` 召回从 1.0 掉到 0.84 值得单独说：**不是判定退步，是环境变了**。以前 `dns_failure` 能触发（解析真的失败），死域名直接判死；现在代理对任何域名都返回虚拟地址，只能靠 DoH 补。4 条漏判（`vim.org`、`datosabiertos.gob.pe`、`developers.decathlon.com`、`launched.io`）用 httpx 独立复核也连不上，DoH 却显示域名存在——它们属于"域名还在、服务不可达"，按现行口径就该是 `transient`，是**标注在旧环境下做的**。
+
+15 条错判里，按性质分：
+
+| 类型 | 条数 | 例子 |
+| --- | --- | --- |
+| 标注与现状不符 | 4 | `houstontx.gov` 标 `dead`，实际首页正常（深路径 404，根路径活）；`vim.org` 等三条标 `dead`，域名仍在 |
+| 定义之争 | 4 | `renovarenergy.com`（域名待售但只看到 403）、`the-eye.eu`（内容超我们体积上限）、`data.humdata.org`（202 无正文）、`toolify.ai` |
+| 抓取不稳定 | 3 | `copy.ai` 这次抖成 `transient`；`vis.occrp.org`、`101.datascience.community` 反向 |
+| 停放判定 | 4 | `aisupersmart.com` 判 `alive`（标 `parked`）、`weightlosstriumph.com` 判 `parked`（标 `transient`）——两条都缺硬证据，属于口径分歧 |
+
+**结论：判定逻辑没有退步，但这台机器的测量上限大概在 0.87–0.91 之间**，剩下的差异主要来自标注时效和定义分歧，不是规则。要再往上走，得把标注重做一遍（第二人盲标），而不是继续调规则。
 
 ## 标注口径（先定规则，再看数据）
 

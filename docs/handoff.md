@@ -175,7 +175,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `blocked` 打断计数但不下结论。~~服务器应答过的 `transient` 不算失败~~ **已彻底改掉（2026-11-30）**：
    结论本身按"服务器有没有应答"划界，`FAILURE_CODES` 一张表同时给出结论和"算不算失败证据"——
    4xx → `blocked`、2xx → `alive`、5xx 与没应答才是 `transient`。分布因此变成
-   alive 11792 / blocked 1055 / dead 592 / transient 463 / parked 13（后来又对平成 939 / 116，见下）。
+   alive 11839 / blocked 1082 / transient 579 / dead 402 / parked 13（2026-12-01 最终）。
    **同一次改动还修了一个更危险的东西**：`public_address()` 失败原来一律判 `dead`，而 14 并发下
    解析器会切到 fake-IP（返回 `198.18.2.x` 测试段），**507 个活站被判死写进库**。现在解析失败判
    `transient` 交给连续升级，并且一批里过半是本机失败就整批不写回（`ENV_FAILURE_RATIO`）。
@@ -183,12 +183,11 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    **同一轮还查出两处更隐蔽的**（2026-11-30）：①系统证书库缺 Cloudflare 新根，握手失败在
    我们这一侧，而 `fetch` 把任何 `SSLCertVerificationError` 都当成"站点证书不可信"降级成
    `CERT_NONE` 重试——等于对这类站点静默关掉证书校验。改成 certifi + 系统库取并集，降级后
-   `Download.tls_unverified` 留痕、汇总里能数出来。②fake-IP 有独立错误码 `dns_intercepted`，
-   不再和"URL 写了个内网地址"共用 `non_public_address`。
+   `Download.tls_unverified` 留痕、汇总里能数出来。②~~fake-IP 有独立错误码 `dns_intercepted`~~
+   **这个判断后来被推翻了，见下条**。
    ~~规则切换后的存量怎么办~~ **已做**：`reconcile-sites` 按现行规则重算库里的结论，不联网；
    修掉 476 条 `dead`+`dns_failure`+失败 0 次（现行规则下不可能出现的组合，而 `dead` 复检
-   要等 90 天）。写回只更新投影、**不写 `site_checks`**，避免伪造检测历史。现在 `dead` 只剩
-   116 条，全是 404/410。
+   要等 90 天）。写回只更新投影、**不写 `site_checks`**，避免伪造检测历史。
    ~~可重复的有效性评估集~~ **已做（2026-11-30）**：`sample-sites`（分层抽样，sha256 排序可复算）+
    `evaluate-sites`（混淆矩阵 + 每类 P/R）。**扩到 118 条并算出准确率**：修复前 0.856、修复后 0.907，
    `dead` 25/25 全对。标注结果进仓库 `eval/`（第一次的 20 条放在 `tmp/` 被 gitignore，丢了）。
@@ -201,22 +200,21 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    ~~垃圾页识别~~ **用结构特征否掉了（2026-11-30）**：118 个入口页内联隐藏内容 **0 命中**（现代站点用 CSS 类
    隐藏，不解析 `<style>` 就看不到），重复整句唯一命中是价格说明（误判）。结构特征判不了"低价值目录站"，
    差别在语义。证据留在 evaluation.md 第 6 节。
-5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30）**：13915 条全部有 `site_verdict`，
-   alive 11792、blocked 1055、dead 116、transient 939、parked 13（深路径 404 + 结论分界 +
-   账目对平之后）。464 个有入口的站里 463 个 alive。
+5. ~~跑全量 13915 条的站点检测~~ **已做（2026-11-30，2026-12-01 修正）**：13915 条全部有
+   `site_verdict`，alive 11839、blocked 1082、transient 579、dead 402、parked 13。
+   464 个有入口的站里 463 个 alive。`dead` 每条都有硬证据（NXDOMAIN 285 / 404 112 / 410 5）。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
 7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 六层分级（53/321/68/116/69/1）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
-8. **等本机出口恢复后重跑评估集**（当前阻塞）：本机 TUN 客户端仍在 fake-IP 模式下拦截境外
-   域名——`example.com`、`github.com`、`www.above.com` 全部解析到 `198.18.2.x`，只有国内站
-   （`baidu.com`）正常。**这不是代码问题**：`dns_intercepted` 已经把这种情况单列出来，批级防线
-   也会整批拒写（实测 20 条全 `env_skipped`、`written=0`，库没被污染）。恢复后的动作：
-   ```bash
-   python eval/refresh.py --input eval/sites-2026-11-30.csv \
-                          --output eval/sites-2026-11-30-after-tls.csv
-   linkmining evaluate-sites --input eval/sites-2026-11-30-after-tls.csv
-   ```
-   目的是补上 `transient` 那一格（现在 939 条里 178 条是"我们不知道"），并确认证书库修复
-   没有改变任何结论——预期准确率仍是 0.881，变了就说明有别的因素在动。
+8. ~~等本机出口恢复后重跑评估集~~ **已做（2026-12-01），而且"网络坏了"这个前提本身是错的**：
+   `198.18.0.0/15` 不是解析器故障，是本机 TUN 代理的正常 fake-IP 模式，直连虚拟地址能拿到真
+   内容（证书是真的）。真正的问题是 `is_global` 对这一段返回 False，我们把它当成"URL 写了内网
+   地址"直接拒了，**从来没去连过**——505 个站不是死了，是没被访问。修好之后重跑评估集，
+   准确率 **0.873（103/118）**，`dead` 召回 0.84（之前因为 fake-IP 对任何域名都返回虚拟地址，
+   `dns_failure` 永不触发，召回掉到 0.36；补了 DoH 判 NXDOMAIN 之后回升）。
+   同一轮还修了：请求头太裸被 WAF 挂起（`canada.ca` 30 秒不响应）、非 ASCII 跳转被记成
+   `invalid_url`（`chrome.google.com`）、解压没有上限（压缩炸弹）。见
+   [site-health.md](site-health.md) 第 5 节、[evaluation.md](evaluation.md) 7.7。
+   **测量上限大概在 0.87–0.91**，剩下的差异主要来自标注时效和定义分歧，继续调规则收益很低。
 9. **Phase 4 剩余：条件变化的复检**：现在 78% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。剩下能做的是复检——同一入口的条件会变（免费转收费、免费档暂停），但还没有「到期重判」的机制（`conditioned_at` 有，没有 due 查询）。
 10. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。

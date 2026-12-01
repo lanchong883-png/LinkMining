@@ -1,4 +1,3 @@
-import gzip
 import http.client
 import ipaddress
 import os
@@ -9,7 +8,7 @@ import time
 import zlib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import certifi
 import httpx
@@ -20,6 +19,11 @@ REDIRECT_HOPS = 12
 FORMATS = {"csv": "csv", "json": "json", "xlsx": "xlsx", "md": "markdown",
            "markdown": "markdown", "html": "html", "htm": "html", "pdf": "pdf"}
 USER_AGENT = "LinkMining/0.1"
+# 声明支持压缩。原来固定发 `identity`（"别压缩，我自己解"），本意是省掉解压步骤，
+# 结果撞上一类 CDN/WAF：**不声明压缩就挂起不应答**。实测 `www.canada.ca` 用
+# `identity` 连 30 秒都不回一个字，改成 `gzip, deflate` 立刻 200，稳定复现 4/4。
+# 只声明这两种——br/zstd 要额外依赖，解不了反而会判 `unsupported_content_encoding`。
+ACCEPT_ENCODING = "gzip, deflate"
 
 _REQUEST_DELAY = 0.0
 _LAST_REQUEST: dict[str, float] = {}
@@ -122,8 +126,84 @@ class Download:
     tls_unverified: bool = False
 
 
-# fake-IP 代理的地址段（RFC 2547 基准测试段）。见 `public_address()` 里的说明。
-_FAKE_IP_PREFIX = "198.18."
+def _header_text(value):
+    """修掉响应头里的非 ASCII 乱码。
+
+    HTTP 头按 RFC 是 Latin-1，但很多服务器直接塞 UTF-8 字节。`chrome.google.com`
+    的 301 把标题里的 `–` 放进 `Location`，`http.client` 按 Latin-1 解出来变成
+    `â`（三字节 mojibake），拿去请求要么 404、要么在 `encode('ascii')` 上崩掉。
+    实测这一条被记成 `invalid_url`——一个活得好好的站，因为我们读不懂一个破折号。
+
+    对中日韩站点尤其常见：路径里带本国文字是常态。
+    """
+    if not value:
+        return value
+    try:
+        return value.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return value
+
+
+def _request_target(parsed):
+    """把 path + query 拼成可以直接发出去的请求行目标。
+
+    `http.client` 最后会对请求行做 `encode('ascii')`，所以非 ASCII 必须先百分号
+    编码。`safe` 里保留 `%`，避免把已经编码过的 `%20` 变成 `%2520`。
+    """
+    path = quote(parsed.path or "/", safe="/%:@!$&'()*+,;=~")
+    query = quote(parsed.query, safe="=&%?/:@!$'()*+,;~")
+    return f"{path}?{query}" if query else path
+
+
+# TUN 代理的 fake-IP 段（RFC 2547 基准测试段）。见 `public_address()` 里的说明。
+_PROXY_VIRTUAL = ipaddress.ip_network("198.18.0.0/15")
+
+# DNS-over-HTTPS 端点。只在**本机解析器不可信**时才用（见 `dns_status`）。
+# 设为空字符串可关掉。
+DOH_ENDPOINT = os.environ.get("LINKMINING_DOH", "https://1.1.1.1/dns-query")
+_DNS_STATUS: dict[str, int | None] = {}
+
+
+def is_virtual_address(address):
+    """这个地址是不是本机 TUN 代理的虚拟地址（而不是站点的真实 IP）。"""
+    try:
+        return ipaddress.ip_address(address) in _PROXY_VIRTUAL
+    except ValueError:
+        return False
+
+
+def dns_status(host):
+    """用 DoH 查域名的真实状态，绕开本机解析器。返回 DoH 的 Status，查不了返回 None。
+
+    为什么需要这一步：TUN 代理的 fake-IP 模式**对任何域名都返回虚拟地址**，包括
+    根本不存在的域名。实测 `this-domain-really-does-not-exist-xyz123.com` 照样拿到
+    `198.18.3.168`，于是 `getaddrinfo` 永远不抛异常——`dns_failure` 在这台机器上
+    永远不会触发，**死域名全被记成 `transport_failure`**（TLS 握手超时）。
+
+    代价很直接：118 条评估集里 `dead` 召回从 1.0 掉到 0.36，16 条真死站变成
+    `transient`。判定规则没错，是我们拿到的事实是假的。
+
+    只认 `Status == 3`（NXDOMAIN）——这是"域名不存在"的权威结论，和 404 一样是终局
+    证据。其它状态（0 有记录、2 SERVFAIL、5 REFUSED）一律不下结论：A 记录为空可能
+    只是 AAAA-only，SERVFAIL 更是临时故障，拿它判死会误杀。
+
+    按 hostname 缓存：一轮全量 13915 条只对应 11560 个域名，重复的不用再查。
+    """
+    if not DOH_ENDPOINT or not host:
+        return None
+    if host in _DNS_STATUS:
+        return _DNS_STATUS[host]
+    status = None
+    try:
+        with httpx.Client(timeout=8, trust_env=False) as client:
+            response = client.get(DOH_ENDPOINT, params={"name": host, "type": "A"},
+                                  headers={"accept": "application/dns-json"})
+            if response.status_code == 200:
+                status = int(response.json().get("Status", -1))
+    except (httpx.HTTPError, ValueError, TypeError):
+        status = None
+    _DNS_STATUS[host] = status
+    return status
 
 
 def public_address(url):
@@ -141,22 +221,32 @@ def public_address(url):
     except OSError:
         raise CollectionError("dns_failure", retry=True) from None
     addresses = [info[4][0] for info in infos]
-    # `198.18.0.0/15` 是 RFC 2547 的基准测试段，`is_global` 对它返回 False，
-    # 所以下面那道 `usable` 已经能把它拦下——但拦完只会报 `non_public_address`，
-    # **和"数据里写了个内网地址"分不开**。而本机出口的 TUN 客户端在 fake-IP 模式下
-    # 会把**每个**域名都解析到这个段（2026-11-30：579 个站里 505 个被这样判成 `dead`）。
-    #
-    # 单独给一个码是为了让日志一眼看出"整批都在 fake-IP 里"= 本机代理在拦流量，
-    # 而不是逐条去查 URL 数据；也让 `--reason dns_intercepted` 能定向重判这一批。
-    # 判据是**全部**地址都落在这一段——混着返回真公网地址时照常连。
-    if addresses and all(address.startswith(_FAKE_IP_PREFIX) for address in addresses):
-        raise CollectionError("dns_intercepted")
     # 只要有一个公网地址就能连——我们只连一个。原来要求"所有地址都是公网"，
     # 于是带一条内网 AAAA（`fe80::`、`::1`）的站被整个拒掉，而这些站用 IPv4 明明能开。
     usable = [address for address in addresses if ipaddress.ip_address(address).is_global]
-    if not usable:
-        raise CollectionError("non_public_address")
-    return parsed, port, usable[0]
+    if usable:
+        return parsed, port, usable[0]
+    # 走到这里说明没有公网地址。**先看是不是 TUN 代理的虚拟地址**——这一步原来漏了，
+    # 代价很大。
+    #
+    # 本机出口的 TUN 客户端在 fake-IP 模式下把每个域名都解析到 `198.18.0.0/15`
+    # （RFC 2547 基准测试段），真正的路由由代理按域名做。这个地址**能连、能拿到真内容**：
+    # TLS 证书是站点自己的（`example.com` 返回的是 `Cloudflare TLS Issuing ECC CA 3`
+    # 签发的真证书，SAN 也对），代理只转发 TCP，不做 MITM。
+    #
+    # 而 `is_global` 对这一段返回 False，于是我们把它当成"数据里写了个内网地址"直接拒掉，
+    # 从来没去连过。2026-11-30 那次 579 个站里 505 个被判 `dead`，根因就是这个——
+    # 不是解析器坏了，是**我们自己拒绝了唯一可用的通路**。当时误判成环境故障，
+    # 又把 178 条改成 `transient` 等"网络恢复"，其实网络一直是好的。
+    #
+    # SSRF 防护不受影响：127.0.0.1、10/8、192.168/16、169.254.169.254 这些仍然拒绝，
+    # 它们不会落进这一段。虚拟地址连到哪儿由代理决定，而我们对所有流量本来就已经
+    # 信任代理（它就是默认出口）。
+    virtual = [address for address in addresses if is_virtual_address(address)]
+    if virtual:
+        virtual.sort(key=lambda address: ipaddress.ip_address(address))
+        return parsed, port, virtual[0]
+    raise CollectionError("non_public_address")
 
 
 def _trusted_context():
@@ -222,7 +312,7 @@ def proxy_download(url, proxy, headers):
         with httpx.Client(proxy=proxy, trust_env=False, verify=_trusted_context(), timeout=15) as client:
             with client.stream("GET", url, headers=headers) as response:
                 if response.is_redirect:
-                    location = response.headers.get("location")
+                    location = _header_text(response.headers.get("location"))
                     if not location:
                         raise CollectionError("redirect_without_location")
                     target = urljoin(url, location)
@@ -236,36 +326,50 @@ def proxy_download(url, proxy, headers):
                     raise CollectionError(f"download_http_{response.status_code}",
                                           response.status_code == 429 or response.status_code >= 500,
                                           int(delay) if delay.isdecimal() else 0)
-                if response.headers.get("content-encoding", "identity").lower() != "identity":
-                    raise CollectionError("unsupported_content_encoding")
+                # 走代理时同样要解压：这条路径原来直接对任何非 identity 的编码判失败，
+                # 而现在我们主动声明了 `gzip, deflate`，不解就等于自己把路堵死。
                 body = bytearray()
                 for chunk in response.iter_raw(chunk_size=64 * 1024):
                     body.extend(chunk)
                     if len(body) > MAX_BYTES:
                         raise CollectionError("asset_too_large")
-                return Download(bytes(body), url, response.headers.get("content-type", ""),
+                body = _decode_body(bytes(body), response.headers.get("content-encoding", "identity"))
+                return Download(body, url, response.headers.get("content-type", ""),
                                 response.headers.get("etag"), response.headers.get("last-modified"))
     except httpx.RequestError:
         raise CollectionError("download_proxy_failure", retry=True) from None
 
 
-def _decode_body(body, encoding):
-    """服务器无视 `Accept-Encoding: identity` 时仍会压缩，解压而不是判失败。
+def _inflate(body, wbits):
+    """解压但**不无限膨胀**：输出一旦超过 `MAX_BYTES` 就停手。
 
-    实测 10 条 `unsupported_content_encoding` 全部是站点忽略 identity 声明、
-    照样返回 gzip 的正文——内容本身完全正常，只是我们的读取逻辑没跟上。
+    压缩炸弹是真实存在的（几 KB 的 gzip 能展开到几个 GB）。原来的
+    `gzip.decompress(body)` 没有上限，一个恶意/配置错误的站点就能把进程的内存吃光。
+    """
+    engine = zlib.decompressobj(wbits)
+    out = engine.decompress(body, MAX_BYTES + 1)
+    if len(out) > MAX_BYTES:
+        raise CollectionError("asset_too_large")
+    return out
+
+
+def _decode_body(body, encoding):
+    """服务器无视 `Accept-Encoding` 声明时仍会压缩，解压而不是判失败。
+
+    实测 10 条 `unsupported_content_encoding` 全部是站点忽略声明、照样返回 gzip
+    的正文——内容本身完全正常，只是我们的读取逻辑没跟上。
     """
     encoding = (encoding or "identity").lower().strip()
     if encoding in ("", "identity"):
         return body
     try:
         if encoding == "gzip":
-            return gzip.decompress(body)
+            return _inflate(body, 16 + zlib.MAX_WBITS)
         if encoding == "deflate":
             try:
-                return zlib.decompress(body)
+                return _inflate(body, zlib.MAX_WBITS)
             except zlib.error:
-                return zlib.decompress(body, -zlib.MAX_WBITS)
+                return _inflate(body, -zlib.MAX_WBITS)
     except (OSError, zlib.error):
         raise CollectionError("unsupported_content_encoding") from None
     raise CollectionError("unsupported_content_encoding")
@@ -289,7 +393,17 @@ def fetch(url, validators=None, robots=True, timeout=15):
         seen.add(current)
         if robots and not robots_allowed(current):
             raise CollectionError("robots_disallowed")
-        headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
+        # 请求头不能太"裸"。`www.canada.ca` 的 WAF 对只有 `Host` + `User-Agent` 的请求
+        # 直接挂起不应答（连 30 秒不吐一个字，最后变成 `transport_failure`），
+        # 补上 `Accept` / `Connection` 就立刻 200。实测四种组合：
+        #   只 UA + Accept-Encoding  → 挂起
+        #   只 Accept-Encoding       → 挂起
+        #   加 Accept: */*           → 200
+        #   加 Connection: keep-alive → 200
+        # 两个都加上：代价是每请求多几十字节，收益是不再把"站点正常、我们不像浏览器"
+        # 记成"连不上"。
+        headers = {"User-Agent": USER_AGENT, "Accept": "*/*",
+                   "Accept-Encoding": ACCEPT_ENCODING, "Connection": "keep-alive"}
         if validators and validators["final_url"] == current:
             if validators["etag"]:
                 headers["If-None-Match"] = validators["etag"]
@@ -306,7 +420,7 @@ def fetch(url, validators=None, robots=True, timeout=15):
             continue
         parsed, port, address = public_address(current)
         throttle(parsed.hostname)
-        path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+        path = _request_target(parsed)
         next_url = None
         while True:
             connection = PublicConnection(
@@ -327,7 +441,7 @@ def fetch(url, validators=None, robots=True, timeout=15):
                             name, value = pair.split("=", 1)
                             cookies.setdefault(parsed.hostname, {})[name.strip()] = value.strip()
                     if response.status in {301, 302, 303, 307, 308}:
-                        location = response.getheader("Location")
+                        location = _header_text(response.getheader("Location"))
                         if not location:
                             raise CollectionError("redirect_without_location")
                         next_url = urljoin(current, location)

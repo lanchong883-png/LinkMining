@@ -175,7 +175,7 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 `check_site` 原来把 `public_address()` 的任何失败都判 `dead`——包括 `non_public_address`（我们的 SSRF 防护拒绝连接）和 `invalid_url`（数据问题）。
 
-2026-11-30 实测踩到了：`check-sites --verdict transient --force` 14 并发跑 579 个站，**从第 62 条起解析器切到 fake-IP 模式**，全部返回 `198.18.2.x`（RFC 2547 测试段）这类非公网地址，505 个站被判成 `dead` 写进库。串行重查时它们全部正常解析，其中 2 条当场抓通 200。
+2026-11-30 实测踩到了：`check-sites --verdict transient --force` 14 并发跑 579 个站，**从第 62 条起解析结果全变成 `198.18.2.x`**（RFC 2547 测试段），505 个站被判成 `dead` 写进库。
 
 这类事故的代价特别高：`dead` 的复检间隔是 90 天，等于把一批活站从清单里静默移除三个月，而日志上看不出任何异常（每行都写着"dead non_public_address"，看起来像正常结论）。
 
@@ -187,7 +187,55 @@ def escalate(verdict, failures=0, threshold=FAILURE_THRESHOLD, counted=True, *, 
 
 顺带修掉一个相关的误判：`public_address` 原来要求**所有**解析结果都是公网地址，于是一条内网 AAAA（`fe80::`、`::1`）就能把整个站拒掉。我们只连一个地址，改成"有一个公网的就行"。
 
-**fake-IP 现在有自己的错误码 `dns_intercepted`**。`198.18.0.0/15` 是 RFC 2547 的基准测试段，`is_global` 对它返回 False，所以上面那道 `usable` 其实已经拦下了——但拦完只报 `non_public_address`，和"URL 数据里写了个内网地址"分不开。分开之后日志一眼能看出"整批都在 fake-IP 里 = 本机代理在拦流量"，`--reason dns_intercepted` 也能定向重判这一批。判据是**全部**地址都落在这一段：混着真公网地址时照常连。
+### 事故的根因判错了：不是解析器坏了，是我们拒绝了唯一可用的通路
+
+上面那段原来是这么写的：**"解析器切到 fake-IP 模式"**，当成一次本机解析器故障，还据此加了 `dns_intercepted` 错误码、把 178 条改成 `transient` 等"网络恢复"。
+
+2026-12-01 复查推翻了它。`198.18.0.0/15` 不是故障现场，是**本机 TUN 代理的正常工作模式**：
+
+- 代理对每个域名返回一个虚拟地址，真正的路由按域名在上游做。
+- 直连虚拟地址**能拿到真内容**：`example.com` 返回的是 `Cloudflare TLS Issuing ECC CA 3` 签发的真证书，SAN 也对——代理只转发 TCP，不做 MITM。
+- `httpx` / `curl` 一直都通，因为它们不检查"地址是不是公网"。
+
+所以真正的原因是一句很朴素的话：**`is_global` 对这一段返回 False，我们把它当成"URL 数据里写了内网地址"直接拒了，从来没去连过。** 505 个站不是死了，是根本没被访问。
+
+修法：`public_address()` 在没有公网地址时，先看是不是代理的虚拟地址，是就连。SSRF 防护不受影响——`127.0.0.1`、`10/8`、`192.168/16`、`169.254.169.254` 仍然拒绝，它们不会落进这一段；而虚拟地址连到哪儿由代理决定，代理本来就是我们的默认出口。证据里记 `proxy_virtual_address: true`，事后能看出走的是代理。
+
+**教训**：把"我们的防护拒绝了"读成"对方坏了"，方向就全错了——后面加的 `dns_intercepted`、把 178 条改成 `transient`、写进文档的"等网络恢复"，全都是在这个错误前提上叠的。判断"环境坏了"之前，先用另一个客户端（`curl`/`httpx`）验证一次；它们通、只有我们不通，问题就在我们这边。
+
+### fake-IP 会让"域名不存在"永远查不出来
+
+放开虚拟地址之后，评估集的 `dead` 召回从 1.0 掉到 0.36——16 条真死站变成了 `transient`。原因很直接：
+
+```
+this-domain-really-does-not-exist-xyz123.com → 198.18.3.168
+```
+
+代理对**不存在的域名也返回虚拟地址**，于是 `getaddrinfo` 永不抛异常，`dns_failure` 在这台机器上永远不会触发。死域名连上去只会得到 TLS 握手超时，被记成 `transport_failure`。
+
+补法是拿第二份事实：`downloads.dns_status()` 走 DNS-over-HTTPS（默认 `https://1.1.1.1/dns-query`，`LINKMINING_DOH` 可改），**只认 `Status == 3`（NXDOMAIN）**——那是"域名不存在"的权威结论，和 404 一样算终局证据（`dns_nxdomain`）。其它状态一律不下结论：A 记录为空可能只是 AAAA-only，SERVFAIL 更是临时故障，拿它判死会误杀。
+
+只在地址是虚拟地址时才查（正常网络下零开销），按 hostname 缓存（13915 条资源只对应 11560 个域名）。修完 `dead` 召回回到 0.84、精度 0.955。
+
+### 请求头太"裸"，会被 WAF 直接挂起
+
+`www.canada.ca` 连 30 秒不吐一个字，被记成 `transport_failure`。二分下来不是网络问题：
+
+| 请求头 | 结果 |
+| --- | --- |
+| `Host` + `User-Agent` + `Accept-Encoding: identity` | 挂起 |
+| 只加 `Accept-Encoding: gzip, deflate` | 挂起 |
+| 再加 `Accept: */*` 或 `Connection: keep-alive` | **200** |
+
+原来的 `fetch` 恰好只发 `User-Agent` + `Accept-Encoding: identity`——最容易被 WAF 当成脚本的那一种。现在补成 `Accept: */*`、`Connection: keep-alive`、`Accept-Encoding: gzip, deflate`（不声明 `br`/`zstd`，我们解不了，声明了反而会变成 `unsupported_content_encoding`）。
+
+声明了压缩就得能解：`_decode_body` 现在走 `_inflate()`，解压时带上限，防止几 KB 的压缩炸弹把内存吃光。
+
+### 非 ASCII 跳转会被记成"URL 不合法"
+
+`chrome.google.com` 301 到一个带 `–` 的地址，`http.client` 按 Latin-1 解 `Location` 得到乱码 `â`，再 `encode('ascii')` 发请求时抛 `UnicodeEncodeError`，被我们归成 `invalid_url`——**一个活得好好的站，因为我们读不懂一个破折号**。
+
+两处修：`_header_text()` 把 Latin-1 解出来的头再按 UTF-8 试解一次；`_request_target()` 对 path/query 做百分号编码（保留 `%`，避免把 `%20` 变成 `%2520`）。中日韩站点路径里带本国文字是常态，这条不只是修一个站。
 
 ### 证书库不全，导致静默关掉证书校验
 
@@ -227,25 +275,23 @@ linkmining reconcile-sites             # 写回
 
 ## 6. 实测
 
-**全量 13915 条**（`check-sites --limit 14000`，14 并发，0.4s 间隔，约 2 小时）。2026-11-30 又按评估集发现的问题改判了一批：
+**全量 13915 条**（`check-sites --limit 14000`，14 并发，0.4s 间隔，约 2 小时）。之后按评估集发现的问题改判了两轮（结论分界、fake-IP 根因），2026-12-01 的最终分布：
 
-| verdict | 条数 | 占比 | 变化 |
+| verdict | 条数 | 占比 | 说明 |
 | --- | --- | --- | --- |
-| alive | 11792 | 84.7% | +59 |
-| blocked | 1055 | 7.6% | +58 |
-| transient | 939 | 6.7% | −116，再 +476（账目对平） |
-| dead | 116 | 0.8% | −1，再 −476（账目对平） |
-| parked | 13 | 0.1% | — |
+| alive | 11839 | 85.1% | |
+| blocked | 1082 | 7.8% | 4xx 与挑战页，服务器答了话 |
+| transient | 579 | 4.2% | 490 条是 TLS 握手超时（代理连不到上游） |
+| dead | 402 | 2.9% | `dns_nxdomain` 285 + `http_404` 112 + `http_410` 5 |
+| parked | 13 | 0.1% | |
 
-**`dead` 从 832 降到 592**：修了深路径 404 之后重判 832 条，**229 条其实是活的**（`url_404_site_alive` 218 + `url_410_site_alive` 11），另有 2 条正常抓通、8 条改判 `blocked`、1 条 `parked`、1 条 `transient`。剩下的 `dead` 构成：`dns_failure` 476、`http_404` 111、`http_410` 5——根路径也打不开，真死。
+**`dead` 现在每一条都有硬证据**：NXDOMAIN（DoH 权威回答"域名不存在"）或者根路径也 404/410。中间那段反复——
 
-那 476 条 `dns_failure` 是**旧规则**留下的（当时解析失败直接判死），已经在 `reconcile-sites` 里改回 `transient`、计数 0。现在 `dead` 只剩 116 条，全部是根路径也打不开的 404/410——这些是服务器明确说"这个地址没有"，有证据的结论。
+- 原来 832 条 `dead` 里 **352 条是深路径 404**，重判后 229 条救回（`url_404_site_alive` 218 + `url_410_site_alive` 11），`unctad.org`、`join-lemmy.org` 的首页都好好的。
+- 剩下 592 条里有 476 条是**旧规则**一次解析失败就判死，先由 `reconcile-sites` 改回 `transient`（现行规则要跨三个复检周期）。
+- 查清 fake-IP 根因后重判这 476 条：**273 条确认 NXDOMAIN 真死**、188 条仍不可达、1 条复活。所以"改回 transient"是对的——它让这批站重新被检验了一次，而不是在 90 天的死站桶里躺三个月。
 
-**`blocked` 涨到 1055、`transient` 先降到 463** 是这一轮"结论按服务器有没有应答划界"的直接结果：402 支付墙 16 条、400 9 条、重定向打转 7 条、421/405/423/464/409 各一两条，从 `transient` 挪进了 `blocked`；202/204 和 `asset_too_large` 挪进了 `alive`。
-
-之后账目对平又把 476 条旧规则的 `dns_failure` 从 `dead` 挪回 `transient`，所以现在是 **939 条 `transient`**：`download_transport_failure` 223、5xx 与 52x 60、`dns_failure` 478（476 条旧规则 + 2 条新规则）、`non_public_address` 178。
-
-`transient` 里还有 **178 条是 `non_public_address`**，不是站点的问题，是本机解析器在那次重测中切到了 fake-IP 模式（全部返回 `198.18.2.x` 测试段地址）。它们的真实状态**无从得知**（整批检测都在同一天，`site_checks` 同一天只留一行，已被坏数据覆盖），所以统一改回 `transient` 等 3 天后重测——"我们没看到"比"站点死了"诚实。事故经过见第 5 节。
+**`transient` 579 条里 490 条是 `download_transport_failure`**：TCP 能连（代理接受连接），TLS 握手超时——代理连不到上游。这类站点从我们这一侧看就是不可达，判 `transient` 是诚实的；它们会按 3 天间隔回看，三次之后升级成 `dead`。
 
 `site_verdict` 现在 13915 条全部有值，没有一条是未知状态。此前有 **2 条只有投影值、没有历史行**（`searchbliss.com`、`mgldev.scripps.edu`），`site_checks` 只有 13913 行；2026-11-30 全量重测后这两条也写进去了，现在 13915 行、0 条孤儿投影。当时"批次里两条没落成"的机制仍未查清（`env.DB.batch` 在 D1 上是事务，理论上不该部分成功），但现象已消失。
 
