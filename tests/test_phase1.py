@@ -715,7 +715,13 @@ class EntryDiscoveryTest(unittest.TestCase):
         kind, _, _, _, _ = entries.discover(html, "https://buffer.com/")
         self.assertNotEqual(kind, "forum")
 
-    def test_classified_site_signup_counts_as_profile_opportunity(self):
+    def test_classified_site_signup_counts_as_a_directory_entry(self):
+        """分类广告站的注册页是「挂条目」的入口，但记 directory 而不是 profile。
+
+        2026-12-01 抽样 81 条 profile，只有 4 条真的是"建资料"，25 条是这种注册页——
+        记成 profile 会让该类精度归零。同一批 URL 记到 directory 才对：到那儿要做的是
+        提交一个条目。见 docs/entry-evaluation.md。
+        """
         html = """
         <html><body>
           <a href="/register">Register</a>
@@ -726,8 +732,8 @@ class EntryDiscoveryTest(unittest.TestCase):
         </body></html>
         """
         kind, capability, entry, _, _ = entries.discover(html, "https://freeadstime.org/")
-        self.assertEqual(kind, "profile_site")
-        self.assertEqual(capability, "profile")
+        self.assertEqual(kind, "directory")
+        self.assertEqual(capability, "directory")
         self.assertEqual(entry, "https://freeadstime.org/register")
 
     def test_saas_signup_is_not_a_profile_opportunity(self):
@@ -746,6 +752,34 @@ class EntryDiscoveryTest(unittest.TestCase):
         self.assertIsNone(entry)
         self.assertNotIn("profile", capabilities)
         self.assertNotEqual(kind, "profile_site")
+
+    def test_bare_business_directory_link_is_not_a_profile_entry(self):
+        """导航里的 "Business Directory" 是去逛目录，不是去建资料。
+
+        抽样 81 条 profile 里 7 条是这种导航链接——锚文本规则原来不带动词，
+        任何一条 "Business Directory" 都能过线。见 docs/entry-evaluation.md。
+        """
+        html = """
+        <html><body>
+          <a href="/business-directory">Business Directory</a>
+          <a href="/login">Log in</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://chamber-site.example.net/")
+        self.assertIsNone(entry)
+        self.assertNotEqual(capability, "profile")
+
+    def test_join_our_community_is_not_a_profile_entry(self):
+        """"Join our community" 是订阅，不是挂资料。这类锚文本曾占 10 条 profile。"""
+        html = """
+        <html><body>
+          <a href="/join">Join our community</a>
+          <a href="/login">Log in</a>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://dev-community.example.net/")
+        self.assertIsNone(entry)
+        self.assertNotEqual(capability, "profile")
 
     def test_member_directory_signup_is_a_profile_opportunity(self):
         html = """
@@ -988,8 +1022,9 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/signup">Sign up</a>
         </body></html>
         """
+        # 列表站上注册页仍是入口，但能力记 directory（不是 profile）。
         _, capability, entry, _, _ = entries.discover(listing, "https://agency-directory.example.net/")
-        self.assertEqual(capability, "profile")
+        self.assertEqual(capability, "directory")
         self.assertEqual(entry, "https://agency-directory.example.net/signup")
 
     def test_forum_suggestions_thread_is_not_a_directory_entry(self):

@@ -145,12 +145,22 @@ ENTRY_RULES = {
         # 资料类入口必须靠锚文本：`/register`、`/signup` 每个 SaaS 都有。
         # huggingface.co/join、jsonbin.io/create-account、sproutsocial.com/signup 全是
         # 产品开户，不是外链机会。只有锚文本点名"资料/会员目录"才算数。
-        # 注意"become a member"不算：电力合作社、行业协会的会员是客户身份，不是挂资料的页面。
+        #
+        # 2026-12-01 收紧了三个口子，都是抽样量出来的（见 docs/entry-evaluation.md）：
+        #   1. 原来 `(member|business|vendor|company)\s+directory` 不带动词，
+        #      导航里任何一条 "Business Directory" 都命中，81 条 profile 里 7 条是这种。
+        #   2. 原来 `join (our|the) (community|directory|network)` 把社区页当成建资料，
+        #      又占 10 条——"Join our community" 是订阅，不是挂资料。
+        #   3. 目录站上 `listing_site` 会把 self_serve 关掉、只凭 `/signup` 路径判 profile，
+        #      再占 25 条。那批 URL 的注册页 `directory` 能力已经收了，profile 重复抢一遍
+        #      只会让 profile 精度归零。现在不管什么站，profile 都只认锚文本。
         "anchor": re.compile(
-            r"(create|make|set up|build)\s+(your\s+|a\s+|an\s+)?(free\s+)?(member\s+)?profile"
-            r"|add\s+your\s+(profile|business|listing)"
-            r"|(member|business|vendor|company)\s+directory"
-            r"|join\s+(our|the)\s+(community|directory|network)",
+            r"(create|make|set\s+up|build|add|list|submit)\s+"
+            r"(your\s+|a\s+|an\s+)?(free\s+)?"
+            r"(member\s+|business\s+|vendor\s+|company\s+|supplier\s+)?"
+            r"(profile|listing|company|business)\b"
+            r"|(create|add|list)\s+yourself\b"
+            r"|get\s+listed\b",
             re.I,
         ),
         "self_serve": True,
@@ -250,11 +260,11 @@ CORPORATE_SEGMENT = re.compile(
     r"^/(about|contact|services?|solutions?|products?|pricing|team|careers?|case-stud)", re.I
 )
 # 分类广告/目录站的信号：有"发布广告/登记条目"这类动作，注册才有意义。
+# 注意 `list your` 必须带宾语——裸的 "list your" 出现在任何营销文案里，
+# agencyspotter.com 与 alltrails.com 都因此被当成列表站。
 LISTING_SIGNAL = re.compile(
     r"(post (an? )?ad|place (an? )?ad|add (a )?listing|create (a )?listing|"
     r"submit (a )?(site|listing|business)|"
-    # "list your" 必须带宾语。裸的 "list your" 出现在任何营销文案里，
-    # agencyspotter.com 与 alltrails.com 都因此被当成列表站，进而让 `/signup` 单独过线。
     r"list your (business|agency|site|company|listing|property|service|product|tool))",
     re.I,
 )
@@ -490,7 +500,7 @@ def _classify_without_entry(paths, lowered_html, soup, category, hostname=""):
 
 
 def _has_listing_signals(paths, lowered_html=""):
-    """注册入口是否意味着"能挂公开资料"，而不是普通的 SaaS 开户。"""
+    """注册入口是否意味着"能挂公开条目"，而不是普通的 SaaS 开户。"""
     if lowered_html and LISTING_SIGNAL.search(lowered_html[:200_000]):
         return True
     segs = _segments(paths)
@@ -635,7 +645,6 @@ def _collect(html, base_url, category=""):
     kind_hint = _classify_without_entry(paths, lowered, soup, category, hostname)
 
     found = {}
-    # 分类广告/目录站：注册就是在挂条目，锚文本不必再点名 profile。
     listing_site = _has_listing_signals(paths, lowered)
     for capability in ENTRY_RULES:
         # 论坛发帖的前提是"这站是论坛"。`/signup` 是通用注册路径，不能凭它给 forum 能力，
@@ -646,12 +655,22 @@ def _collect(html, base_url, category=""):
         # 指向 Hostinger 联盟链接，那不是 aitoolsaver 提供的能力。
         if capability in SELF_SERVE_CAPABILITIES and hostname not in PLATFORM_CAPABILITIES:
             continue
-        rule = ENTRY_RULES[capability]
-        if capability == "profile" and listing_site:
-            rule = {**rule, "self_serve": False}
-        candidate = find_entry(html, base_url, capability, soup=soup, rule=rule)
+        # 分类广告站曾经对 profile 放宽（注册即挂条目），2026-12-01 去掉了：
+        # 那批 URL 的注册页 `directory` 能力已经收，profile 再抢一遍只会把精度拉到 0。
+        # 详见 docs/entry-evaluation.md。
+        candidate = find_entry(html, base_url, capability, soup=soup)
         if candidate[0] and candidate[1] >= 2:
             found[capability] = candidate
+
+    # 分类广告/目录站：注册页就是挂条目的入口，这个召回不能丢，但**不能记成 profile**。
+    # 抽样 81 条 profile 里只有 4 条真是"建资料"，其余 25 条是这种注册页——记到 profile
+    # 会让该类精度归零。挂在 directory 下才对：用户到那儿要做的事是提交一个条目。
+    # 路径仍按 profile 的规则匹配，因为 `/signup`、`/register` 这类形状是它识别的。
+    if listing_site and "directory" not in found:
+        candidate = find_entry(html, base_url, "profile", soup=soup,
+                               rule={**ENTRY_RULES["profile"], "self_serve": False})
+        if candidate[0] and candidate[1] >= 2:
+            found["directory"] = candidate
 
     # 评论区在具体文章页上，首页只能确认"这站有评论系统"。
     if COMMENT_SIGNAL.search(lowered):

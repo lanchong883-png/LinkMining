@@ -138,6 +138,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/system-design.md](docs/system-design.md) | 系统设计与数据模型 |
 | [docs/implementation-plan.md](docs/implementation-plan.md) | 里程碑、任务清单与 A1–A9 验收矩阵 |
 | [docs/entry-discovery.md](docs/entry-discovery.md) | 提交入口识别：站点性质分类、能力矩阵、七态判定 |
+| [docs/entry-evaluation.md](docs/entry-evaluation.md) | 入口能力的 Precision / Recall / 未知率：两份样本、标注口径、量出什么 |
 | [docs/site-health.md](docs/site-health.md) | 站点存活与性质检测：五类结论、复检间隔（按结论与原因分级）、连续失败升级、停放页误判防线 |
 | [docs/evaluation.md](docs/evaluation.md) | 判定质量评估：分层抽样、混淆矩阵、118 条标注的准确率与修掉的判错 |
 | [eval/README.md](eval/README.md) | **可复算的评估集**：118 条样本 + 人工标注 + 取证，修复前后各一份 |
@@ -152,7 +153,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 
 ## 当前状态
 
-**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22）。**Phase 2 过了验收门槛**（站点存活五类，118 条评估集准确率 0.907，最近一次有效测量 0.873）。**Phase 3/4/5/6 核心已落地但没过门槛**：分别缺按类型 P/R 评估、条件覆盖率、索引信号、自动重评分。
+**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22）。**Phase 2 过了验收门槛**（站点存活五类，118 条评估集准确率 0.907，最近一次有效测量 0.873）。**Phase 3 过了验收门槛**（按类型 P/R 已测：directory 84.2% / product 83.8% / article 78.8% / forum 100%，profile 量出 0% 并已修规则）。**Phase 4/5/6 核心已落地但没过门槛**：分别缺条件覆盖率、索引信号、自动重评分。
 
 本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证。当前库：
 

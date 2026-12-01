@@ -4,7 +4,7 @@
 | --- | --- |
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `cf4b4e2`（Measure verdict accuracy on 118 labelled sites） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（15168 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（1485 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（分层清单 + 五态流转）。查询覆盖 38 组，资源 15168（可见 12813），入口分析全量跑完无 pending |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链 + 按类型 P/R）；Phase 2 存活检测全量跑完（15168 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（1485 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（分层清单 + 五态流转）。查询覆盖 38 组，资源 15168（可见 12813），入口分析全量跑完无 pending |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) · [质量评估](evaluation.md) · [验收](acceptance.md) |
 
 ## 1. 一页速览
@@ -43,6 +43,7 @@
 | `src/linkmining/merge.py` | 目录详情页归并：选代表行、算 `merged_into`、撤销 | `merge-sites` 命令；迁移 0013 |
 | `src/linkmining/evaluation.py` | 分层抽样与分类指标（混淆矩阵、每类 P/R） | `sample-sites` / `evaluate-sites`；见 [质量评估](evaluation.md) |
 | `eval/` | 可复算的判定质量评估集（样本 + 人工标注 + 取证） | 进仓库而不是 `tmp/`——第一次的 20 条就是这么丢的 |
+| `eval/entries_sample.py` · `entries_label.py` · `entries_report.py` | 入口能力的 P/R 评估：分层抽两份样本、抓证据、算指标 | 见 [入口能力评估](entry-evaluation.md) |
 | `delivery/` | 运行交付：库快照（gz + SHA-256）、恢复脚本、导出样例、原始资料清单、空库重跑记录 | P1-13 交付物；见 [delivery/README.md](../delivery/README.md) |
 | `scripts/acceptance_local.py` | A9 本地验收：迁移、鉴权、R2、幂等、恢复、导出 | 需要本地 `wrangler dev`；见 [验收](acceptance.md) |
 | `worker/migrations/0009_submissions.sql` | 提交执行记录（`submissions` 表，入口唯一） | `submit-record` / `submissions` 命令；见 [提交记录](submission-tracking.md) |
@@ -130,6 +131,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 | ~~重做标注~~（500 条 / ±5pp→±2pp / 第二人盲标 / `dead` 隔月回看） | **已取消（2026-12-01）** | 四个子项全部换成不需要人的做法，见下节 |
 | SerpAPI 自动采集（R1-01） | 可选，未验证 | 无 key；当前环境代理对 `serpapi.com` 返回 403。已由"浏览器采集 + 导入"替代，不是阻塞 |
 | GitHub API 路径（R1-03） | 可选，未验证 | 代理对 `api.github.com` 返回 403。默认已改为网页路径，`github_api=false` |
+| profile 入口按新规则重跑 | 待跑 | 2026-12-01 收紧了 profile 的三个误命中口子（精度 0% → 规则已修），库里 81 条仍是旧规则判的；下次 `analyze-entries` 才会写回 |
 | 管理界面 | 未开始 | Phase 6 范围 |
 
 ### 为什么"重做标注"整条取消了
