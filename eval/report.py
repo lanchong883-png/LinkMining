@@ -50,6 +50,9 @@ CORRECT = {
 # oracle 没给结论的状态：不进分母。
 NO_VERDICT = {"unobserved", "unknown"}
 
+# 硬错判：真正会让下游做错事的两种。其余关系都是口径差异或待观察。
+HARD_ERRORS = ("false_dead", "system_alive_domain_gone")
+
 
 def is_correct(verdict, relation):
     """这一条算不算判对。
@@ -98,7 +101,9 @@ def main():
     print(header)
     print("-" * len(header))
 
+    has_parking_channel = any(row.get("parking_state") for row in rows)
     stats = {}
+    notes = []
     for verdict in ("alive", "blocked", "transient", "dead", "parked"):
         group = by_class.get(verdict) or []
         if not group:
@@ -109,6 +114,28 @@ def main():
         rate = k / n if n else 0.0
         low, high = wilson(k, n)
         stats[verdict] = {"total": len(group), "decided": n, "hits": k, "rate": rate}
+
+        # `transient` 是中间态，不是终态判定，算"准确率"没有意义：
+        # oracle 说站活着 = 别人读到了、我们没读到，这正是 transient 该有的样子，
+        # 但也谈不上"判对了"。所以这一行不报准确率，只报"有多少站其实活着"——
+        # 那是**风险指标**：再连续失败两次，`escalate` 会把它们判成 dead。
+        if verdict == "transient":
+            alive = sum(1 for r in decided if r.get("oracle_state") == "alive")
+            rate_text = "待观察"
+            ci_text = f"{alive}/{n} 站其实活着" if n else "—"
+            cover = f"{n / len(group):.0%}" if group else "—"
+            print(f"{verdict:<10}{len(group):>5}{n:>7}{'—':>6}{rate_text:>9}{ci_text:>18}{cover:>8}")
+            continue
+
+        # 旧口径的数据没有 NS 列，oracle 判不了停放。这时候报 0% 是冤枉系统。
+        if verdict == "parked" and not has_parking_channel:
+            rate_text = "—"
+            ci_text = "旧数据无 NS 列"
+            cover = f"{n / len(group):.0%}" if group else "—"
+            print(f"{verdict:<10}{len(group):>5}{n:>7}{'—':>6}{rate_text:>9}{ci_text:>18}{cover:>8}")
+            notes.append("parked 无法评估：这份数据是加 NS 通道之前的，oracle 判不了停放。")
+            continue
+
         rate_text = f"{rate:.1%}" if n else "—"
         ci_text = f"{low:.1%} – {high:.1%}" if n else "—"
         cover = f"{n / len(group):.0%}" if group else "—"
@@ -116,8 +143,33 @@ def main():
 
     print()
     print("判对的口径：alive/dead 要求 oracle 结论一致；blocked 认「站活着但我们读不到」；")
-    print("            transient 只认 ok——站活着说明这次没读到，是待观察不是判对；")
-    print("            parked 只认 NS 指向停放商（ok），「挂起/默认页」那类是口径差异，单列。")
+    print("            parked 只认 NS 指向停放商（ok），「挂起/默认页」那类是口径差异。")
+    print("            transient 不报准确率——它是中间态，只报「有多少站其实活着」这个风险指标。")
+    for note in notes:
+        print(f"注意：{note}")
+    print()
+
+    # 硬错判要按"系统为什么这么判"分开看。同样是 false_dead：
+    #   - 系统原因是 `dns_nxdomain` → 域名没了却判死，oracle 说域名在 → 真误杀
+    #   - 系统原因是 `http_404`     → 首页没了、域名还在、服务器也应答 → 口径差异
+    # 不分开的话，"误杀率"会把两类完全不同的问题加在一起，看不出该改哪儿。
+    hard = [row for row in rows if row.get("relation") in HARD_ERRORS]
+    print(f"硬错判 {len(hard)} 条（{len(hard) / total:.1%}）")
+    for row in hard:
+        print(f"  {row.get('relation'):<26}{row.get('hostname'):<30}"
+              f"系统={row.get('site_verdict')}({row.get('site_reason') or '—'})  "
+              f"oracle={row.get('oracle_state')}")
+    if hard:
+        reasons = defaultdict(int)
+        for row in hard:
+            reasons[row.get("site_reason") or "—"] += 1
+        summary = "，".join(f"{key} {value}" for key, value in reasons.most_common())
+        print(f"  按系统判定原因：{summary}")
+        if reasons.get("http_404"):
+            print(f"  其中 http_404 有 {reasons['http_404']} 条：域名还在、服务器也应答，"
+                  "只是那个地址没了。")
+            print("  这类是口径差异（系统答「这个入口用不了」，oracle 答「站点还活着」），"
+                  "不是把活站判死。")
     print()
 
     # 争议率：两个证人说法不一致的比例。人工盲标算的是"人和人是否一致"，
@@ -171,7 +223,9 @@ def main():
                 pop[key.strip()] = int(value)
         weighted_hits = weighted_n = 0.0
         for verdict, st in stats.items():
-            if not st["decided"] or verdict not in pop:
+            # transient 是中间态，不进整体准确率：它没有"判对"的定义，
+            # 硬塞进去等于把"待观察"当成"判错"。
+            if verdict == "transient" or not st["decided"] or verdict not in pop:
                 continue
             weight = pop[verdict] / st["decided"]
             weighted_hits += weight * st["hits"]
@@ -181,13 +235,14 @@ def main():
             low, high = wilson(int(round(weighted_hits)), int(round(weighted_n)))
             print(f"加权整体准确率 {overall:.1%}（95% 区间 {low:.1%} – {high:.1%}，"
                   f"等价样本量 {weighted_n:.0f}）")
-            print("  权重 = 库内该类总数 / 抽样数；parked 只认 NS 指向停放商，口径偏严。")
+            print("  权重 = 库内该类总数 / 抽样数；transient 是中间态未计入；"
+                  "parked 只认 NS 指向停放商，口径偏严。")
             print()
 
     # 还差多少样本：给一个能直接回答「要不要继续扩」的数。
     print(f"要把某一类的区间收到 ±{args.target:.0%}，该类的「有结论」样本需要：")
     for verdict, st in stats.items():
-        if not st["decided"]:
+        if verdict == "transient" or not st["decided"]:
             continue
         p = st["rate"]
         need = math.ceil(1.96 ** 2 * p * (1 - p) / (args.target ** 2))

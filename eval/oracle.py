@@ -81,7 +81,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from linkmining import downloads  # noqa: E402
 
 FIELDS = [
-    "id", "hostname", "registrable", "site_verdict", "label", "oracle_state", "relation",
+    "id", "hostname", "registrable", "site_verdict", "site_reason", "label",
+    "oracle_state", "relation",
     "rdap_state", "rdap_detail", "dns_status",
     "wayback_last", "wayback_status", "wayback_age_days",
     "crawl_last", "crawl_status", "crawl_age_days",
@@ -156,6 +157,11 @@ PARKING_NS = (
 CC_INFO_URL = "https://index.commoncrawl.org/collinfo.json"
 _CC = {"index": "", "loaded_at": 0.0}
 _CC_LOCK = threading.Lock()
+# 熔断。实测 2026-12-01 晚间这个接口整体连不上（ConnectError，5 秒超时），
+# 611 条每条都等 5 秒就是 50 分钟白等。连续失败 5 次就整轮跳过，
+# 和 DoH 的熔断是同一个道理：**对方挂了不该拖死我们**。
+_CC_STATE = {"consecutive_failures": 0, "gave_up": False}
+_CC_FAIL_LIMIT = 5
 
 # 节流：三个通道都是公共免费服务，比想象中脆。第一版按 0.4s/0.7s 跑，115 个域名
 # 撞出 90 个 Wayback 429、58 个 urlscan rate_limited、41 个 RDAP 429——**整轮白跑**。
@@ -439,13 +445,19 @@ def parking_ns(host, client):
 
 
 def _cc_index(client):
-    """Common Crawl 最新索引批次，如 `CC-MAIN-2026-47`。"""
+    """Common Crawl 最新索引批次，如 `CC-MAIN-2026-47`。
+
+    取到就缓存一天；**取不到只缓存 10 分钟**。第一版判断条件是"索引非空"，
+    失败时永远为空，于是每条域名都重新请求一次 collinfo.json、每条等 5 秒——
+    611 条白等 50 分钟。缓存失败结果本身就是一种熔断。
+    """
     with _CC_LOCK:
-        if _CC["index"] and time.time() - _CC["loaded_at"] < 86400:
+        ttl = 86400 if _CC["index"] else 600
+        if _CC["loaded_at"] and time.time() - _CC["loaded_at"] < ttl:
             return _CC["index"]
         index = ""
         try:
-            response = client.get(CC_INFO_URL, timeout=25)
+            response = client.get(CC_INFO_URL, timeout=15)
             if response.status_code == 200:
                 index = (response.json()[0] or {}).get("id") or ""
         except (httpx.HTTPError, ValueError, IndexError, TypeError):
@@ -464,7 +476,14 @@ def crawl(host, client):
     """
     index = _cc_index(client)
     if not index:
+        # 连索引表都拿不到，说明对方整体不可用——计进熔断，别每条都试。
+        _CC_STATE["consecutive_failures"] += 1
+        if _CC_STATE["consecutive_failures"] >= _CC_FAIL_LIMIT:
+            _CC_STATE["gave_up"] = True
         return {"state": "error", "detail": "no_index"}
+    if _CC_STATE["gave_up"]:
+        # 本轮已经确认对方不可用，直接跳过，不再每条等 5 秒超时。
+        return {"state": "skipped", "detail": "circuit_open"}
     response = None
     # 这个接口时不时 504，实测 6 个域名里有 2 个撞上。是它自己的问题，
     # 不是"查不到"，重试一次能救回大半。
@@ -473,11 +492,17 @@ def crawl(host, client):
             response = _get(client, f"https://index.commoncrawl.org/{index}-index", "crawl",
                             params={"url": host, "output": "json", "limit": "5"})
         except httpx.HTTPError as error:
+            _CC_STATE["consecutive_failures"] += 1
+            if _CC_STATE["consecutive_failures"] >= _CC_FAIL_LIMIT:
+                _CC_STATE["gave_up"] = True
             return {"state": "error", "detail": type(error).__name__}
         if response.status_code < 500:
             break
         if attempt == 0:
-            time.sleep(2.0)
+            time.sleep(1.0)
+    if response.status_code < 500:
+        # 能拿到响应就说明对方活着，重置计数。
+        _CC_STATE["consecutive_failures"] = 0
     if response.status_code == 404:
         return {"state": "none", "detail": "no_record"}
     if response.status_code != 200:
@@ -522,16 +547,22 @@ def observe(host, client, channels=None):
         result["crawl"] = crawl(host, client)
     if "parking_ns" in wanted:
         result["parking_ns"] = parking_ns(host, client)
-    dns = downloads.dns_status(host)
-    result["dns_status"] = dns
-    # 标记这次 DNS 是按哪个主机名查的。旧缓存按注册域查过一轮，`main` 里靠这个
-    # 标记找出需要重算的条目，没有它就会每轮都全量重查一遍 DoH。
-    result["dns_host"] = host
+    # DNS 解析状态是"判定用的输入"，不是独立通道。补抓（`channels` 限定）时
+    # 缓存里已经有，没必要重查——`dns_status` 和 `parking_ns` 各查一次 DoH，
+    # 一次约 2 秒，611 条要多花 40 分钟。合并时保留旧值即可。
+    if channels is None or "dns" in wanted:
+        dns = downloads.dns_status(host)
+        result["dns_status"] = dns
+        # 标记这次 DNS 是按哪个主机名查的。旧缓存按注册域查过一轮，`main` 里靠这个
+        # 标记找出需要重算的条目，没有它就会每轮都全量重查一遍 DoH。
+        result["dns_host"] = host
+    else:
+        dns = None
     # `clippings.me` 实测：RDAP 404，但 Wayback 17 天前 200、urlscan 1 天前 200。
     # `.me` 这类 TLD 的注册局 RDAP 支持并不完整，**404 不等于域名不存在**。
     # 标成单独的状态，免得读 CSV 的人把注册局的缺口当成死站证据。
     rdap_result = result.get("rdap")
-    if rdap_result and rdap_result["state"] == "not_found" and dns == 0:
+    if rdap_result and rdap_result["state"] == "not_found" and dns is not None and dns == 0:
         rdap_result["state"] = "not_found_but_resolves"
         rdap_result["detail"] = "rdap_404_dns_ok"
     return result
@@ -573,9 +604,14 @@ def judge(obs):
     if dns == 3:
         return "dead"
 
-    # RDAP 的 `pending delete` / `redemption period` 比停放更确定：域名正在被删除，
-    # 停放至少还是"有人持有、可能卖出去"。所以先判死，再看停放。
+    # RDAP 的 `pending delete` / `redemption period` 比停放更确定：域名正在被删除。
+    # **但要看它现在还能不能用**：`the-star.co.ke` 实测 RDAP 状态是 `inactive`，
+    # 而 DNS 能解析、Wayback 6 天前还是 200——删除流程没走完，域名仍在服务。
+    # 这时候判死会反过来冤枉系统（它判 alive 是对的）。
+    # `codeui.co.in` 是反例：pending delete + DNS 也 NXDOMAIN，那是真在删。
     if rdap_state == "registered" and deleting:
+        if dns == 0 and seen_ok:
+            return "alive"
         return "dead"
 
     # 停放：NS 指向停放商。这是 `parked` 唯一能独立验证的证据——
@@ -611,7 +647,15 @@ def relation(system, oracle):
     """系统判定 vs 客观状态。只有 false_dead / system_alive_domain_gone 是硬错判。"""
     system = (system or "").strip()
     if oracle == "dead":
-        return "ok" if system == "dead" else "system_alive_domain_gone"
+        if system == "dead":
+            return "ok"
+        if system == "transient":
+            # `transient` 是"待观察"，系统**没有判活**。oracle 说死了只是
+            # "可以更早下结论"，不是"把死站当活"。
+            # 实测 `docs.aviationapi.com`：子域 NXDOMAIN，系统抓取失败判 transient，
+            # 这是保守而不是错。把它记成漏杀会让误判率虚高。
+            return "transient_but_dead"
+        return "system_alive_domain_gone"
     if oracle == "parked":
         if system == "parked":
             return "ok"
@@ -691,8 +735,9 @@ def main():
                 channel for channel in CHANNELS
                 # 通道整个缺失也要补：加新通道之后，旧缓存里的条目没有这个键，
                 # 只认 error 就永远补不上。
+                # `skipped` 也要补：那是本轮熔断跳过的，不是"查过但没有"。
                 if channel not in cache[host]
-                or (cache[host].get(channel) or {}).get("state") == "error"
+                or (cache[host].get(channel) or {}).get("state") in ("error", "skipped")
             ]
             if missing:
                 todo.append((host, missing))
@@ -780,6 +825,10 @@ def main():
             "hostname": host,
             "registrable": registrable(host),
             "site_verdict": system,
+            # 系统为什么这么判。评估 dead 时要按原因分开看：
+            # `dns_nxdomain` 是域名没了，`http_404` 只是这个地址没了——
+            # 后者域名活着、服务器也在应答，把它算进"误杀"会冤枉系统。
+            "site_reason": row.get("note", ""),
             "label": row.get("label", ""),
             "oracle_state": state,
             "relation": rel,
@@ -808,6 +857,9 @@ def main():
     hard = sum(counts.get(key, 0) for key in HARD_ERRORS)
     print()
     print(f"样本 {total} 条，写入 {args.output}")
+    if _CC_STATE["gave_up"]:
+        print("注意：Common Crawl 本轮连续失败已熔断跳过——覆盖率会偏低，"
+              "不是站点本身的问题。稍后重跑 --retry-errors 会补上。")
     print(f"硬错判 {hard} 条（{hard / total:.1%}）")
     for key in sorted(counts, key=lambda k: -counts[k]):
         print(f"  {key:<26} {counts[key]:>3}")

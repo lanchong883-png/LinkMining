@@ -234,5 +234,41 @@ class CrawlChannelTest(unittest.TestCase):
         self.assertNotEqual(oracle.judge(obs), "unobserved")
 
 
+class PendingDeleteTest(unittest.TestCase):
+    """RDAP 说域名在删除中，还要看它现在能不能用。"""
+
+    def test_pending_delete_with_nxdomain_is_dead(self):
+        # `codeui.co.in` 实测：pending delete + inactive + server hold，
+        # DNS 也 NXDOMAIN —— 域名真在删。
+        self.assertEqual(oracle.judge(observation(rdap_detail="pending delete,inactive", dns=3)),
+                         "dead")
+
+    def test_pending_delete_but_still_serving_is_alive(self):
+        # `the-star.co.ke` 实测：RDAP 状态 `inactive`，但 DNS 能解析、
+        # Wayback 6 天前还是 200。删除流程没走完，域名仍在服务。
+        # 这里判死会反过来冤枉系统——它判 alive 是对的。
+        obs = observation(rdap_detail="inactive", dns=0,
+                          wayback_status="200", wayback_age=6)
+        self.assertEqual(oracle.judge(obs), "alive")
+
+    def test_pending_delete_without_recent_capture_is_dead(self):
+        # 域名在删、又没人近期读到过：证据倾向于死。
+        self.assertEqual(oracle.judge(observation(rdap_detail="pending delete", dns=0)), "dead")
+
+
+class TransientButDeadTest(unittest.TestCase):
+    """系统判 transient 不等于判活。"""
+
+    def test_transient_with_dead_domain_is_not_a_hard_error(self):
+        # `docs.aviationapi.com` 实测：子域 NXDOMAIN，系统抓取失败判 transient。
+        # 这是保守，不是"把死站当活"。
+        self.assertEqual(oracle.relation("transient", "dead"), "transient_but_dead")
+        self.assertNotIn("transient_but_dead", oracle.HARD_ERRORS)
+
+    def test_alive_with_dead_domain_is_still_a_hard_error(self):
+        self.assertEqual(oracle.relation("alive", "dead"), "system_alive_domain_gone")
+        self.assertIn("system_alive_domain_gone", oracle.HARD_ERRORS)
+
+
 if __name__ == "__main__":
     unittest.main()
