@@ -25,11 +25,19 @@ FIELDS = ["id", "hostname", "website_url", "site_verdict", "label", "note"]
 
 
 def fetch_verdicts(base, token):
-    """拉全量资源的当前结论。分页跟 CLI 一样用 `after` 游标。"""
+    """拉全量资源的当前结论。分页跟 CLI 一样用 `after` 游标。
+
+    **必须带 `include_merged=true`**：目录详情页归并之后（迁移 0013），`/v1/resources`
+    默认只返回代表行，而评估集是按**资源**抽的样——118 条里有 15 条已经被归并。
+    不带这个参数，这 15 条查不到新结论，会静默沿用 CSV 里的旧值（`current.get` 的兜底），
+    于是"刷新"过的样本里混着旧判定和新判定，指标看着正常、其实测的是两批数据。
+    """
     verdicts, after = {}, None
     with httpx.Client(timeout=30, trust_env=False) as client:
         while True:
-            params = {"after": after} if after else {}
+            params = {"include_merged": "true"}
+            if after:
+                params["after"] = after
             page = client.get(f"{base}/v1/resources",
                               headers={"Authorization": f"Bearer {token}"},
                               params=params).json()
@@ -52,6 +60,12 @@ def main(argv=None):
 
     current = fetch_verdicts(args.url.rstrip("/"), args.token)
     rows = list(csv.DictReader(Path(args.input).open(encoding="utf-8-sig", newline="")))
+    # 查不到的 id 会走 `current.get(..., 旧值)` 的兜底，静默保留采样那天的结论。
+    # 归并/删除都会造成这种缺失，必须说出来——否则"刷新过"的样本里混着两批数据。
+    missing = [row["id"] for row in rows if row["id"] not in current]
+    if missing:
+        print(f"警告：{len(missing)}/{len(rows)} 条样本在库里查不到，这几条沿用 CSV 旧值："
+              f"{', '.join(missing[:5])}{' …' if len(missing) > 5 else ''}", file=sys.stderr)
     changed = 0
     for row in rows:
         latest = current.get(row["id"], row["site_verdict"])
