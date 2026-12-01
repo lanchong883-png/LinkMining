@@ -1,0 +1,3526 @@
+{
+  "created_at": "2026-12-01T06:25:26Z",
+  "source": "D:\\code\\LinkMining\\worker\\.wrangler\\state\\v3\\d1\\miniflare-D1DatabaseObject\\9ba2b04bf514d9facfd57ed57d849e77241a7adc99d1c1545d06688b43d84248.sqlite",
+  "count": 391,
+  "dead": [
+    {
+      "hostname": "2017.zeronights.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "51lica.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "a.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "academic.research.microsoft.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "addressmock.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "ads.digitalmarketinghints.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "ads.shopolop.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "advertiseera.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "affiliate.itunes.apple.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "aggregatedmicropower.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "aiex.me",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "aitools.love",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "aitoolspin.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "aitoolz.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "aixyz.co",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "akunyi.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "albemarledesigns.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "alibaba.aero",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "andyheathershaw.uk",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "angelfire.lycos.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "angularjs.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "anitaimedicalart.squarespace.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "api-docs.pgamerx.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "api-mint.hoiwan.workers.dev",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "api.bilbop.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "api.catalogopolis.xyz",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "api.developer.monday.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "api.doge-meme.lol",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "api.noctuasky.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "api.virushee.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "api.wfstats.cf",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "api.whenisthenextboardexam.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "app.loopinput.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "app.swaggerhub.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "appmotion.design",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "argentenv.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "aromascafecville.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "article.advertiseera.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "article.classifiedsfactor.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "articles.h1ad.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "asli-fun-fact-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "astro.config.ts",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "atindustries.us",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "avadvantage.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "awards.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "awesome-marketing.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "badbinaries.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "base-api.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "bettercarbonsolutions.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "biogastech.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "birchbarkstrategies.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "bitcoinyield.co",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_410",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "bittrex.github.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "blog.freeadstime.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "blog.friendfeed.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blog.jonliv.es",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blog.shopolop.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blog.takipi.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "blog.thefirehoseproject.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blog.threestory.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blog.usejournal.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blog.yookalo.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blogbud.ai",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blogram.me",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "blogs.findermaster.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "boards.roadrunnerrecords.co.uk",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "books.makesideproject.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "breakingbadapi.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "brevo.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "buefy-shop.now.sh",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T01:17:23+00:00"
+    },
+    {
+      "hostname": "bugsnaxapi.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "bundlr.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "burgessheatingair.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "carboncontroltech.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "cars.limoja.ai",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "catawbacountync.gov",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "catchtheshow.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "cgalliance.biz",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "ch2m.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "charlottesvilleofficemachine.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "chemtech88.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "cigcorp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "cinemax.co.ao",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "classify-web.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "claudepro.directory",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "cmdgenerators.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "cng.cmd-corp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "co.la-crosse.wi.us",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "code.antonio081014.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "code.gov",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "codegen.ts",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "codelabs.transcend.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "codeui.co.in",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "comet.discoveryeducation.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "community.anthropic.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "components.timos.design",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "composer.lock",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "cornerstoneeg.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "corona.dnsforfamily.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "council.smallwarsjournal.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "crates.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "crosswiredllc.wix.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "cryptoicons.co",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_410",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "csi-renewables.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "cupingfont.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "dagpi.xyz",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "dandrenergyservices.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "data.covid19.go.id",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "datapipeline.amazonaws.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "datasciencehandbook.me",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "deblivingdata.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "demo.uifort.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "designer.mocky.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "detectiva.link",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "dev.blablacar.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "developer.gitter.im",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "developer.uber.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "developers.supportivekoala.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "developers.teleport.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "discuss.bootstrapped.fm",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "docs.aylien.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "docs.binaryedge.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "docs.clarifai.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "docs.forza-api.tk",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "docs.getfestivo.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "docs.impala.travel",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "docs.kutt.it",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "dom.iterable",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "dominionstaffingsolutions.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "download.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "dummyproducts-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "dwcommunicationsandmedia.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "dynamodb.amazonaws.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "e-magazine.editorialge.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "eaglepowerllc.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "ecwid.comforums",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "edil-ozi.pro",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "elasticmapreduce.amazonaws.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "energ3.us",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "energydynamicscorp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "energynpower.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "enginesplusinc.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "engrd-sustain.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "enscrp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "equinoxcarbonequities.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "escbiogasenergy.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "esdworks.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "evergreen-va.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "ewingbemiss.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "excuser.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "expify.ai",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "fastandfluid.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "faviconforge.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "features.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "findermaster.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "foodfire.info",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forrersupply.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "fortawesome.github.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "forum.antichat.ru",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forum.claroline.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forum.santabanta.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forum.ssg-youngdiabetes.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forum.wordpress-deutschland.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forums.cat.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forums.devnetwork.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forums.equestriadaily.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forums.permaculturenews.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forums.seroundtable.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "forums.spry.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "forums.uvdesk.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "freeadstime.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "futurepedia.wiki",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "gassep.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "gatsby-admin.paljs.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "getping.info",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "getspexia.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "gettextbook.download",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "ggplot.yhathq.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "giveforgreatness.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "goldenenergyservices.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "google-styleguide.googlecode.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "google-webfonts-helper.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "googlewebmastercentral.blogspot.be",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "grainstudio.harshith.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "graphql.jobs",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "greencitysbdi.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "greenenergyadvantage.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "greenfuelspr.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "groovypdf.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "gruntfile.js",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "gxbilt.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "h1ad.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "hhmacademy.vn",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "hp-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "hvacservicesofvirginia.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "iaesteunitedstates.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "iblog.iup.edu",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_410",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "icfer.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "icons.eosdesignsystem.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "iedb.ir",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "iesipa.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "ifsecglobal.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "imsea.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "indagro.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "indianpincode.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "inspiration.goprogram.ai",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "inspire-geoportal.ec.europa.eu",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "instantsearch.js",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "interstatepower.us",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "iq.aws.amazon.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_410",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "ivcng.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "jcgarchitects.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "jest.config.cjs",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "jsabutis.github.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "juneconsulting.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "justinjackson.withcoach.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "kbeauty.nigelbeauty.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "kdp-intelligence-api.vercel.app",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "kelukelu.me",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "kimiquotes.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "kiplinggodwin.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "kmalservico.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "kmmdesigninc.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "lab.pentestit.ru",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "lambda.amazonaws.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "launched.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "launchpad.graphql.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "lfgteconstruction.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "lionsec-linux.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "listgraphy.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "locomotivemtl.github.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "logs.amazonaws.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "lonelyplanet.github.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "louisvillecleanenergy.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "lua-decompiler.ferib.dev",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mammothrenewables.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mario-kart-tour-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "mashup-template.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "masterlinkpr.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mccainassociates.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mccoystaxi.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mcp.aisa.one",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "medal.airliquide.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mercury.postlight.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mereandassociates.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "middleware.ts",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "missingtribe.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mkyong.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "monitoring.amazonaws.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "mountainenvironmental.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "mozpod.libsyn.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "mycode.prepbytes.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "mydreamthreads.xyz",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "ncdenr.gov",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "netlify.toml",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "new-kbbi-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "newmovieforum.forumstopic.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "news.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "news.startup.ml",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "nexgenfueling.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "nodejs-quoteapp.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "northeastrenewable.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "oceanfacts.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "ohioairquality.org",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "openclassroom.stanford.edu",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "opendata.nhs.scot",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "opsworks.amazonaws.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "orcid.orgregister",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "orion-renewables.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "owen-wilson-wow-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "pacificenergysystems.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "palabras-aleatorias-public-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "paletteforge.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "papercups.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "pathtoproduct.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "pattenpower.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "patterns.dev",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "pendletonwealthconsultants.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "perguidex.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "personal.disco.unimib.it",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "phpbb.comcommunity",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "phpcs.xml.dist",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "piedmonttelesystems.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "pillarstack.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "platform.dfir-lab.ch",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "plugin-deploy.sh",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "pmcgreen.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "podcast.linkresearchtools.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "portradar.packet.tel",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "postcss.config.js",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "pro.ekiten.jp",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "pro.nitrous.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "product.half.ebay.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "proxykingdom.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "puco.ohio.gov",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "pureco2nfidence.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "purmagzine.teamapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "pusatmarket.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "quarantine.country",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "quoteclear.web.app",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "random-names-api.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "rapportannuel.amundi.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "reducingglobalwarming.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "registration.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "remote.12dt.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "remote.works-hub.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "rustybeer.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "s.no",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "sandsfilter.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "sbmchp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "sci-hub.se",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "screenshots.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "search.lycos.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "searchaidirectory.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "securitytube.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "seowebtalk.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "setools.xyz",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "shearwater-partners.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "shrtlnk.dev",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "signaliz.docs.buildwithfern.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "singlefounderhandbook.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "slantedwindows.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "slsl.lithium.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "sonarsouce.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "speakingtree.in",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "sperc.us",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "staff.science.nus.edu.sg",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "startupclass.samaltman.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "statusfy.co",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "stitches.hyperyolo.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "stock.loopvidz.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "story.wallclassifieds.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "subtle.press",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "support.alexa.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "support.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "syedwaqarahmad.webs.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "tailortask.ai",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "tailwind.config.js",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "techvig.net",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "tekgar.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "terravirecorp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "testimonialapi.toolcarton.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "testimonials.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "thegaelicpoint.ie",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "theia-air.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "thesettlement.co.nz",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "theunixschool.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "theweblend.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "thisisproductmanagement.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "tingle.robinparisi.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "toolfinder.wiki",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "tools.buzzstream.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "tools.dynamicdrive.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "touchlead.app",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "trenchdam.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "trustlist.ai",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "tuckergas.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "tuxseo.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "ucoder.com.br",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "ui-cloud.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "unchainedpodcast.co",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "unicoienergy.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "urh2.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "utilex.pe",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "vacuum.tuthill.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "vadivelu.anoram.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "varvy.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "vcoreusa.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "videos.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "vimtutorplus.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "viridiswaste.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "vision-energy.biz",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "vite.config.mjs",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "vue-soundcloud.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "wagnermediaworks.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "wallclassifieds.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "warnely.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "wearemaid2order.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "webmasters.googleblog.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "weesys.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "whatsnew.php",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "wlorganizing.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "worldwidecarbonllc.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "www1.i2r.a-star.edu.sg",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "www2.cs.uic.edu",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "x-math.herokuapp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-11-30T09:12:52+00:00"
+    },
+    {
+      "hostname": "yangshun.im",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "yerbamate.ml",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    },
+    {
+      "hostname": "yokedcorp.com",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "youlinker.pro",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "dns_nxdomain",
+      "site_checked_at": "2026-12-01T01:10:51+00:00"
+    },
+    {
+      "hostname": "yourfirstpr.github.io",
+      "site_verdict": "dead",
+      "oracle_state": "",
+      "rdap_state": "",
+      "dns_status": "",
+      "site_reason": "http_404",
+      "site_checked_at": "2026-12-01T02:03:57+00:00"
+    }
+  ]
+}

@@ -1,33 +1,54 @@
 # 评估集
 
-这里放**可复算的判定质量评估集**：一组分层抽样的站点，加人工标注的"真值"。
+这里放**可复算的判定质量评估集**。
 
-之前只有 `docs/evaluation.md` 里的文字结论，标注过的 20 条**没存下来**（放在 `tmp/` 里，被 gitignore 了），换个人、换台机器都复现不了。现在标注结果进仓库。
+真值**不再靠人工标注**。人工标注的问题是不独立：标注的人和系统用同一台机器、
+同一个出口 IP 抓同一批站，判错了会一起错——7.4 的 5 条"定义差异"、7.7 的 4 条
+"标注与现状不符"，根子都在这儿。现在改用 RDAP / NS / Wayback / Common Crawl /
+urlscan 五个公开通道当"另一个证人"，和系统判定交叉。方法见
+[evaluation.md](../docs/evaluation.md) 第 8 节。
 
 ## 怎么复算
 
+一条命令跑完一轮（抽样 → 观测 → 读数 → dead 回看）：
+
 ```bash
-# 1. 抽样（同一个库、同一个 seed 抽到的是同一批）
-linkmining sample-sites --per-verdict 25 --seed lm --output eval/sites-2026-11-30.csv
-
-# 2. 标 label 列（人工）
-# 3. 算指标
-linkmining evaluate-sites --input eval/sites-2026-11-30.csv
-
-# 改完判定规则之后重新测量：先把预测列刷成库里当前的值，标签不动
-python eval/refresh.py --input eval/sites-2026-11-30.csv \
-                       --output eval/sites-2026-11-30-after.csv
+.venv/Scripts/python.exe eval/monthly.py
 ```
 
-抽样由 `sha256(seed:id)` 排序决定，不用 `random`——库不变、seed 不变，谁抽都是同一批。
+参数在 `eval/schedule.json`：每类样本量、随机种子、目标区间、回看间隔。**改配置，
+不改脚本默认值。**
 
-`refresh.py` 放在这里而不是 `tmp/`：它产出的是**可比的测量结果**，换台机器得能重跑（第一次那 20 条就是放 `tmp/` 丢的）。
+单步跑：
+
+| 步骤 | 命令 | 说明 |
+| --- | --- | --- |
+| 抽样 | `python eval/sample.py --output <csv>` | 按判定分层，`parked` 全取（全库只有 11 条） |
+| 观测 | `python eval/oracle.py --input <csv> --output <csv>` | 五个通道，有缓存；加 `--retry-errors` 只补失败的通道 |
+| 读数 | `python eval/report.py --input <csv>` | 分类型准确率 + Wilson 区间 + 跨类冲突 |
+| dead 回看 | `python eval/dead_watch.py --from-db --out <json>` | 冻结快照；`--recheck` 隔 30 天再跑 |
+
+抽样用固定 seed，库不变、seed 不变，谁抽都是同一批。
+
+`refresh.py` 保留着，用来把旧样本的预测列刷成库里当前的值（标签不动），
+它产出的是**可比的测量结果**，换台机器得能重跑（第一次那 20 条就是放 `tmp/` 丢的）。
 
 ## 文件
 
+**新方法（2026-12-01 起）**
+
 | 文件 | 内容 |
 | --- | --- |
-| `sites-2026-11-30.csv` | 118 条样本 + `label`（人工标注）+ `note`（标注依据）。**这是修复前的快照** |
+| `schedule.json` | 调度配置：样本量、seed、目标区间、回看间隔 |
+| `monthly.py` | 一条命令跑完整轮，定时任务跑的就是它 |
+| `sample.py` | 按判定分层抽样 |
+| `oracle.py` | 五个通道的第三方观测与判定 |
+| `report.py` | 准确率 + 置信区间 + 跨类冲突 |
+| `dead_watch.py` | `dead` 判定的隔月回看（区分误杀和域名重新注册） |
+| `sample-2026-12-01.csv` | 611 条分层样本（每类 150，`parked` 全取 11） |
+| `dead-snapshot-2026-12-01.json` | 391 条 `dead` 判定的快照，隔 30 天回看 |
+
+**旧方法（人工标注，保留作对照）**
 | `sites-2026-11-30-after.csv` | 同一批样本、同一份 `label`，只把 `site_verdict` 刷新成"修完停放正则 + 挑战页标记"后的结论（准确率 0.907） |
 | `sites-2026-11-30-after-split.csv` | 再刷一次，这次是"修完结论分界 + 解析失败不判死"之后（准确率 0.881）。**这一份不可比**——重测窗口撞上本机解析器故障，4 条被环境打回 `transient`，见 [evaluation.md](../docs/evaluation.md) 7.6 |
 | `sites-2026-11-30-after-nxdomain.csv` | 网络恢复后第一次有效重测（准确率 0.873）。这之前先把 118 条按当前规则**重新抓了一遍**（`check-sites --input`），不是只刷库 |

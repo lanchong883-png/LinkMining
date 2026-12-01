@@ -1,0 +1,26 @@
+{
+  "_comment": "评估的调度配置。改这里，不要改脚本里的默认值。",
+  "cadence": {
+    "evaluate": "monthly",
+    "dead_recheck": "monthly",
+    "dead_recheck_after_days": 30
+  },
+  "sample": {
+    "per_class": 150,
+    "seed": 20261201,
+    "note": "seed 固定才能复算；要换样本就改 seed，但改完两次读数不可直接比"
+  },
+  "target": {
+    "half_width": 0.02,
+    "confidence": 0.95,
+    "note": "±2pp 是目标不是承诺。需要多少条取决于实测准确率：p=0.9 要 865 条，p=0.95 只要 457 条"
+  },
+  "oracle": {
+    "cache": "tmp/oracle-cache.json",
+    "workers": 8,
+    "timeout": 25,
+    "retry_errors": true
+  },
+  "output_dir": "eval",
+  "db": "worker/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/9ba2b04bf514d9facfd57ed57d849e77241a7adc99d1c1545d06688b43d84248.sqlite"
+}

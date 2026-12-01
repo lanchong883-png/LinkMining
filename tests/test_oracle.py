@@ -24,7 +24,9 @@ _spec.loader.exec_module(oracle)
 
 def observation(rdap_state="registered", rdap_detail="", dns=0,
                 wayback_status=None, wayback_age=None,
-                urlscan_status=None, urlscan_age=None):
+                urlscan_status=None, urlscan_age=None,
+                crawl_status=None, crawl_age=None,
+                parking="none", nameservers=None):
     def channel(status, age):
         if status is None:
             return {"state": "none", "detail": "no_capture"}
@@ -34,6 +36,9 @@ def observation(rdap_state="registered", rdap_detail="", dns=0,
         "rdap": {"state": rdap_state, "detail": rdap_detail},
         "wayback": channel(wayback_status, wayback_age),
         "urlscan": channel(urlscan_status, urlscan_age),
+        "crawl": channel(crawl_status, crawl_age),
+        "parking_ns": {"state": parking, "detail": "",
+                       "nameservers": nameservers or []},
         "dns_status": dns,
     }
 
@@ -138,6 +143,95 @@ class RelationTest(unittest.TestCase):
     def test_weak_dead_is_not_counted_as_hard_error(self):
         self.assertEqual(oracle.relation("dead", "unobserved"), "false_dead_weak")
         self.assertNotIn("false_dead_weak", oracle.HARD_ERRORS)
+
+
+class ParkingMarkerTest(unittest.TestCase):
+    """NS 匹配。这条表加错一项，就会把一片正常站判成停放。"""
+
+    def test_park_my_domain(self):
+        # `blague.xyz` 实测：ns1/ns2.park-my-domain.net
+        self.assertEqual(oracle._parking_marker(["ns1.park-my-domain.net"]),
+                         "park-my-domain")
+
+    def test_spaceship_launch_nameservers(self):
+        # `orbic.ai` / `gingeroil.com` 实测：launch1/launch2.spaceship.net
+        self.assertEqual(oracle._parking_marker(["launch2.spaceship.net"]),
+                         "launch2.spaceship")
+
+    def test_godaddy_domaincontrol_is_not_parking(self):
+        # 关键：GoDaddy 的正常托管站也用 domaincontrol.com。
+        # 把 domaincontrol 加进表会把一片活站判成停放，这是最容易犯的错。
+        self.assertEqual(oracle._parking_marker(["ns35.domaincontrol.com"]), "")
+
+    def test_cloudflare_is_not_parking(self):
+        # `shellstorm.org` 实测：系统判 parked，但 NS 是 cloudflare，
+        # 说明它是 `server_placeholder`（默认页），不是域名停放。
+        self.assertEqual(oracle._parking_marker(["giancarlo.ns.cloudflare.com"]), "")
+
+    def test_empty_list(self):
+        self.assertEqual(oracle._parking_marker([]), "")
+
+
+class ParkingVerdictTest(unittest.TestCase):
+    """停放判定在 judge 里的优先级。"""
+
+    def test_ns_pointing_to_parker_is_parked(self):
+        self.assertEqual(oracle.judge(observation(parking="parking")), "parked")
+
+    def test_pending_delete_beats_parking(self):
+        # 域名正在被删除，比"还在停放、也许卖得出去"更确定。
+        obs = observation(rdap_detail="pending delete,redemption period", parking="parking")
+        self.assertEqual(oracle.judge(obs), "dead")
+
+    def test_nxdomain_beats_parking(self):
+        # DNS 都 NXDOMAIN 了，NS 不可能还指向停放商；真出现了也以 NXDOMAIN 为准。
+        self.assertEqual(oracle.judge(observation(dns=3, parking="parking")), "dead")
+
+    def test_clean_nameservers_fall_through_to_alive(self):
+        obs = observation(parking="none", wayback_status="200", wayback_age=5)
+        self.assertEqual(oracle.judge(obs), "alive")
+
+
+class ParkingRelationTest(unittest.TestCase):
+    """停放两个方向的错判要分开记。"""
+
+    def test_agreement_is_ok(self):
+        self.assertEqual(oracle.relation("parked", "parked"), "ok")
+
+    def test_system_alive_but_ns_says_parking(self):
+        # NS 指向停放商，系统却判 alive —— 漏判停放。
+        self.assertEqual(oracle.relation("alive", "parked"), "system_missed_parking")
+
+    def test_system_parked_but_nameservers_clean(self):
+        # 系统判停放，但 NS 没指向停放商（站点挂起 / 默认页）。
+        self.assertEqual(oracle.relation("parked", "alive"), "parked_but_alive")
+
+    def test_blocked_with_parking_ns_is_not_hard_error(self):
+        self.assertEqual(oracle.relation("blocked", "parked"), "parked_but_alive")
+        self.assertNotIn("parked_but_alive", oracle.HARD_ERRORS)
+
+
+class CrawlChannelTest(unittest.TestCase):
+    """Common Crawl 补 Wayback 的短板。"""
+
+    def test_recent_200_counts_as_alive(self):
+        # `seriouspony.com` 实测：Wayback 90 天内没记录，CC 有 11 月的 200。
+        self.assertEqual(oracle.judge(observation(crawl_status="200", crawl_age=20)), "alive")
+
+    def test_redirect_counts_as_serving(self):
+        # `orbic.ai` 实测：CC 记录是 301。
+        self.assertEqual(oracle.judge(observation(crawl_status="301", crawl_age=10)), "alive")
+
+    def test_old_record_does_not_count(self):
+        # 窗口外的记录是历史，不能当现在。
+        self.assertEqual(oracle.judge(observation(crawl_status="200", crawl_age=200)),
+                         "unobserved")
+
+    def test_crawl_alone_can_raise_coverage(self):
+        # 没有任何 Wayback / urlscan 记录时，CC 单独就能给出结论——
+        # 这正是覆盖率提升的来源。
+        obs = observation(crawl_status="200", crawl_age=15)
+        self.assertNotEqual(oracle.judge(obs), "unobserved")
 
 
 if __name__ == "__main__":

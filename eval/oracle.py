@@ -17,11 +17,32 @@
 
 ## 三个通道
 
-    RDAP      https://rdap.org/domain/<注册域>   ICANN 强制，所有 gTLD 注册局都提供
-    Wayback   https://web.archive.org/cdx/       Internet Archive 的抓取历史
-    urlscan   https://urlscan.io/api/v1/         安全社区扫描，来自不同 IP，带截图
+    RDAP         注册局 RDAP（IANA bootstrap 直连）  域名还注册着吗、是否 pending delete
+    NS 记录      DoH 查 type=NS                      NS 是否指向停放商
+    Wayback      web.archive.org/cdx/                别人最后一次抓到什么状态码
+    Common Crawl index.commoncrawl.org/              同上，但抓得比 Wayback 勤
+    urlscan      urlscan.io/api/v1/                  不同 IP 的扫描结果，带截图
 
-三者都不需要 API key。urlscan 匿名有速率限制（约 100 次/分钟），脚本里做了节流。
+## 五个通道不是五个独立证人，是三类
+
+    ┌ 注册层 ─ RDAP / NS 记录        官方数据库 + 实时 DNS，和抓取完全无关
+    ├ 爬虫层 ─ Wayback / CC / urlscan 都是爬虫，抓不到的东西都抓不到
+    └ 我们自己 ─ 抓取结果             和上面两类无关
+
+这个区分决定了怎么用它们：
+
+- **跨类**说法不一致，才是真冲突，值得看（`report.py` 只统计跨类冲突）。
+- **同类**说法一致不算验证。Wayback 和 Common Crawl 同时"没记录"，
+  只能算一条证据，不是两条——它们对 `blocked` 站会同时看不见，是同一个盲区。
+- 所以 `seen_ok` 用 `or` 连接是对的（任意一个说有就算有），但反方向
+  "都没记录"不能叠加计票。
+
+停放只能靠注册层判：**停放页返回 200**，HTTP 层分不出它和正常站。
+实测 `blague.xyz` 的 Common Crawl 记录是 200、`orbic.ai` 是 301，
+但它们的 NS 分别指向 `park-my-domain.net` 和 `launch2.spaceship.net`。
+
+五个通道都不需要 API key。urlscan 匿名有速率限制（约 100 次/分钟），
+Wayback 和 Common Crawl 都会偶发 429/504，脚本里都做了节流和重试。
 
 ## 这不是"标准答案"，是"另一个证人"
 
@@ -63,8 +84,14 @@ FIELDS = [
     "id", "hostname", "registrable", "site_verdict", "label", "oracle_state", "relation",
     "rdap_state", "rdap_detail", "dns_status",
     "wayback_last", "wayback_status", "wayback_age_days",
+    "crawl_last", "crawl_status", "crawl_age_days",
     "urlscan_last", "urlscan_status", "urlscan_age_days",
+    "parking_state", "parking_ns",
 ]
+
+# 缓存里按通道判断"这次是不是失败了"。补抓（`--retry-errors`）和
+# "别让这次的失败盖掉上次的成功"都用这张表，加通道时只改这一处。
+CHANNELS = ("rdap", "wayback", "urlscan", "crawl", "parking_ns")
 
 # 二级公共后缀。不是完整 PSL——完整 PSL 要下载 250KB 再实现通配符和例外规则，
 # 而这个脚本只需要不把 `gob.pe` 当成注册域。表外的后缀按"最后两段"处理。
@@ -97,13 +124,46 @@ DEAD_STATUSES = (
     "client hold",
 )
 
+# 停放商的 NS。**必须用 DNS 判停放，不能用 HTTP**：停放页返回 200，和正常站一模一样。
+# 实测 `blague.xyz` 的 Common Crawl 记录是 200、`orbic.ai` 是 301，光看 HTTP 会判它们活着。
+# 而它们的 NS 分别指向 `park-my-domain.net` 和 `launch1.spaceship.net`——DNS 层的配置
+# 骗不了人，而且和我们能不能抓到页面完全无关。
+#
+# **不要加 `domaincontrol.com`**：GoDaddy 的正常托管站也用这个 NS，加了会把一片活站判成停放。
+PARKING_NS = (
+    "park-my-domain",
+    "sedoparking",
+    "parkingcrew",
+    "bodis.com",
+    "above.com",
+    "dan.com",
+    "afternic",
+    "hugedomains",
+    "domainsponsor",
+    "parklogic",
+    "buydomains",
+    "namefind",
+    "undeveloped.com",
+    "domainmarket",
+    "parked.com",
+    "parkingpage",
+    "launch1.spaceship",
+    "launch2.spaceship",
+)
+
+# Common Crawl 索引：最新一批通常是当月或上月，比 Wayback 的抓取勤。
+# `collinfo.json` 每天取一次就够，索引批次不会一天换两次。
+CC_INFO_URL = "https://index.commoncrawl.org/collinfo.json"
+_CC = {"index": "", "loaded_at": 0.0}
+_CC_LOCK = threading.Lock()
+
 # 节流：三个通道都是公共免费服务，比想象中脆。第一版按 0.4s/0.7s 跑，115 个域名
 # 撞出 90 个 Wayback 429、58 个 urlscan rate_limited、41 个 RDAP 429——**整轮白跑**。
 # 现在的间隔是按实测被限流的速率倒推的，宁可慢：一轮 115 个域名约 10 分钟，
 # 但有缓存，第二次跑几乎瞬间。
 _THROTTLE_LOCK = threading.Lock()
 _THROTTLE_LAST = {}
-_THROTTLE_GAP = {"urlscan": 2.5, "wayback": 3.5, "rdap": 0.5}
+_THROTTLE_GAP = {"urlscan": 2.5, "wayback": 3.5, "rdap": 0.5, "crawl": 0.8, "doh": 0.15}
 
 # Wayback 官方要求带能联系上的 UA，匿名空 UA 会被更早限流。
 USER_AGENT = "LinkMining-Eval/0.1 (site-verdict oracle; +https://github.com/lanchong883-png)"
@@ -233,10 +293,19 @@ def rdap(host, client):
         data = response.json()
     except ValueError:
         return {"state": "unknown", "detail": "bad_json", "domain": domain}
+    # 注册时间用来区分两件性质完全不同的事：**当初判错**（域名一直在）
+    # 和**死了又被人重新注册**（域名换了主人）。隔月回看时如果只看到"现在活着"
+    # 就记一笔误杀，会把正常周转也算成我们的错。
+    registered_at = ""
+    for event in data.get("events") or []:
+        if (event.get("eventAction") or "").lower() == "registration":
+            registered_at = (event.get("eventDate") or "")[:10]
+            break
     return {
         "state": "registered",
         "detail": ",".join(data.get("status") or []) or "registered",
         "domain": domain,
+        "registered_at": registered_at,
     }
 
 
@@ -308,27 +377,163 @@ def urlscan(host, client):
     }
 
 
-def observe(host, client):
-    """对一个域名取三条通道的观测。DNS 用项目自己的 DoH，和判定链路同源。
+_TYPE_CODES = {"A": 1, "NS": 2, "CNAME": 5}
+
+
+def _doh_records(host, rtype, client):
+    """DoH 查指定类型的记录，返回 (状态码, 记录列表)。
+
+    复用 `downloads.DOH_ENDPOINTS` 的端点轮换（`dns.google` / `cloudflare-dns.com` /
+    `doh.pub`），但没复用 `downloads.dns_status`——那个只回答"解析不解析"，
+    不返回记录内容，而判停放要看 NS 具体指向谁。
+    """
+    for endpoint in downloads.DOH_ENDPOINTS:
+        try:
+            _throttle("doh")
+            response = client.get(endpoint, params={"name": host, "type": rtype},
+                                  headers={"accept": "application/dns-json"}, timeout=10)
+        except httpx.HTTPError:
+            continue
+        if response.status_code != 200:
+            continue
+        try:
+            data = response.json()
+        except ValueError:
+            continue
+        status = data.get("Status")
+        records = [
+            answer.get("data") or ""
+            for answer in data.get("Answer") or []
+            if answer.get("type") == _TYPE_CODES.get(rtype)
+        ]
+        return status, records
+    return None, []
+
+
+def _parking_marker(nameservers):
+    """NS 列表里第一个命中停放商的标记，没命中返回空串。"""
+    for ns in nameservers:
+        for marker in PARKING_NS:
+            if marker in ns:
+                return marker
+    return ""
+
+
+def parking_ns(host, client):
+    """DNS 的 NS 记录指向停放商 → 停放证据。
+
+    这是 `parked` 唯一能独立验证的通道。HTTP 层做不到：停放页是 200，
+    正文也正常渲染，和"一个小而正常的站"在状态码上没区别。
+    """
+    status, records = _doh_records(host, "NS", client)
+    if status is None:
+        return {"state": "error", "detail": "doh_failed", "nameservers": []}
+    nameservers = [record.lower().rstrip(".") for record in records if record]
+    if status != 0 or not nameservers:
+        # NXDOMAIN 或没有 NS：不是停放，是别的（死了/解析不了）。
+        return {"state": "none", "detail": f"dns_status_{status}", "nameservers": nameservers}
+    marker = _parking_marker(nameservers)
+    if marker:
+        return {"state": "parking", "detail": marker, "nameservers": nameservers}
+    return {"state": "none", "detail": "", "nameservers": nameservers}
+
+
+def _cc_index(client):
+    """Common Crawl 最新索引批次，如 `CC-MAIN-2026-47`。"""
+    with _CC_LOCK:
+        if _CC["index"] and time.time() - _CC["loaded_at"] < 86400:
+            return _CC["index"]
+        index = ""
+        try:
+            response = client.get(CC_INFO_URL, timeout=25)
+            if response.status_code == 200:
+                index = (response.json()[0] or {}).get("id") or ""
+        except (httpx.HTTPError, ValueError, IndexError, TypeError):
+            index = ""
+        _CC["index"] = index
+        _CC["loaded_at"] = time.time()
+        return index
+
+
+def crawl(host, client):
+    """Common Crawl 视角：最近一次被抓是什么状态码。
+
+    补的是 Wayback 的短板——Wayback 对冷门站抓得很稀，90 天窗口里常常一条都没有，
+    于是大量域名落到 `unobserved`。实测 Common Crawl 的当月索引里，
+    几个 Wayback 查不到的站（`seriouspony.com`、`blague.xyz`）都有 11 月的记录。
+    """
+    index = _cc_index(client)
+    if not index:
+        return {"state": "error", "detail": "no_index"}
+    response = None
+    # 这个接口时不时 504，实测 6 个域名里有 2 个撞上。是它自己的问题，
+    # 不是"查不到"，重试一次能救回大半。
+    for attempt in range(2):
+        try:
+            response = _get(client, f"https://index.commoncrawl.org/{index}-index", "crawl",
+                            params={"url": host, "output": "json", "limit": "5"})
+        except httpx.HTTPError as error:
+            return {"state": "error", "detail": type(error).__name__}
+        if response.status_code < 500:
+            break
+        if attempt == 0:
+            time.sleep(2.0)
+    if response.status_code == 404:
+        return {"state": "none", "detail": "no_record"}
+    if response.status_code != 200:
+        return {"state": "error", "detail": f"http_{response.status_code}"}
+    rows = []
+    for line in response.text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    if not rows:
+        return {"state": "none", "detail": "no_record"}
+    latest = max(rows, key=lambda row: str(row.get("timestamp") or ""))
+    stamp = str(latest.get("timestamp") or "")
+    return {
+        "state": "ok",
+        "last": stamp,
+        "status": str(latest.get("status") or ""),
+        "age_days": _age_days(stamp),
+    }
+
+
+def observe(host, client, channels=None):
+    """对一个域名取观测。`channels` 限定只跑哪几个，补抓时用。
 
     **DNS 查完整主机名，不是注册域**：RDAP 只认注册域（`ekiten.jp`），但 DNS 要问
     `pro.ekiten.jp` 本身。第一版这里传了 `registrable(host)`，结果子域已经 NXDOMAIN
     了、父域还正常解析，`pro.ekiten.jp` 被记成"域名存在"，凭空多出一条误杀。
     """
+    wanted = set(channels) if channels else set(CHANNELS)
+    result = {"hostname": host}
+    if "rdap" in wanted:
+        result["rdap"] = rdap(host, client)
+    if "wayback" in wanted:
+        result["wayback"] = wayback(host, client)
+    if "urlscan" in wanted:
+        result["urlscan"] = urlscan(host, client)
+    if "crawl" in wanted:
+        result["crawl"] = crawl(host, client)
+    if "parking_ns" in wanted:
+        result["parking_ns"] = parking_ns(host, client)
     dns = downloads.dns_status(host)
-    result = {
-        "hostname": host,
-        "rdap": rdap(host, client),
-        "wayback": wayback(host, client),
-        "urlscan": urlscan(host, client),
-        "dns_status": dns,
-    }
+    result["dns_status"] = dns
+    # 标记这次 DNS 是按哪个主机名查的。旧缓存按注册域查过一轮，`main` 里靠这个
+    # 标记找出需要重算的条目，没有它就会每轮都全量重查一遍 DoH。
+    result["dns_host"] = host
     # `clippings.me` 实测：RDAP 404，但 Wayback 17 天前 200、urlscan 1 天前 200。
     # `.me` 这类 TLD 的注册局 RDAP 支持并不完整，**404 不等于域名不存在**。
     # 标成单独的状态，免得读 CSV 的人把注册局的缺口当成死站证据。
-    if result["rdap"]["state"] == "not_found" and dns == 0:
-        result["rdap"]["state"] = "not_found_but_resolves"
-        result["rdap"]["detail"] = "rdap_404_dns_ok"
+    rdap_result = result.get("rdap")
+    if rdap_result and rdap_result["state"] == "not_found" and dns == 0:
+        rdap_result["state"] = "not_found_but_resolves"
+        rdap_result["detail"] = "rdap_404_dns_ok"
     return result
 
 
@@ -356,14 +561,27 @@ def judge(obs):
     这是刻意的：oracle 的价值在于"它说的都是对的"，宁可少说。
     """
     rdap_state = obs["rdap"]["state"]
-    seen_ok = _recently_ok(obs["wayback"]) or _recently_ok(obs["urlscan"])
+    seen_ok = (_recently_ok(obs["wayback"]) or _recently_ok(obs["urlscan"])
+               or _recently_ok(obs.get("crawl") or {}))
     dns = obs.get("dns_status")
+    marks = (obs["rdap"].get("detail") or "").lower()
+    deleting = any(mark in marks for mark in DEAD_STATUSES)
 
     # DNS NXDOMAIN 是"此刻"的事实，优先于任何历史观测。`pro.ekiten.jp` 实测：
     # urlscan 14 天前还是 200，但三个独立 DoH 端点一致返回 NXDOMAIN——子域已经删了。
     # 拿 14 天前的记录说它活着，是把历史当现在。
     if dns == 3:
         return "dead"
+
+    # RDAP 的 `pending delete` / `redemption period` 比停放更确定：域名正在被删除，
+    # 停放至少还是"有人持有、可能卖出去"。所以先判死，再看停放。
+    if rdap_state == "registered" and deleting:
+        return "dead"
+
+    # 停放：NS 指向停放商。这是 `parked` 唯一能独立验证的证据——
+    # 停放页返回 200，HTTP 层分不出它和正常站，但 DNS 配置分得出。
+    if (obs.get("parking_ns") or {}).get("state") == "parking":
+        return "parked"
 
     if rdap_state == "not_found":
         # RDAP 说没注册，而 DNS 没有返回 NXDOMAIN（否则上面已经判死了）——
@@ -377,13 +595,6 @@ def judge(obs):
         return "alive" if seen_ok else "unobserved"
 
     if rdap_state == "registered":
-        # 注册状态本身就可能是"域名已经不可用"的证据。`codeui.co.in` 实测：
-        # RDAP 返回 `pending delete,inactive,server hold,redemption period`，
-        # 域名正在被删除；而 Wayback 36 天前那条 200 是删除前的事。
-        # 只看 Wayback 会把它判成活站，反过来冤枉了系统——系统判 dead 是对的。
-        marks = (obs["rdap"].get("detail") or "").lower()
-        if any(mark in marks for mark in DEAD_STATUSES):
-            return "dead"
         return "alive" if seen_ok else "unobserved"
 
     # RDAP 查不了（网络 / ccTLD 不支持）。这时只剩第三方观测和 DNS。
@@ -401,6 +612,15 @@ def relation(system, oracle):
     system = (system or "").strip()
     if oracle == "dead":
         return "ok" if system == "dead" else "system_alive_domain_gone"
+    if oracle == "parked":
+        if system == "parked":
+            return "ok"
+        if system == "alive":
+            # NS 指向停放商，系统却判了 alive —— 漏判停放。
+            return "system_missed_parking"
+        # 系统判 blocked/transient：DNS 说停放，但 HTTP 层没读到，
+        # 这不是错判，是两类证据各自成立。
+        return "parked_but_alive"
     if oracle == "alive":
         if system == "dead":
             return "false_dead"
@@ -411,7 +631,9 @@ def relation(system, oracle):
         if system == "transient":
             return "transient_but_alive"    # 没应答但站活着——待观察
         if system == "parked":
-            return "parked_but_alive"       # 域名活着；是不是停放 oracle 不回答
+            # 系统判停放，但 DNS 没指向停放商。多半是 `account_suspended` /
+            # `server_placeholder` 这类"站点在、内容无效"，不是真停放。
+            return "parked_but_alive"
         return "system_empty" if not system else "system_other"
     if oracle == "unobserved":
         return "false_dead_weak" if system == "dead" else "unobserved"
@@ -457,43 +679,74 @@ def main():
         if host and host not in hosts:
             hosts.append(host)
 
-    todo = [host for host in hosts if host not in cache]
+    # todo 的每一项是 (host, channels)：新域名跑全部通道，补抓只跑缺的那几个。
+    # 不这么分的话，加一个新通道就得把 Wayback（3.5s/个）全量重跑一遍，
+    # 611 条要多花一小时，纯粹浪费。
+    todo = [(host, None) for host in hosts if host not in cache]
     if args.retry_errors and not args.refresh:
-        failed = [
-            host for host in hosts
-            if host in cache and any(
-                (cache[host].get(channel) or {}).get("state") == "error"
-                for channel in ("rdap", "wayback", "urlscan"))
-        ]
-        todo = list(dict.fromkeys(todo + failed))
-    print(f"域名 {len(hosts)} 个，缓存命中 {len(hosts) - len(todo)}，待抓 {len(todo)}")
+        for host in hosts:
+            if host not in cache:
+                continue
+            missing = [
+                channel for channel in CHANNELS
+                # 通道整个缺失也要补：加新通道之后，旧缓存里的条目没有这个键，
+                # 只认 error 就永远补不上。
+                if channel not in cache[host]
+                or (cache[host].get(channel) or {}).get("state") == "error"
+            ]
+            if missing:
+                todo.append((host, missing))
+    print(f"域名 {len(hosts)} 个，缓存命中 {len(hosts) - len(todo)}，待抓 {len(todo)}",
+          flush=True)
 
     if todo:
         with httpx.Client(timeout=args.timeout, trust_env=False, follow_redirects=True,
                           headers={"User-Agent": USER_AGENT}) as client:
             mapping = _bootstrap_map(client)
-            print(f"RDAP bootstrap：{len(mapping)} 个 TLD 有注册局服务")
+            print(f"RDAP bootstrap：{len(mapping)} 个 TLD 有注册局服务", flush=True)
             done = 0
+            # 每 50 条落一次盘。611 条要跑一小时，中途被 Ctrl-C 或者网络断了，
+            # 只在结尾存一次等于整轮白跑——第一次跑 611 条就是这么丢的。
             with ThreadPoolExecutor(max_workers=args.workers) as pool:
-                futures = {pool.submit(observe, host, client): host for host in todo}
-                for future in as_completed(futures):
-                    host = futures[future]
-                    try:
-                        fresh = future.result()
-                    except Exception as error:  # noqa: BLE001 - 单个域名失败不能中断整轮
-                        fresh = {"hostname": host, "error": f"{type(error).__name__}: {error}"}
-                    # 补抓时别让这次的失败盖掉上次的成功：某个通道这次 429 了，
-                    # 上次拿到的数据仍然是有效证据。
-                    old = cache.get(host) or {}
-                    for channel in ("rdap", "wayback", "urlscan"):
-                        if ((fresh.get(channel) or {}).get("state") == "error"
-                                and (old.get(channel) or {}).get("state") == "ok"):
-                            fresh[channel] = old[channel]
-                    cache[host] = fresh
-                    done += 1
-                    if done % 10 == 0 or done == len(todo):
-                        print(f"  已抓 {done}/{len(todo)}")
-        save_cache(cache_path, cache)
+                futures = {
+                    pool.submit(observe, host, client, channels): host
+                    for host, channels in todo
+                }
+                try:
+                    for future in as_completed(futures):
+                        host = futures[future]
+                        try:
+                            fresh = future.result()
+                        except Exception as error:  # noqa: BLE001 - 单个域名失败不能中断整轮
+                            fresh = {"hostname": host,
+                                     "error": f"{type(error).__name__}: {error}"}
+                        # 逐通道合并，不是整体替换：补抓只带回缺失的那几个通道，
+                        # 直接覆盖会把缓存里已有的 Wayback 结果冲掉。
+                        old = cache.get(host) or {}
+                        merged = dict(old)
+                        for channel in CHANNELS:
+                            new = fresh.get(channel)
+                            if new is None:
+                                continue
+                            # 补抓时别让这次的失败盖掉上次的成功：某个通道这次 429 了，
+                            # 上次拿到的数据仍然是有效证据。
+                            if (new.get("state") == "error"
+                                    and (old.get(channel) or {}).get("state") == "ok"):
+                                continue
+                            merged[channel] = new
+                        for key in ("dns_status", "dns_host"):
+                            if key in fresh:
+                                merged[key] = fresh[key]
+                        merged["hostname"] = host
+                        cache[host] = merged
+                        done += 1
+                        if done % 10 == 0 or done == len(todo):
+                            print(f"  已抓 {done}/{len(todo)}", flush=True)
+                        if done % 50 == 0:
+                            save_cache(cache_path, cache)
+                finally:
+                    save_cache(cache_path, cache)
+                    print(f"  已保存 {done} 条到缓存", flush=True)
 
     # 缓存里可能有旧口径的 dns_status（按注册域查的）。按完整主机名重算一次，
     # 用 `dns_host` 打标记，避免每次重跑都再查 115 次 DoH。
@@ -520,6 +773,8 @@ def main():
 
         wb = obs.get("wayback") or {}
         us = obs.get("urlscan") or {}
+        cc = obs.get("crawl") or {}
+        park = obs.get("parking_ns") or {}
         out_rows.append({
             "id": row.get("id", ""),
             "hostname": host,
@@ -534,9 +789,14 @@ def main():
             "wayback_last": wb.get("last", ""),
             "wayback_status": wb.get("status", ""),
             "wayback_age_days": wb.get("age_days") if wb.get("age_days") is not None else "",
+            "crawl_last": cc.get("last", ""),
+            "crawl_status": cc.get("status", ""),
+            "crawl_age_days": cc.get("age_days") if cc.get("age_days") is not None else "",
             "urlscan_last": us.get("last", ""),
             "urlscan_status": us.get("status", ""),
             "urlscan_age_days": us.get("age_days") if us.get("age_days") is not None else "",
+            "parking_state": park.get("state", ""),
+            "parking_ns": "|".join(park.get("nameservers") or []),
         })
 
     with Path(args.output).open("w", encoding="utf-8-sig", newline="") as handle:
@@ -555,9 +815,13 @@ def main():
     print("关系说明：")
     print("  ok                        判定与客观状态一致")
     print("  blocked_but_alive         站活着、我们读不到——本来就该判 blocked，不是错判")
+    print("  transient_but_alive       没应答但站活着——待观察，连着 escalate 到 dead 的风险")
     print("  false_dead                我们判死但域名在且别人读得到——误杀，要看")
     print("  system_alive_domain_gone  我们判活但域名已注销——把死站当活，要看")
-    print("  unobserved                域名在但 90 天内没人记录到 200，oracle 不下结论")
+    print("  system_missed_parking     NS 指向停放商，我们判了 alive——漏判停放，要看")
+    print("  parked_but_alive          我们判停放但 NS 没指向停放商——多半是站点挂起/默认页")
+    print("  false_dead_weak           我们判死、域名在、但近期没人观测到——证据不足，不算错判")
+    print("  unobserved                域名在但近期没人记录到 2xx/3xx，oracle 不下结论")
 
 
 if __name__ == "__main__":
