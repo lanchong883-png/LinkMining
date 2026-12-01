@@ -1293,6 +1293,7 @@ TIER_FILL = {
     "ready": "E2EFDA",      # 浅绿
     "likely": "DDEBF7",     # 浅蓝
     "account": "FFF2CC",    # 浅黄
+    "nurture": "FFE0CC",    # 浅杏：比"先注册"更花时间，颜色也重一档
     "contact": "FCE4D6",    # 浅橙
     "costly": "F2F2F2",     # 浅灰
     "unreachable": "EDEDED",

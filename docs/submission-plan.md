@@ -20,6 +20,7 @@
 | 可直接做 | **53** | 站点活着 + 免费 + 不要求互链 + 有表单 + 不是注册页 | 打开链接直接填表 |
 | 值得试 | **321** | 同上，但页面没写费用 | 打开链接试，看到收费再退 |
 | 要先注册 | **68** | 入口是注册/登录页，或页面明确要求先注册 | 先建账号，再回来提交 |
+| 要先养号 | **0** | 宿主名在 `NURTURE_HOSTS` 里（reddit / quora / pinterest） | 先攒账号信誉，见 4.1 |
 | 只能人工联系 | **116** | 入口页没有表单 | 找邮箱，写投稿邮件 |
 | 要花钱或互链 | **69** | 页面标价，或要求互链 | 跳过 |
 | 站点不可达 | **1** | `site_verdict` 不是 `alive` | 跳过 |
@@ -71,6 +72,30 @@
 
 判断有意保守：`/login-help`、`/signup-guide`、`/blog/how-to-register-a-domain` 都不算账号步骤，只有路径首段正好是这些词才算。
 
+### 4.1 注册 ≠ 能发：养号要单独一层
+
+「要先注册」这句话对 Reddit 是**误导**的。注册只要两分钟，注册完照样发不出去：新账号的帖子会被 subreddit 的自动审核拦下，得先攒 karma、先有几条正常回复。Quora 同理（新号带链接的回答会被折叠），Pinterest 也是（新号带外链的 Pin 进垃圾审核）。
+
+这是一段时间的投入，不是一次性的动作。混在「要先注册」里，清单会让人以为 Reddit 和某个小目录站是同一个工作量。
+
+所以单开一层，判据只有一条：**宿主名在 `NURTURE_HOSTS` 里**。
+
+```python
+NURTURE_HOSTS = {
+    "reddit.com": "新号发帖会被自动审核拦下，要先攒 karma",
+    "quora.com": "新号带链接的回答会被折叠，要先有答题记录",
+    "pinterest.com": "新号带外链的 Pin 会进垃圾内容审核",
+}
+```
+
+按域名边界匹配（`old.reddit.com` 命中，`notreddit.com` 不命中），资源宿主名和入口宿主名都看一遍。
+
+**明确不收的**：`dev.to` / `hashnode` / `medium` / `linkedin` / `producthunt` / `github`。这些站新号当天就能发，只是没流量、链接 nofollow——那是「值不值得」的问题，不是「能不能发」的问题。收进来会让这一层变成「所有社交平台」，失去意义。
+
+优先级：`costly`（付费/互链）> `nurture` > `account`。先要花钱就没必要谈养号；而养号必须排在注册前面，否则 Reddit 永远先被 `registration=required` 截走。
+
+**现在这一层是 0 条**：2026-12-01 从 Google Sheets 导入的 1253 个站里 reddit / quora / pinterest 都有，但它们的 `entry_status` 还是 `not_found`、没有入口行，所以不进清单。跑完 `analyze-entries` 之后才会出现在这一层。
+
 ## 5. 用法
 
 ```bash
@@ -81,7 +106,7 @@ python -m linkmining.cli plan --output submission-plan.xlsx
 
 **已有提交记录的入口会被排除**，输出里报 `already_submitted` 条数。清单是待办，不是全量——把已提交的混在里面，"还剩多少要做"永远算不准。记录提交用 `submit-record`，看已提交的去 `submissions`（见 [submission-tracking.md](submission-tracking.md)）。
 
-配色：可直接做浅绿、值得试浅蓝、要先注册浅黄、只能人工联系浅橙、要花钱或互链浅灰。
+配色：可直接做浅绿、值得试浅蓝、要先注册浅黄、要先养号浅杏、只能人工联系浅橙、要花钱或互链浅灰。
 
 ### 5.1 同一个站只留一条（`--one-per-site`）
 

@@ -12,6 +12,11 @@
   has_form      入口页有没有表单
   fields        表单字段（有没有 url 字段——投稿表单必须问你网址）
   入口 URL 形态  是不是注册/登录页（账号步骤，不是投稿页）
+  宿主名        是不是有账号信誉门槛的平台（见 NURTURE_HOSTS）
+
+「要先注册」和「要先养号」必须分开。注册是一次性的动作，注册完就能提交；
+养号是一段时间的投入，新账号发的内容会被删或限流，得先攒够信誉。混在同一层里，
+清单会让人以为 Reddit 和某个小目录站是同一个工作量。
 """
 
 import json
@@ -25,9 +30,26 @@ TIERS = {
     "ready": ("可直接做", 1),
     "likely": ("值得试", 2),
     "account": ("要先注册", 3),
-    "contact": ("只能人工联系", 4),
+    "nurture": ("要先养号", 4),
+    "contact": ("只能人工联系", 5),
     "costly": ("要花钱或互链", 8),
     "unreachable": ("站点不可达", 9),
+}
+
+# 有账号信誉门槛的平台：注册完还不能发，新号发带链接的内容会被删/折叠/限流。
+#
+# 这份名单是人工维护的，只收**已经确认**有门槛的平台，宁可漏也不滥：
+#   reddit.com      karma 与版规门槛，新号发帖被自动审核拦下（用户实测）
+#   quora.com       新号带链接的回答会被折叠，需要先有答题记录
+#   pinterest.com   新号带外链的 Pin 会进垃圾内容审核
+#
+# 明确不收的：dev.to / hashnode / medium / linkedin / producthunt / github。
+# 这些站新号当天就能发，只是没流量、链接 nofollow——那是「值不值得」的问题，
+# 不是「能不能发」的问题，混进来会让这一层失去意义。
+NURTURE_HOSTS = {
+    "reddit.com": "新号发帖会被自动审核拦下，要先攒 karma",
+    "quora.com": "新号带链接的回答会被折叠，要先有答题记录",
+    "pinterest.com": "新号带外链的 Pin 会进垃圾内容审核",
 }
 
 
@@ -75,6 +97,22 @@ class Entry:
         return bool(self.evidence.get("suspended"))
 
 
+def nurture_reason(hostname):
+    """这个宿主名是不是有账号信誉门槛的平台。返回理由，不是就返回空串。
+
+    按域名后缀匹配：`old.reddit.com`、`www.reddit.com` 都是 reddit。
+    不能只做 `endswith(host)`——`notreddit.com` 也会命中，所以要求前缀为空
+    或者是 `.`，即完整子域边界。
+    """
+    host = (hostname or "").lower().removeprefix("www.")
+    if not host:
+        return ""
+    for domain, reason in NURTURE_HOSTS.items():
+        if host == domain or host.endswith("." + domain):
+            return reason
+    return ""
+
+
 def classify(entry):
     """返回 (层级 key, 理由)。理由要能直接说给用户听。"""
     if entry.site_verdict not in (None, "alive"):
@@ -84,6 +122,12 @@ def classify(entry):
         return "costly", f"页面标价 {entry.price_hint or '未知'}"
     if entry.reciprocal == "required":
         return "costly", "要求互链，违背外链建设目的"
+    # 养号排在注册前面：这类站的注册页看着和普通站一样，`registration=required`
+    # 会把 Reddit 说成"投稿前要先建账号"，那句话是误导——建完账号照样发不出去。
+    for host in (entry.hostname, host_of(entry.entry_url)):
+        reason = nurture_reason(host)
+        if reason:
+            return "nurture", reason
     if is_account_step(entry.entry_url):
         return "account", "注册/登录页，投稿前要先建账号"
     if entry.registration == "required":

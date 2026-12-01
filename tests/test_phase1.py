@@ -3065,6 +3065,43 @@ class PlanTierTest(unittest.TestCase):
     def test_registration_required_is_account(self):
         self.assertEqual(plan.classify(self.entry(registration="required"))[0], "account")
 
+    def test_nurture_beats_registration(self):
+        """Reddit 注册完照样发不出去，不能说成"投稿前要先建账号"。
+
+        这类站有内容门槛，新账号发帖会被删或限流，得先攒账号信誉——
+        和"注册一次就能提交"的小目录站不是一个工作量。
+        """
+        tier, reason = plan.classify(self.entry(
+            hostname="reddit.com", entry_url="https://www.reddit.com/r/SaaS/submit",
+            registration="required"))
+        self.assertEqual(tier, "nurture")
+        self.assertIn("karma", reason)
+
+    def test_nurture_matches_subdomain(self):
+        """`old.reddit.com` 还是 reddit，不能因为子域不同漏掉。"""
+        self.assertEqual(plan.classify(self.entry(hostname="old.reddit.com"))[0], "nurture")
+
+    def test_nurture_matches_entry_url_host(self):
+        """资源宿主名和入口宿主名不一致时，两个都要看。"""
+        entry = self.entry(hostname="example.com",
+                           entry_url="https://quora.com/profile/edit")
+        self.assertEqual(plan.classify(entry)[0], "nurture")
+
+    def test_lookalike_domain_is_not_nurture(self):
+        """`notreddit.com` 不是 reddit——后缀匹配必须有域名边界。"""
+        self.assertEqual(plan.nurture_reason("notreddit.com"), "")
+        self.assertEqual(plan.classify(self.entry(hostname="notreddit.com"))[0], "ready")
+
+    def test_paid_still_beats_nurture(self):
+        """付费是硬排除，连养号都轮不上——先花钱就没必要谈养号。"""
+        self.assertEqual(
+            plan.classify(self.entry(hostname="reddit.com", cost="paid"))[0], "costly")
+
+    def test_nurture_sits_after_account_in_order(self):
+        """清单顺序：注册是一次性动作，养号要投入时间，排在后面。"""
+        self.assertGreater(plan.TIERS["nurture"][1], plan.TIERS["account"][1])
+        self.assertLess(plan.TIERS["nurture"][1], plan.TIERS["contact"][1])
+
     def test_no_form_is_manual_contact(self):
         tier, reason = plan.classify(self.entry(evidence={"has_form": False}, fields=[]))
         self.assertEqual(tier, "contact")
