@@ -401,9 +401,13 @@ async function analyzeResources(env: Env, request: Request) {
     if (!resourceStatuses.has(status)) throw new ApiError(400, "invalid_analysis");
     // 只有已确认的结论才允许把资源标成 dropped，避免把抓取失败当成没有入口。
     if (status === "dropped" && !droppableEntryStatuses.has(item.entry_status)) throw new ApiError(400, "invalid_analysis");
+    // `submission_url` 只在新结论真的找到入口时才覆盖。入口分析是**发现**步骤，
+    // 它找不到入口（blocked / disallowed / not_found）不代表原来那个地址不存在——
+    // 2026-12-01 跑新导入的 1253 个站时，一条 `UPDATE ... submission_url=NULL` 把
+    // 导入表里人工填的入口地址洗掉了 868 条，Reddit 的 `r/SaaS` 就是这么没的。
     statements.push(env.DB.prepare(
       `UPDATE resources SET site_kind=?, opportunity=?, capabilities=?, entry_status=?, entry_reason=?,
-        entry_checked_at=datetime('now'), submission_url=?, status=?
+        entry_checked_at=datetime('now'), submission_url=COALESCE(?, submission_url), status=?
         WHERE id=?`
     ).bind(
       typeof item.site_kind === "string" ? item.site_kind : null,
