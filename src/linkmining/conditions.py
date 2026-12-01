@@ -9,6 +9,7 @@ Phase 3 只回答"入口在哪"。知道 URL 不等于能提交——一个 `/su
 
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -184,7 +185,7 @@ def _price_hint(text):
     return match.group(0)
 
 
-def form_kind(soup):
+def form_kind(soup, url=""):
     """这个页面上的表单是干什么的。
 
     为什么需要这一步：`has_form` 只回答"有没有可填控件"，于是页脚的邮箱订阅框和真正的
@@ -199,6 +200,10 @@ def form_kind(soup):
       none        没有 form
       unknown     有 form 但看不出是哪种
 
+    只有一个输入框时，用**地址本身**补一刀：`/submit`、`/add-website`、`/write-for-us`
+    这些路径加上一个表单，就是投稿页；`mydentify.com/submit` 这种"贴个链接就行"的单字段
+    表单否则会一直落在 unknown 里。路径规则复用 `entries.ENTRY_RULES`，不另写一份。
+
     多个表单时取最强的：页脚订阅框 + 正文投稿表单 = submission。
     """
     forms = soup.find_all("form")
@@ -210,9 +215,19 @@ def form_kind(soup):
     best = None
     for form in forms:
         kind = _one_form_kind(form)
+        if kind == "unknown" and url and _is_submission_path(url):
+            kind = "submission"
         if best is None or rank[kind] > rank[best]:
             best = kind
     return best or "unknown"
+
+
+def _is_submission_path(url):
+    """地址路径本身是不是投稿页。只认 entries 里已有的那套规则。"""
+    from .entries import ENTRY_RULES
+
+    path = urlsplit(url).path or "/"
+    return any(rule["path"].search(path) for rule in ENTRY_RULES.values())
 
 
 def _one_form_kind(form):
@@ -266,7 +281,7 @@ def read_conditions(html, url=""):
 
     fields = _form_fields(soup)
     has_form = bool(soup.select("form textarea, form input:not([type=hidden]):not([type=password])"))
-    kind = form_kind(soup)
+    kind = form_kind(soup, url)
     submission_context = bool(
         fields or kind in ("submission", "unknown")
         or re.search(r"\b(submit|submission|add your|list your)\b", text, re.I)

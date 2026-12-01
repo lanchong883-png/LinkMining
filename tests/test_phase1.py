@@ -2717,8 +2717,33 @@ class EntryConditionsTest(unittest.TestCase):
 
         猜成投稿表单的代价是让人白跑一趟；判 unknown 只是承认我们没看懂。
         """
-        self.assertEqual(self.read('<form><input name="q"></form>').evidence["form_kind"],
-                         "unknown")
+        html = '<form><input name="q"></form>'
+        self.assertEqual(
+            conditions.read_conditions(html, "https://example.com/about").evidence["form_kind"],
+            "unknown")
+
+    def test_submit_path_upgrades_a_single_input_form(self):
+        """`/submit` 这类路径 + 一个表单 = 投稿页。
+
+        `mydentify.com/submit` 这种"贴个链接就行"的单字段表单，光看结构永远是 unknown，
+        但地址本身已经说明它是什么。路径规则复用 entries.ENTRY_RULES，不另写一份。
+        """
+        html = '<form><input name="q"></form>'
+        self.assertEqual(
+            conditions.read_conditions(html, "https://example.com/submit").evidence["form_kind"],
+            "submission")
+
+    def test_account_step_wins_over_unreadable_form(self):
+        """论坛的 `ucp.php?mode=register` 只有一个输入框，路径已经说明它是注册页。
+
+        这类不能掉进「表单性质不明」——那是把已知的事说成不知道。
+        """
+        entry = plan.Entry(
+            hostname="forums.example", entry_url="https://forums.example/ucp.php?mode=register",
+            capability="forum", cost="unknown", registration="unknown", reciprocal="unknown",
+            site_verdict="alive", fields=[], evidence={"has_form": True, "form_kind": "unknown"},
+            is_primary=True)
+        self.assertEqual(plan.classify(entry)[0], "account")
 
     def test_footer_subscribe_box_does_not_override_the_real_form(self):
         """页脚订阅框 + 正文投稿表单 = submission，取最强的那个。"""

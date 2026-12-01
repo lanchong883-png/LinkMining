@@ -149,6 +149,11 @@ def classify(entry):
         if reason:
             return "nurture", reason
 
+    # 注册/登录页要排在"表单性质不明"前面：论坛的 `ucp.php?mode=register` 只有一个
+    # 输入框，按结构判不出性质，但路径已经说明它是注册页。先判路径，别让它掉进 unclear。
+    if is_account_step(entry.entry_url):
+        return "account", "注册/登录页，投稿前要先建账号"
+
     kind = entry.form_kind
     if kind == "login":
         return "account", "入口是登录/注册表单，先建账号再回来"
@@ -159,12 +164,11 @@ def classify(entry):
     if kind == "none":
         return "noform", "入口页没有表单，只能邮件联系"
     if kind == "unknown":
-        # 有表单，但结构上判断不出是不是投稿表单（单个输入框、没有 textarea/select）。
-        # 这种情况不能算"有投稿表单"——那正是「值得试」被骂模糊的原因。
+        # 有表单，但结构上判断不出是不是投稿表单（单个输入框、没有 textarea/select，
+        # 路径也不是 /submit 这类）。这种情况不能算"有投稿表单"——那正是「值得试」
+        # 被骂模糊的原因。
         return "unclear", "有表单，但看不出是不是投稿表单"
 
-    if is_account_step(entry.entry_url):
-        return "account", "注册/登录页，投稿前要先建账号"
     if entry.registration == "required":
         return "account", "页面明确要求先注册"
     if not entry.has_form:
