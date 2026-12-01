@@ -135,7 +135,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 | `page_hash` 基线 | 回填过 489 条，但抹时间戳那次改了算法，旧指纹不可比，**已全部清空**（现在 0 条） | 下次 `check-conditions` 会重新记基线，第一次记录不判改版 |
 | 归并后判定是否更准 | 只验了结构（13915 → 11560、幂等、导出），**没验判定质量** | 归并只影响重复检测和重复导出，判定逻辑没动；要验就按 `hostname` 分组比同一站的结论 |
 | `root_fallback` 真实比例 | 样本估计 0/20，全量还没跑过 | 下次全量 `check-sites` 看汇总里的 `root_fallback` |
-| 评估集干净读数 | 0.873 是最后一次有效值；0.797 被 WAF 污染不可用 | 隔天重跑，或换出口 IP / 扩标注换样本 |
+| 评估集干净读数 | 0.873 是最后一次有效值；0.797 被 WAF 污染不可用 | **已换路子（2026-12-01）**：不再靠"隔天重跑 / 扩标注"，改用 RDAP + Wayback + urlscan 三条公开通道当"另一个证人"，见 [evaluation.md](evaluation.md) 第 8 节、`eval/oracle.py` |
 | DoH 熔断 | 只在压测里触发过（三端点全失败），生产没遇到 | 看 `check-sites` 汇总的 `doh_gave_up` / `dns_unchecked` |
 
 ## 5. 关键设计（改代码前必读）
@@ -235,7 +235,11 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `dns.google` / `cloudflare-dns.com` / `doh.pub`，连续三次全失败就熔断并报 `dns_unchecked`）。
    第五次测量 0.797 **不可用**：一小时内对同一批 118 个站跑了 5 轮，出口 IP 被 WAF 记住，
    `httpx` 独立复核也 403。详见 [evaluation.md](evaluation.md) 7.8——**同一个 IP 上高频重测，
-   测出来的是对方的风控，不是判定质量**。下次要隔天或换出口。
+   测出来的是对方的风控，不是判定质量**。**这条后来没走"隔天重跑"，而是换了个问法**：
+   不再让人替系统再抓一遍——同一台机器、同一个出口 IP，两个证人会一起错。改用 RDAP 查域名
+   是否还注册、Wayback 看别人抓到什么、urlscan 看不同 IP 扫到什么。2026-12-01 实测 118 条：
+   硬错判 2 条（1.7%），且都是 11-30 的旧快照——当前代码重测 25 条 `dead` 样本，**0 条误杀**；
+   18 条 `blocked` 第一次拿到"站活着、我们读不到"的正面证据。见 [evaluation.md](evaluation.md) 第 8 节。
 9. **Phase 4 剩余：条件覆盖度**：现在 78% 的入口落在 `unknown`，抽样分桶后确认**不是语言问题**（非英文站只占 2%，多语言规则实测 0 精度，已放弃）；25% 的页面确实不写费用，16% 是抓取失败。**到期重判已经做了**——`check-conditions --due-days N` 换算成截止日交给 `/entries?conditioned_before=`，见 [entry-conditions.md](entry-conditions.md) 第 6 节（这一条原来写的是"没有 due 查询"，已过时）。全库 `conditioned_at` 都是 2026-11-30，`--due-days 90` 现在到期 0 条，机制要等时间真的过去才有数据。缺的是**默认节奏**：站点检测有 `next_check_at` 按结论分级，入口条件只能手工传天数。
 10. **补齐 Google 侧剩余 13 组查询**：需要 SerpAPI key 或住宅 IP。当前出口 IP 下 5 个引擎实测
    4 个直接拦截、Bing 降级，**这不是代码问题，改代码解决不了**。

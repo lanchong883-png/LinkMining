@@ -34,6 +34,7 @@ python eval/refresh.py --input eval/sites-2026-11-30.csv \
 | `sites-2026-11-30-after-encoding.csv` | 再修掉非 ASCII 跳转后重测，仍是 0.873（103/118）。`chrome.google.com` 从 `invalid_url` 变回 `alive`，同时 `copy.ai` 一次抖动变成 `transient`，净变化为零 |
 | `sites-2026-11-30-after-dedup.csv` | 加"同一站点只判一次"后重测，0.797（94/118）。**这个数偏低**——同一小时内跑了 5 轮，被对方 WAF 记住了，见下面"第五次测量" |
 | `sites-2026-11-30.evidence.csv` | 取证中间产物：每条的 DNS / HTTP 状态 / 最终地址 / 标题 / 正文字数 / 停放与挑战标记 |
+| `sites-2026-11-30.oracle.csv` | 第三方独立观测（RDAP / Wayback / urlscan）与系统判定的交叉结果。**不依赖人工标注**，见下面"不用人工标注"一节 |
 
 ## 结果（2026-11-30）
 
@@ -148,6 +149,39 @@ python eval/refresh.py --input eval/sites-2026-11-30.csv \
 ### 规则自己也会错
 
 第一版规则里"标题含 `for sale` 就判停放"，把 `homefinder.com`（标题 `Homefinder.com® | Homes for Sale`，卖房子）判成了停放——**和系统犯的是同一个错**。所以规则判完必须逐条看证据，不能直接信。`sites-2026-11-30.csv` 的 `note` 列写着每条的依据，人工复核过的 18 条标了"人工复核"。
+
+## 不用人工标注的评估（2026-12-01）
+
+上面那套 `label` 是人工标的，贵、会过期、而且和系统不独立——人和系统用同一台机器、
+同一个出口 IP 去抓同一批站，判错了也一起错。现在有一份不依赖人工的对照：
+
+```bash
+# RDAP（域名还注册着吗）+ Wayback（别人最近抓到什么）+ urlscan（不同 IP 的扫描）
+python eval/oracle.py --input eval/sites-2026-11-30.csv \
+                      --output eval/sites-2026-11-30.oracle.csv
+
+# 上一轮有 429 / 超时的域名补抓一次，成功的复用缓存
+python eval/oracle.py --input eval/sites-2026-11-30.csv \
+                      --output eval/sites-2026-11-30.oracle.csv --retry-errors
+```
+
+它不给"准确率"，给的是**每条的关系**：
+
+| `relation` | 含义 |
+| --- | --- |
+| `ok` | 判定与客观状态一致 |
+| `blocked_but_alive` | 站活着、我们读不到——本来就该判 `blocked`，这是判对了 |
+| `false_dead` | 系统判死、域名在且别人读得到——**误杀** |
+| `system_alive_domain_gone` | 系统判活、域名已注销——**漏杀** |
+| `parked_but_alive` / `transient_but_alive` | 域名活着，具体是停放还是待观察，oracle 不回答 |
+| `unobserved` | 域名在但 90 天内没人记录到 2xx/3xx，不下结论 |
+
+只有 `false_dead` 和 `system_alive_domain_gone` 是硬错判。2026-12-01 这一轮 118 条
+里硬错判 2 条，且都是 11-30 的旧快照（当前代码复测已经是 `alive` / `transient`）。
+详见 [evaluation.md](../docs/evaluation.md) 第 8 节。
+
+**它也有盲区**：不判断停放、Wayback 是历史不是现在、urlscan 匿名有限速。所以它是
+"另一个证人"，不是"标准答案"。
 
 ## 必须承认的偏差
 
