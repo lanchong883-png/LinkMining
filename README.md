@@ -69,12 +69,12 @@ linkmining check-conditions --limit 100                  # 入口要不要钱/�
 linkmining check-conditions --due-days 90                # 复检：只重判 90 天前判过的入口
 linkmining verify-link --source SRC --target DST         # 已发布链接还在不在、是否 dofollow
 linkmining plan --output submission-plan.xlsx            # 分层清单，已提交的自动排除
-linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（628 行 → 408 个站）
+linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（1485 条 → 760 个站）
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
 linkmining entries --changed                             # 入口页改版过的（内容指纹变了）
 linkmining merge-sites --dry-run                         # 目录详情页归并：先看要改多少条
-linkmining merge-sites                                   # 写回 merged_into（13915 → 11560 条可见）
+linkmining merge-sites                                   # 写回 merged_into（15168 → 12813 条可见）
 linkmining merge-sites --undo                            # 撤销归并，清空 merged_into
 linkmining verify-link --from-submissions --target https://mysite.com --due-days 14  # 按记录复检
 
@@ -146,35 +146,32 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | [docs/submission-plan.md](docs/submission-plan.md) | 可执行清单：分层判定、为什么分层不打分、哪些不进清单 |
 | [docs/submission-tracking.md](docs/submission-tracking.md) | 提交执行记录：五态流转、为什么一个入口一行、冗余列的作用 |
 | [docs/handoff.md](docs/handoff.md) | **交接文档**：当前进度、已验证项、阻塞、下一步 |
+| [delivery/README.md](delivery/README.md) | **运行交付**：初始库快照、恢复脚本、导出样例、原始资料清单 |
 | [docs/retrospective.md](docs/retrospective.md) | **复盘**：核验方法、误判类型、投入产出账、哪些结论还不成立 |
 | [specs/001-initial-resource-library/](specs/001-initial-resource-library/) | Spec Kit 产物（spec / plan / tasks / data-model / 接口契约） |
 
 ## 当前状态
 
-**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22），**Phase 2/3/4/5 核心已落地**（站点存活五类、多入口存储与证据链、提交条件判定、链接验证），**Phase 6 有清单与执行记录**（分层清单 + 提交五态流转）。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，**38 组查询（Google 17 + GitHub 21）实测得到 13915 个资源、11560 个独立站点、9 个分类**。
+**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22）。**Phase 2 过了验收门槛**（站点存活五类，118 条评估集准确率 0.907，最近一次有效测量 0.873）。**Phase 3/4/5/6 核心已落地但没过门槛**：分别缺按类型 P/R 评估、条件覆盖率、索引信号、自动重评分。
 
-**未做**：垃圾页识别、按类型 P/R 评估集、索引信号、管理界面、价值分。**已决定不做**：远端 Cloudflare 部署（本地验收已覆盖同一份代码与迁移，见 [docs/acceptance.md](docs/acceptance.md)）。
+本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证。当前库：
 
-查询覆盖从最初的 13 组扩到 38 组后，资源从 7801 涨到 13915（**+78%**）。GitHub 侧已跑满 20 组；**Google 侧只到 17/30——不是代码问题，是搜索引擎自动采集在当前出口 IP 下被全线拦截**（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 结果降级、Brave 429 后转人机验证）。要补齐剩下 13 组需要 SerpAPI key 或住宅 IP。
+| 项目 | 数量 |
+| --- | --- |
+| 资源 | **15168**（可见 12813，已归并 2355） |
+| 独立域名 | **12813**（待归并的重复组 0） |
+| 提交入口 | **1485** 条，覆盖 987 个资源 / 929 个域名 |
+| 站点检测记录 | **16405** 次 |
+| 采集来源 | 271 个查询（Google 141 + GitHub 130） |
+| 原始资料 | 751 份，53480 条记录 |
 
-**新采的 5811 条还没做入口分析**（`pending`）。扩大输入同时带来的噪声已经处理：新增「整域非机会」规则（内容平台、应用商店、包注册表、商品市场），把 `reddit.com` 71 条、`chrome.google.com` 62 条、`ghcr.io` 57 条（容器 blob）、`amazon.com` 55 条等 **411 条已入库资源改判为 `no_entry` 并丢弃**，新采集的数据在入库时就会拦掉。规则按 host 而不是按路径匹配，因为问题出在整个站，`/r/IMadeThis/` 和根路径一样都不是提交入口。
+站点结论（每站最新）：`alive` 12870 / `blocked` 1193 / `transient` 652 / `dead` 433 / `parked` 20。
+入口结论：`not_found` 8713 / `no_entry` 2703 / `blocked` 1626 / **`found` 916** / `dead` 832 / `disallowed` 378，**`pending` 已清零**。
 
-已完成入口分析的 7801 条，结论分七种：
+可执行清单按站点收敛后 **760 个站**：免费可直接填 97 / 已确认表单未标价 327 / 要先注册 234 / 表单性质不明 11 / 要花钱或互链 87 / 站点不可达 4。分层规则见 [docs/submission-plan.md](docs/submission-plan.md)。
 
-| entry_status | 数量 | 占比 | 含义 |
-| --- | --- | --- | --- |
-| `pending` | 5811 | — | 新采集，尚未分析 |
-| `not_found` | 4169 | 53.4%¹ | 首页没有入口。三种下探手段已验证无收益，这批站大多真没有投稿口 |
-| `no_entry` | 1935 | 24.8%¹ | 结构性无机会（文档站/企业站/内容平台），已放弃 |
-| `blocked` | 931 | 11.9%¹ | 403 反爬为主，需换出口 IP |
-| `dead` | 506 | 6.5%¹ | 站点已不存在，已放弃 |
-| `found` | 326 | 4.2%¹ | 入口页已验证，可投放 |
-| `disallowed` | 237 | 3.0%¹ | robots.txt 拒绝抓取 |
+**未做**：按类型 P/R 评估（Phase 3 门槛）、条件覆盖率（费用 72% 是 `unknown`）、索引信号、自动重评分、价值分、管理界面、增量发现。**已决定不做**：远端 Cloudflare 部署——本地验收已覆盖同一份代码与同一套迁移，见 [docs/acceptance.md](docs/acceptance.md)。
 
-¹ 占比以已分析的 7801 条为分母。
+**最大的空档不在工具，在动作**：`submissions` 0 条、`link_checks` 0 条——清单里有 760 个可执行站，一个都还没投。管线是通的，剩下的是有人真的去填表。
 
-`blocked` 重跑清掉 444 条，其中 37 条直接变成可用入口——原因是 `Host` 头带了端口导致
-301 自循环、证书校验直接放弃、gzip 正文被判成不支持的编码，这三个都是代码问题不是反爬。
-剩下的 943 条是 Cloudflare Managed Challenge，换 TLS 指纹收益有限，要换住宅 IP。
-
-抽样判读：真入口约 76–85%，把付费投放服务页也算机会则约 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。核验方法与证据强度分级见 [docs/retrospective.md](docs/retrospective.md)，交接与下一步见 [docs/handoff.md](docs/handoff.md)，入口分析细节见 [docs/entry-discovery.md](docs/entry-discovery.md)。
+Google 侧只到 17/30——不是代码问题，是搜索引擎自动采集在当前出口 IP 下被全线拦截（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 结果降级、Brave 429 后转人机验证）。要补齐剩下 13 组需要 SerpAPI key 或住宅 IP。GitHub 侧已跑满 20 组。

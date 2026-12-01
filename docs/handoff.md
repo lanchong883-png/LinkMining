@@ -4,12 +4,12 @@
 | --- | --- |
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `cf4b4e2`（Measure verdict accuracy on 118 labelled sites） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（13915 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（628 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（分层清单 + 五态流转）。查询覆盖 38 组，资源 13915，入口分析全量跑完无 pending |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链）；Phase 2 存活检测全量跑完（15168 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（1485 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（分层清单 + 五态流转）。查询覆盖 38 组，资源 15168（可见 12813），入口分析全量跑完无 pending |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) · [质量评估](evaluation.md) · [验收](acceptance.md) |
 
 ## 1. 一页速览
 
-**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出可执行清单（层名只写事实，见 [可执行清单](submission-plan.md) 第 1 节）→ 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（13915 条资源 → 11560 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
+**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出可执行清单（层名只写事实，见 [可执行清单](submission-plan.md) 第 1 节）→ 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（15168 条资源 → 12813 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
 
 **还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、JS 渲染页里的链接、增量发现与自动重评分、价值分与置信度、管理界面、外部数据源导入。远端 Cloudflare 部署**已决定不做**（见 [验收](acceptance.md)），`wrangler.jsonc` 的 `database_id` 保持全零占位，本地跑不受影响。
 
@@ -17,13 +17,13 @@
 
 **不依赖任何第三方 API 凭证**：GitHub 走公开网页（搜索页取仓库、仓库页取文件、`raw.githubusercontent.com/.../HEAD/...` 取内容），Google 走浏览器采集后导入。SerpAPI 适配器保留但**未做真实响应验证**，且不是交付依赖。
 
-**当前最大风险**：入口分析已全量跑完，**13915 条资源全部有结论，pending 清零**，但**命中率在长尾衰减**。最后这 5711 条先抽 300 条验算，found 8 条（2.7%）；全量实跑 found 140 条（2.45%），低于前 8104 条的 4.0%。也就是说继续扩查询的边际收益已经很薄——**下一步应该往 Phase 2 走，而不是继续堆资源**。
+**当前最大风险**：入口分析已全量跑完，**15168 条资源全部有结论，pending 清零**，但**命中率在长尾衰减**。最后这 5711 条先抽 300 条验算，found 8 条（2.7%）；全量实跑 found 140 条（2.45%），低于前 8104 条的 4.0%。也就是说继续扩查询的边际收益已经很薄——**下一步应该往 Phase 2 走，而不是继续堆资源**。
 
 **当前最大的空档不在工具，在动作**：清单里有 760 个可执行入口（免费可直接填 97 / 已确认表单未标价 327 / 要先注册 234 / 表单性质不明 11 / 要花钱 87 / 不可达 4，按站点收敛后），`submissions` 表 **0 条记录**，`link_checks` 也 **0 条**——一个站都还没投。管线是通的，验证过的部分也够用；剩下的是有人真的去填表。
 
 **2026-12-01 导入了一批外部清单**：Google Sheets 1612 行 → 去重 1566 个域名 → 与库内重叠 312、表单工具 5、占位 1 → 新增 1253、复活 20。全量核实后 alive 1031 / blocked 115 / transient 82 / dead 36 / parked 9；对 1029 个活站跑入口分析，**358 个找到提交入口**（34.8%，远高于长尾的 2.45%——这批是人筛过的外链站），产出 767 条新入口，条件判定后 free 190 / paid 47 / unknown 510。清单从 628 条涨到 1395 条。踩到的坑：入口分析写回时把 `submission_url` 无条件置空，洗掉 818 条人工填的地址（已改 `COALESCE` 并从源表恢复 276 条）。**候选地址验证**：另有 335 个资源有清单地址但没入口行，用 `analyze-entries --from-submission` 逐个验证——只有 **90 条（27%）确认是入口页**，60 条页面根本不是投稿页、16 条指到登录页、23 条地址已失效、109 条抓不到、36 条 robots 拒绝。这 90 条按 `method=candidate` 入库，清单因此涨到 1485 条。
 
-七态分布（合计 13915）：`not_found` 8153 / `no_entry` 2695 / `blocked` 1426 / `dead` 834 / `found` 467 / `disallowed` 340。入口表 628 行覆盖 464 个资源、446 个不同入口地址，平均 1.35 条；其中 **38 个站真的有多个不同 URL 的入口**（如 `aiagentslisting.com` 同时有 `/write-for-us` 和 `/submit`），另有 112 个站是同一个 URL 对应多种能力（`/submit` 同时算 product 和 directory），不是真多入口。
+七态分布（合计 15168）：`not_found` 8713 / `no_entry` 2703 / `blocked` 1626 / `dead` 832 / `found` 916 / `disallowed` 378，`pending` 0。入口表 1485 行覆盖 987 个资源、929 个不同域名，平均 1.5 条；其中多个不同 URL 的入口和同一 URL 多能力两种情况都存在（`aiagentslisting.com` 同时有 `/write-for-us` 和 `/submit`；`/submit` 同时算 product 和 directory），统计"一个站几个入口"要按 `count(distinct entry_url)` 数。
 
 **Google 侧只到 17/30——搜索引擎自动采集在当前出口 IP 下被全线拦截**（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 降级、Brave 429 转人机验证），补剩下 13 组需要 SerpAPI key 或住宅 IP，不是代码问题。A9 已改成只做本地验收并通过（22/22，见 [验收](acceptance.md)），远端部署不再作为待办。`not_found` 8153 条已用三种手段验证过，这批站大多真没有投稿入口，不要再挖。核验方法与证据强度分级见 [retrospective.md](retrospective.md)，入口分析细节见 [entry-discovery.md](entry-discovery.md)。
 
@@ -43,6 +43,7 @@
 | `src/linkmining/merge.py` | 目录详情页归并：选代表行、算 `merged_into`、撤销 | `merge-sites` 命令；迁移 0013 |
 | `src/linkmining/evaluation.py` | 分层抽样与分类指标（混淆矩阵、每类 P/R） | `sample-sites` / `evaluate-sites`；见 [质量评估](evaluation.md) |
 | `eval/` | 可复算的判定质量评估集（样本 + 人工标注 + 取证） | 进仓库而不是 `tmp/`——第一次的 20 条就是这么丢的 |
+| `delivery/` | 运行交付：库快照（gz + SHA-256）、恢复脚本、导出样例、原始资料清单、空库重跑记录 | P1-13 交付物；见 [delivery/README.md](../delivery/README.md) |
 | `scripts/acceptance_local.py` | A9 本地验收：迁移、鉴权、R2、幂等、恢复、导出 | 需要本地 `wrangler dev`；见 [验收](acceptance.md) |
 | `worker/migrations/0009_submissions.sql` | 提交执行记录（`submissions` 表，入口唯一） | `submit-record` / `submissions` 命令；见 [提交记录](submission-tracking.md) |
 | `worker/src/index.ts` | 鉴权、R2 读写、D1 批次写入、查询接口 | 单文件约 300 行；`analyzeResources` 同时写 `resources` 与 `resource_entries` |
@@ -125,7 +126,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| A9 / P1-13 本地验收 | **通过（2026-12-01，22/22）** | 迁移、鉴权、R2、幂等、恢复、导出，主库与全新空库各跑一遍；远端部署已取消，见 [验收](acceptance.md) |
+| A9 / P1-13 | **已完成（2026-12-01）** | A9 本地 22/22；P1-13 交付物在 [`delivery/`](../delivery/README.md)：库快照 + 恢复脚本 + 导出样例 + 原始资料清单 + 空库重跑记录。远端部署已取消 |
 | ~~重做标注~~（500 条 / ±5pp→±2pp / 第二人盲标 / `dead` 隔月回看） | **已取消（2026-12-01）** | 四个子项全部换成不需要人的做法，见下节 |
 | SerpAPI 自动采集（R1-01） | 可选，未验证 | 无 key；当前环境代理对 `serpapi.com` 返回 403。已由"浏览器采集 + 导入"替代，不是阻塞 |
 | GitHub API 路径（R1-03） | 可选，未验证 | 代理对 `api.github.com` 返回 403。默认已改为网页路径，`github_api=false` |
@@ -154,7 +155,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 | 项 | 现状 | 怎么补 |
 | --- | --- | --- |
 | `page_hash` 基线 | 回填过 489 条，但抹时间戳那次改了算法，旧指纹不可比，**已全部清空**（现在 0 条） | 下次 `check-conditions` 会重新记基线，第一次记录不判改版 |
-| 归并后判定是否更准 | 只验了结构（13915 → 11560、幂等、导出），**没验判定质量** | 归并只影响重复检测和重复导出，判定逻辑没动；要验就按 `hostname` 分组比同一站的结论 |
+| 归并后判定是否更准 | 只验了结构（15168 → 12813、幂等、导出），**没验判定质量** | 归并只影响重复检测和重复导出，判定逻辑没动；要验就按 `hostname` 分组比同一站的结论 |
 | `root_fallback` 真实比例 | 样本估计 0/20，全量还没跑过 | 下次全量 `check-sites` 看汇总里的 `root_fallback` |
 | 评估集干净读数 | 0.873 是最后一次有效值；0.797 被 WAF 污染不可用 | **已换路子（2026-12-01）**：不再靠"隔天重跑 / 扩标注"，改用 RDAP + Wayback + urlscan 三条公开通道当"另一个证人"，见 [evaluation.md](evaluation.md) 第 8 节、`eval/oracle.py` |
 | DoH 熔断 | 只在压测里触发过（三端点全失败），生产没遇到 | 看 `check-sites` 汇总的 `doh_gave_up` / `dns_unchecked` |
@@ -177,7 +178,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 
 - **查询覆盖扩到 38 组，资源 +78%，边际收益递减**：GitHub 跑满 20 组（网页通道，不需凭证），Google 补到 17 组（原 10 + Brave 抢到 7 组）。资源 7801 → 13915、独立 hostname 6962 → 11560、记录 13982 → 53480。**实测只有 1.78 倍，不是先前推算的 3–4 倍**——新查询大量指向已采过的同一批站。最后一批 5711 条的入口命中率掉到 2.45%（前 8104 条是 4.0%），继续扩查询不划算。
 - **扩大输入的噪声已处理（411 条改判）**：新增 `NON_OPPORTUNITY_SUFFIXES` 整域规则（内容平台 reddit/quora/medium/stackoverflow、应用商店 chrome store/addons/apps.microsoft、包注册表 ghcr.io/npmjs/pypi/hub.docker、商品市场 amazon/ebay/rapidapi），按 host 后缀匹配而不是按路径——问题出在整个站，`/r/IMadeThis/` 和根路径一样都不是提交入口。已入库的 411 条改判 `no_entry` + `dropped`（`entry_reason='non_opportunity_host'`），新采集的在映射阶段直接隔离。**注意 `amazon.com` 后缀会连带拦掉 `aws.amazon.com`（18 条 AWS 文档），这是期望行为。**
-- **入口分析已全量跑完（13915 条，pending 清零）**：最终 found 467（3.4%）、no_entry 2695（已 dropped）、dead 834（已 dropped）、not_found 8153、blocked 1426、disallowed 340。全量分三轮：8104 条 5.7 小时 + 5711 条约 1 小时（16 并发）+ blocked 重跑。**重跑把 444 条清出 `blocked`，其中 37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
+- **入口分析已全量跑完（当时 13915 条，pending 清零；2026-12-01 导入新批次后为 15168 条、found 916）**：那一轮 found 467（3.4%）、no_entry 2695（已 dropped）、dead 834（已 dropped）、not_found 8153、blocked 1426、disallowed 340。全量分三轮：8104 条 5.7 小时 + 5711 条约 1 小时（16 并发）+ blocked 重跑。**重跑把 444 条清出 `blocked`，其中 37 条直接变成 `found`**——根因是 `Host` 头带端口导致 301 自循环（206 条）、证书校验失败直接放弃（91 条）、gzip 正文被判成不支持的编码（10 条），全是代码问题不是反爬。抽样判读真入口约 76–85%。原因分析与精度核验见 [entry-discovery.md](entry-discovery.md)。
 - **多入口的"多"要分清两种**：`resource_entries` 628 行覆盖 464 个资源，但其中只有 **38 个站是不同 URL 的多入口**（`aiagentslisting.com` 的 `/write-for-us` + `/submit`），另外 112 个站是同一 URL 命中两种能力（`/submit` 同时算 product 和 directory）。后者不是重复写入——能力和用途确实不同（投稿 vs 提交产品）——但如果要统计"一个站有几个入口"，必须按 `count(distinct entry_url)` 数，不能按行数。
 - **证据链已到入口页状态这一层**：`evidence` 存了 `anchor_text`/`matched_path`/`source_page`/`method`，627/628 行有锚文本；`http_status` 与 `final_url` 已接通并回填 **574/628**。205 条的最终地址字符串和入口地址不同，但**只有 25 条真的换了 host 或路径**（`weebly.com/signup` → `app.squareup.com/signup`、`tutsplus.com/write-for-us` → `/teach`），其余是末尾斜杠与 `www.` 规范化——"字符串不同"不等于"跳到别处了"。页面内容指纹（`page_hash`）**已补上**（迁移 `0012_entry_page_hash.sql`）：确认入口页和条件复检时各算一次 SHA-256（规范化正文 + 表单字段名），指纹与上一次不同才写 `page_changed_at`、并把旧值留在 `previous_page_hash`；没抓到内容就传 NULL 保留旧值，抓取失败不算改版。查改版过的入口用 `linkmining entries --changed`。见 [entry-discovery.md](entry-discovery.md) 5.2.2。
 - **目录站详情页被当成独立资源，造成 2355 次重复抓取**：13915 条资源只对应 11560 个独立 hostname，3279 条资源位于多页站点上（`reddit.com` 71、`chrome.google.com` 62、`ghcr.io` 57、`marketingtoolslist.com` 44）。根因是资源身份含 `target_url`，而「在哪能留外链」这个目标下一个目录站只需判定一次。这同时放大了 `not_found` 的占比。修法是给目录详情页加归并层，不要动资源身份（改了要全量重放）。
@@ -268,7 +269,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 12. ~~归并目录详情页~~ **已做（2026-12-01）**：迁移 `0013_resource_merge.sql` 加 `resources.merged_into`，
     `merge-sites` 按 hostname 选代表行（有入口的优先），把其余 2355 条指过去。**不删数据**——
     被归并的行照旧在库里，默认查询隐藏它们，`include_merged=true` 看全量，`--undo` 清空即撤销。
-    实测 13915 → **11560 条可见**（正好等于域名数），重跑 `changing: 0` 幂等，导出行数 11560。
+    实测 15168 → **12813 条可见**（正好等于域名数），重跑 `changing: 0` 幂等。
     **入口行没跟着搬**：`submissions.entry_id` 引用 `<resource_id>:<capability>`，改挂会让已记录的
     提交指向不存在的入口，所以入口层的去重由 `plan --one-per-site` 负责（1205 → 760 个站）。
     两层的分工见 [submission-plan.md](submission-plan.md) 5.1。

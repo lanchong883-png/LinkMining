@@ -286,7 +286,7 @@ python -m linkmining.cli plan --output submission-plan.xlsx --one-per-site
 
 | 层 | 做什么 | 数量变化 | 怎么做 |
 | --- | --- | --- | --- |
-| 资源层（`merge-sites`） | 同一个域名的详情页资源归到一个代表行 | 13915 → 11560 条可见 | `resources.merged_into`，不删数据，`--undo` 撤销 |
+| 资源层（`merge-sites`） | 同一个域名的详情页资源归到一个代表行 | 15168 → 12813 条可见 | `resources.merged_into`，不删数据，`--undo` 撤销 |
 | 入口层（`plan --one-per-site`） | 同一个站的重复入口在清单里只留一条 | 1205 条入口 → 760 个站 | 导出时收敛，库不动 |
 
 **入口行没有跟着资源一起搬**：`submissions.entry_id` 引用的是 `<resource_id>:<capability>`，把入口改挂到代表资源上会让已经记过的提交记录指向不存在的入口。所以资源归并只解决「重复检测、重复分析、导出重复」，入口去重留在清单这一层。
