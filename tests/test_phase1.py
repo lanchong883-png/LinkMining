@@ -3120,6 +3120,47 @@ class PlanTierTest(unittest.TestCase):
     def test_registration_required_is_account(self):
         self.assertEqual(plan.classify(self.entry(registration="required"))[0], "account")
 
+    def test_registration_wins_over_a_page_without_a_form(self):
+        """页面写明"登录才能提交"，但当前页没有表单——要报"先注册"，不是"没有表单"。
+
+        `aitach.com/submit-a-tool` 就是这种：抓到的页面只有 "Login to submit"，
+        投稿表单在登录后才给。按表单结构判会说成"只能邮件联系"，那是错的。
+        """
+        tier, reason = plan.classify(self.entry(
+            registration="required", evidence={"has_form": False, "form_kind": "none"}))
+        self.assertEqual(tier, "account")
+        self.assertIn("注册", reason)
+
+    def test_registration_wins_over_a_search_box(self):
+        """`productlistdir.com/get-started` 只有一个搜索框，正文写着要先登录。"""
+        tier, _reason = plan.classify(self.entry(
+            registration="required", evidence={"has_form": True, "form_kind": "search"}))
+        self.assertEqual(tier, "account")
+
+    def test_registration_wins_over_a_subscribe_box(self):
+        """`launchpadly.co/submit` 只露出订阅框，正文写着 "account is required"。"""
+        tier, _reason = plan.classify(self.entry(
+            registration="required", evidence={"has_form": True, "form_kind": "subscribe"}))
+        self.assertEqual(tier, "account")
+
+    def test_registration_wins_over_an_unreadable_form(self):
+        """性质不明 + 要求注册，同样归"先注册"——注册这步是确定的。"""
+        tier, _reason = plan.classify(self.entry(
+            registration="required", evidence={"has_form": True, "form_kind": "unknown"}))
+        self.assertEqual(tier, "account")
+
+    def test_registration_reason_says_no_form_was_shown(self):
+        """"先注册"之外还要说清为什么这一页看不到表单，否则用户会怀疑抓错了。"""
+        _tier, reason = plan.classify(self.entry(
+            registration="required", evidence={"has_form": False, "form_kind": "none"}))
+        self.assertIn("没露出表单", reason)
+
+    def test_without_registration_a_missing_form_is_still_noform(self):
+        """注册要求不明时不能倒过来——没表单就是没表单。"""
+        tier, _reason = plan.classify(self.entry(
+            registration="unknown", evidence={"has_form": False, "form_kind": "none"}))
+        self.assertEqual(tier, "noform")
+
     def test_nurture_beats_registration(self):
         """Reddit 注册完照样发不出去，不能说成"投稿前要先建账号"。
 

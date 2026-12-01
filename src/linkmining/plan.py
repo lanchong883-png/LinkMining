@@ -134,6 +134,9 @@ def classify(entry):
     表单性质优先于"有没有可填控件"：页脚的邮箱订阅框和投稿表单一样有 input，
     只看 `has_form` 会把前者算成后者。`form_kind` 是 `check-conditions` 抓页面结构
     判出来的，老数据没有这个键时退回旧口径。
+
+    但页面写明"要注册才能提交"时，注册要求排在这一串判断前面：这类页常常只露出
+    登录口或搜索框，投稿表单在登录后才给，按结构判会误报成"没有投稿表单"。
     """
     if entry.site_verdict not in (None, "alive"):
         return "unreachable", f"站点当前 {entry.site_verdict}"
@@ -157,6 +160,15 @@ def classify(entry):
     kind = entry.form_kind
     if kind == "login":
         return "account", "入口是登录/注册表单，先建账号再回来"
+
+    # 页面写明"要注册才能提交"时，注册要求盖过表单性质的结论。
+    # 这类页面往往只露出一个登录口、一个搜索框，或者干脆没有表单——投稿表单在登录后
+    # 才给。按表单结构判会落进「没有投稿表单」，但用户真正要知道的是"先去注册"。
+    if entry.registration == "required":
+        if kind in ("none", "search", "subscribe", "unknown"):
+            return "account", "页面写明要先注册才能提交，当前页面没露出表单"
+        return "account", "页面明确要求先注册"
+
     if kind == "subscribe":
         return "noform", "页面只有邮箱订阅框，不是投稿表单"
     if kind == "search":
@@ -169,8 +181,6 @@ def classify(entry):
         # 被骂模糊的原因。
         return "unclear", "有表单，但看不出是不是投稿表单"
 
-    if entry.registration == "required":
-        return "account", "页面明确要求先注册"
     if not entry.has_form:
         return "noform", "入口页没有表单，只能邮件联系"
     if entry.cost == "free":

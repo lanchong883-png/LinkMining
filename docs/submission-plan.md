@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 完成日期 | 2026-11-30（2026-12-01 去掉模糊层，数字同步） |
+| 完成日期 | 2026-11-30（2026-12-01 去掉模糊层、把"页面写明要注册"归到注册层，数字同步） |
 | 代码 | `src/linkmining/plan.py`、`plan` 命令 |
 | 数据 | 1485 条入口，全部来自既有证据（首页发现 + 候选地址验证 + 表单结构判定） |
 | 结论 | 637 条确认是投稿表单；其中 163 条页面明确写免费 |
@@ -23,15 +23,15 @@
 | --- | --- | --- | --- |
 | 免费，可直接填 | **163** | 页面有投稿表单 + 明确写免费 + 不要求互链 | 打开链接直接填 |
 | 已确认投稿表单，未标价 | **474** | 页面有投稿表单，但页面上没有价格表述 | 填，若要求付费就停 |
-| 要先注册 | **222** | 入口是注册/登录表单，或路径是注册页 | 先建账号，再回来提交 |
+| 要先注册 | **232** | 入口是注册/登录表单、路径是注册页，或页面写明"要注册才能提交" | 先建账号，再回来提交 |
 | 要先养号 | **0** | 宿主名在 `NURTURE_HOSTS` 里（reddit / quora / pinterest） | 先攒账号信誉，见 4.1 |
-| 表单性质不明 | **16** | 有表单，但结构判断不出是不是投稿表单 | 人工看一眼，见 6 |
-| 没有投稿表单 | **452** | 无表单 / 只有订阅框 / 只有搜索框 | 找邮箱，或放弃 |
+| 表单性质不明 | **15** | 有表单，但结构判断不出是不是投稿表单，且页面没要求注册 | 人工看一眼，见 6 |
+| 没有投稿表单 | **443** | 无表单 / 只有订阅框 / 只有搜索框，且页面没要求注册 | 找邮箱，或放弃 |
 | 要花钱或互链 | **154** | 页面标价，或要求互链 | 跳过 |
 | 站点不可达 | **4** | `site_verdict` 不是 `alive` | 跳过 |
 
 按站点收敛（`--one-per-site`）之后是 928 条：免费可直接填 96 / 已确认表单未标价 317 /
-要先注册 136 / 要先养号 0 / 表单性质不明 13 / 没有投稿表单 277 / 要花钱 85 / 不可达 4。
+要先注册 144 / 要先养号 0 / 表单性质不明 12 / 没有投稿表单 270 / 要花钱 85 / 不可达 4。
 
 ## 2. `unknown` 不是收费，但也不等于能做
 
@@ -64,7 +64,27 @@
 实测 1485 条入口：`submission` 691 / `none` 341 / `login` 140 / `search` 85 / `subscribe` 57 /
 `unknown` **18**。剩下 153 条是死站和停放站的入口，跳过没判。
 
-**「表单性质不明」只有 16 条**（收敛后 13）。这一层存在是因为承认"我们没看懂"比猜"这是投稿
+**注册要求盖过上面这张表。** 页面正文写明「登录才能提交」（`registration=required`）时，
+不管表单结构判成什么，一律进「要先注册」——因为投稿表单在登录后才给，当前这一页
+本来就看不到它。不这样排的话，`aitach.com/submit-a-tool`（页面只有 "Login to submit"）
+会被判成「没有投稿表单，只能邮件联系」，那是错的。这一轮改了 10 条的归属：
+
+| 站 | `form_kind` | 页面写的话 | 之前 | 现在 |
+| --- | --- | --- | --- | --- |
+| `openfuture.ai` | `none` | You Need To Log In | 没有投稿表单 | 要先注册 |
+| `aitach.com` | `none` | Login to submit | 没有投稿表单 | 要先注册 |
+| `tools.launchllama.co` | `none` | create a free account) to submit | 没有投稿表单 | 要先注册 |
+| `collegefashion.net` | `search` | account is required | 没有投稿表单 | 要先注册 |
+| `productlistdir.com` | `search` | Log in to Get Started | 没有投稿表单 | 要先注册 |
+| `launchpadly.co` | `subscribe` | account is required | 没有投稿表单 | 要先注册 |
+| `orpetron.com` | `subscribe` | Login to continue | 没有投稿表单 | 要先注册 |
+| `aitooltips.com` | `unknown` | You must be logged in | 表单性质不明 | 要先注册 |
+
+理由文字也分开写：表单结构是 `submission` 时说「页面明确要求先注册」，看不到表单时说
+「页面写明要先注册才能提交，当前页面没露出表单」——后半句是在交代为什么这一页没有表单，
+否则用户会以为抓错了页。
+
+**「表单性质不明」只有 15 条**（收敛后 12）。这一层存在是因为承认"我们没看懂"比猜"这是投稿
 表单"有用——前者让人去看一眼，后者让人白跑一趟。它不能是"值得试"那种大桶：一旦超过清单的
 5%，就说明判定规则该改了，不是数据的问题。
 
@@ -83,19 +103,21 @@
 
 ## 4. 注册页要单独拎出来
 
-库里 136 条入口落在注册/登录页上（按站点收敛后）：
+「要先注册」这一层有 144 条（按站点收敛后），从三个地方进来：
 
-| 类型 | 例子 | 实际情况 |
+| 判据 | 例子 | 说明 |
 | --- | --- | --- |
-| 论坛注册 | `forums.gentoo.org/ucp.php?mode=register` | 注册完才能发帖，是投稿的前置步骤 |
-| 社区账号 | `dailykos.com/signup/` | 建账号后填资料 |
-| 建站注册 | `weebly.com/signup` | 和留外链没关系，纯误判 |
+| 路径是账号步骤 | `forums.gentoo.org/ucp.php?mode=register` | 论坛注册完才能发帖，是投稿的前置步骤 |
+| 入口页是登录表单 | `hackerrank.com/auth/signup` | 有 password 字段，先建账号再回来 |
+| 页面正文写明要登录 | `aitach.com/submit-a-tool` | 投稿表单在登录后才给，当前页看不到 |
+
+第三条是 2026-12-01 补的，见第 2 节。前两条的判断有意保守：`/login-help`、
+`/signup-guide`、`/blog/how-to-register-a-domain` 都不算账号步骤，只有路径首段正好是
+这些词才算——否则一篇讲注册的文章也会被当成注册页。
 
 这些和「投稿表单」是两回事：填表五分钟，注册要验证邮箱、可能要审核。混进「免费，可直接填」里会让人打开就卡住。
 
 `entries.is_account_step()` 按路径判断（`/signup`、`/register`、`/ucp.php`、`/member.php`、`/wp-login.php`），不看查询串——`member.php?action=register` 的路径本身已经说明问题。
-
-判断有意保守：`/login-help`、`/signup-guide`、`/blog/how-to-register-a-domain` 都不算账号步骤，只有路径首段正好是这些词才算。
 
 ### 4.1 注册 ≠ 能发：养号要单独一层
 
@@ -199,7 +221,7 @@ python -m linkmining.cli plan --output submission-plan.xlsx --one-per-site
 | 层 | 做什么 | 数量变化 | 怎么做 |
 | --- | --- | --- | --- |
 | 资源层（`merge-sites`） | 同一个域名的详情页资源归到一个代表行 | 13915 → 11560 条可见 | `resources.merged_into`，不删数据，`--undo` 撤销 |
-| 入口层（`plan --one-per-site`） | 同一个站的重复入口在清单里只留一条 | 628 → 408 个站 | 导出时收敛，库不动 |
+| 入口层（`plan --one-per-site`） | 同一个站的重复入口在清单里只留一条 | 1485 条入口 → 928 个站 | 导出时收敛，库不动 |
 
 **入口行没有跟着资源一起搬**：`submissions.entry_id` 引用的是 `<resource_id>:<capability>`，把入口改挂到代表资源上会让已经记过的提交记录指向不存在的入口。所以资源归并只解决「重复检测、重复分析、导出重复」，入口去重留在清单这一层。
 
@@ -207,6 +229,6 @@ python -m linkmining.cli plan --output submission-plan.xlsx --one-per-site
 
 - ~~`has_form` 会把邮箱订阅框算成表单~~ **已做（2026-12-01）**：`conditions.form_kind` 按结构把表单分成 submission / subscribe / login / search / none / unknown，订阅框不再算投稿表单。
 - **JS 渲染的表单抓不到**：客户端渲染的投稿表单在 HTML 里没有 `<form>`，会被判成「没有投稿表单」。
-- **注册页只按 URL 形态判**：`/join`、`/apply` 这类路径没算进去，可能漏。
+- **注册要求只认两种信号**：URL 路径（`/signup`、`/register` 等）和页面正文（"login to submit"、"account is required" 等正则）。`/join`、`/apply` 这类路径没算进去；正文只说 "Sign up"、没说"才能提交"的也不认——宁可漏，不要猜。
 - **层级是静态的**：站点改版、收费策略变化不会自动反映，要重跑 `check-conditions` 再 `plan`。
 - ~~没有执行记录~~ **已做（2026-11-30）**：`submissions` 表 + `submit-record` / `submissions` 命令，清单自动排除已提交的入口。
