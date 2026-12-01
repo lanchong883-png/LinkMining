@@ -17,7 +17,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from . import conditions, evaluation, health, plan, verify
+from . import conditions, downloads, evaluation, health, plan, verify
 from . import entries as entry_rules
 from .collectors import SearchProviders
 from .downloads import CollectionError, fetch, format_for, set_request_delay, sheet_export
@@ -696,25 +696,47 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
     pending.sort(key=lambda row: (row.get("site_checked_at") or "", row["id"]))
     queue = pending[:limit]
 
-    def probe(row):
-        target = row.get("website_url") or ""
+    # 同一个 hostname 在一次运行里只判一次，结论扇出给它的全部资源。
+    #
+    # 原来按资源逐条判，库里因此出现 57 个 hostname 带着互相矛盾的结论——
+    # `chiark.greenend.org.uk` 既是 `alive` 又是 `dead`，`comp.nus.edu.sg` 28 条
+    # 在 `alive` / `blocked` 之间分裂。同一次运行里同一个站得出两个答案，说明
+    # 我们问的不是"这个站怎么样"，而是"这一次请求顺不顺"。
+    # 顺带省掉 2355 次重复抓取（13915 条资源只对应 11560 个域名）。
+    #
+    # 代表 URL 选根路径：`check_site` 遇到深路径 404 本来就会回探根路径，
+    # 直接从根开始少一次请求；没有根路径的取路径最短的那条。
+    groups: dict[str, list] = {}
+    for row in queue:
+        groups.setdefault(row.get("hostname") or "", []).append(row)
+
+    def pick(rows_for_host):
+        def rank(row):
+            path = urlsplit(row.get("website_url") or "").path or "/"
+            return (path != "/", len(path))
+        return min(rows_for_host, key=rank)
+
+    def probe(group):
+        target = pick(group).get("website_url") or ""
         if not target:
-            return row, health.SiteCheck("dead", "no_url")
+            return group, health.SiteCheck("dead", "no_url")
         # 检测是批量的，任何一条出意外都不能打断整批——并发池里抛异常会把
         # 前面已经跑完的结果一起丢掉（入口分析阶段踩过这个坑）。
         try:
-            return row, health.check_site(target, timeout=timeout)
+            return group, health.check_site(target, timeout=timeout)
         except Exception as error:  # noqa: BLE001 - 单站异常降级成临时失败
-            return row, health.SiteCheck("transient", type(error).__name__)
+            return group, health.SiteCheck("transient", type(error).__name__)
 
     summary = {"queued": len(queue), "alive": 0, "parked": 0, "blocked": 0, "transient": 0,
                "dead": 0, "escalated": 0, "url_gone": 0, "not_counted": 0, "env_skipped": 0,
-               "tls_unverified": 0}
+               "tls_unverified": 0, "deduped": len(queue) - len(groups), "dns_unchecked": 0}
     checked_at = datetime.now(UTC).isoformat(timespec="seconds")
     batch = []
     environment_broken = 0
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for index, (row, result) in enumerate(pool.map(probe, queue), start=1):
+        pairs = ((row, result) for group, result in pool.map(probe, groups.values())
+                 for row in group)
+        for index, (row, result) in enumerate(pairs, start=1):
             # 连续失败计数在这里累加，判定规则在 health.escalate() 里。
             # Worker 只负责存，阈值想改不用动 TS。
             # 同一天内重复检测不算新证据：两次相隔五分钟的抓取不是两次失败。
@@ -739,6 +761,13 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
             # 证书没过校验、降级抓到的内容：结论照给，但要能数出来有多少条。
             if evidence.get("tls_unverified"):
                 summary["tls_unverified"] += 1
+            # 走了代理虚拟地址、却没能用 DoH 确认域名存在性的：这类站**查不出 NXDOMAIN**，
+            # 死域名只能退化成 `transient`。DoH 端点被限流时这个数会突然变大——
+            # 看到它就该知道"dead 变少了"不是站点变好了，是我们少了一份事实。
+            if (result.address and downloads.is_virtual_address(result.address)
+                    and result.verdict == "transient"
+                    and downloads.dns_status(row.get("hostname") or "") is None):
+                summary["dns_unchecked"] += 1
             batch.append({
                 "id": row["id"],
                 "verdict": effective,
@@ -777,6 +806,11 @@ def check_sites(worker, limit=100, workers=8, timeout=10, verdict=None, dry_run=
         else:
             worker.request("POST", "/sites/checks", json={"items": batch})
     summary["written"] = 0 if dry_run else len(queue) - summary["env_skipped"]
+    # DoH 熔断后这一轮不再查域名存在性，`dead` 会系统性偏少。把状态放在汇总里，
+    # 而不是只靠 `dns_unchecked` 推断——那个数只在"虚拟地址 + transient"时才涨。
+    doh = downloads.doh_stats()
+    summary["doh_gave_up"] = doh["gave_up"]
+    summary["doh_endpoint"] = doh["active"]
     return summary
 
 

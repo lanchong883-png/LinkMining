@@ -1896,11 +1896,78 @@ class NxdomainTest(unittest.TestCase):
                 return FakeResponse()
 
         downloads._DNS_STATUS.clear()
+        self.addCleanup(downloads._DNS_STATUS.clear)
         with patch("linkmining.downloads.httpx.Client", FakeClient):
             self.assertEqual(downloads.dns_status("gone.example"), 3)
             self.assertEqual(downloads.dns_status("gone.example"), 3)
         self.assertEqual(calls, ["gone.example"])
+
+    def reset_doh(self):
         downloads._DNS_STATUS.clear()
+        downloads._DOH_STATE.update(
+            active=downloads.DOH_ENDPOINTS[0], consecutive_failures=0, gave_up=False)
+        self.addCleanup(downloads._DNS_STATUS.clear)
+
+    def test_failing_endpoint_falls_back_to_the_next(self):
+        """单个 DoH 端点会静默失效：实测 `1.1.1.1` 被 RST 时其它三个都正常。
+
+        DoH 一挂，"域名不存在"就查不出来，`dead` 静默退化成 `transient`——
+        118 条评估集上直接从 22 条掉到 8 条，日志上没有任何异常。
+        """
+        self.reset_doh()
+        tried = []
+
+        class FakeResponse:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"Status": 3}
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def get(self, url, **kwargs):
+                tried.append(url)
+                if url == downloads.DOH_ENDPOINTS[0]:
+                    raise httpx.ConnectError("boom")
+                return FakeResponse()
+
+        with patch("linkmining.downloads.httpx.Client", FakeClient):
+            self.assertEqual(downloads.dns_status("gone.example"), 3)
+        self.assertEqual(tried[0], downloads.DOH_ENDPOINTS[0])
+        self.assertEqual(downloads.doh_stats()["active"], downloads.DOH_ENDPOINTS[1])
+
+    def test_gives_up_after_three_total_failures(self):
+        """全端点连续失败就别再逐条等超时了——但必须留下 `gave_up` 这个事实。"""
+        self.reset_doh()
+
+        class BrokenClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def get(self, *args, **kwargs):
+                raise httpx.ConnectError("boom")
+
+        with patch("linkmining.downloads.httpx.Client", BrokenClient):
+            for host in ("a.example", "b.example", "c.example"):
+                self.assertIsNone(downloads.dns_status(host))
+            self.assertTrue(downloads.doh_stats()["gave_up"])
+            # 已经放弃之后不再发起请求
+            self.assertIsNone(downloads.dns_status("d.example"))
 
     def test_nxdomain_counts_as_terminal_dead_when_reconciling(self):
         self.assertEqual(health.reconcile("dead", "dns_nxdomain", 0), ("dead", 0, False))
@@ -2072,6 +2139,64 @@ class AnsweredFailureTest(unittest.TestCase):
         self.assertEqual(
             health.escalate("transient", 2, counted=False, reason="download_http_402"),
             ("transient", 2))
+
+
+class HostDedupTest(unittest.TestCase):
+    """同一个站点在一次运行里只判一次。
+
+    按资源逐条判会在库里留下 57 个自相矛盾的 hostname——`chiark.greenend.org.uk`
+    既是 `alive` 又是 `dead`，`comp.nus.edu.sg` 28 条在 `alive` / `blocked` 之间
+    分裂。同一次运行里同一个站得出两个答案，说明我们问的不是"这个站怎么样"，
+    而是"这一次请求顺不顺"。
+    """
+
+    def row(self, resource_id, url, **overrides):
+        base = {"id": resource_id, "hostname": urlsplit(url).hostname, "website_url": url,
+                "site_verdict": "transient", "site_checked_at": "2020-01-01 00:00:00",
+                "site_failures": 0}
+        base.update(overrides)
+        return base
+
+    def test_one_fetch_per_host_and_shared_verdict(self):
+        rows = [self.row("a" * 64, "https://x.example/deep/page"),
+                self.row("b" * 64, "https://x.example/other")]
+        worker = FakeWorker([], resources=rows)
+        calls = []
+
+        def fake_check(url, timeout=10):
+            calls.append(url)
+            return health.SiteCheck("alive", "ok")
+
+        with patch("linkmining.cli.health.check_site", side_effect=fake_check):
+            summary = cli.check_sites(worker, limit=10, workers=1, force=True)
+
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(summary["deduped"], 1)
+        self.assertEqual({item["verdict"] for item in worker.checks}, {"alive"})
+        self.assertEqual(len(worker.checks), 2)
+
+    def test_root_path_is_checked_first(self):
+        """代表 URL 选根路径：`check_site` 遇深路径 404 本来就要回探根，从根开始少一次请求。"""
+        rows = [self.row("a" * 64, "https://x.example/a/very/long/path/here"),
+                self.row("b" * 64, "https://x.example/")]
+        worker = FakeWorker([], resources=rows)
+        calls = []
+        with patch("linkmining.cli.health.check_site",
+                   side_effect=lambda url, timeout=10: (calls.append(url),
+                                                        health.SiteCheck("alive", "ok"))[1]):
+            cli.check_sites(worker, limit=10, workers=1, force=True)
+        self.assertEqual(calls, ["https://x.example/"])
+
+    def test_different_hosts_are_checked_separately(self):
+        rows = [self.row("a" * 64, "https://x.example/"), self.row("b" * 64, "https://y.example/")]
+        worker = FakeWorker([], resources=rows)
+        calls = []
+        with patch("linkmining.cli.health.check_site",
+                   side_effect=lambda url, timeout=10: (calls.append(url),
+                                                        health.SiteCheck("alive", "ok"))[1]):
+            summary = cli.check_sites(worker, limit=10, workers=1, force=True)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(summary["deduped"], 0)
 
 
 class ReconcileTest(unittest.TestCase):

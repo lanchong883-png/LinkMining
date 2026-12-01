@@ -213,9 +213,11 @@ this-domain-really-does-not-exist-xyz123.com → 198.18.3.168
 
 代理对**不存在的域名也返回虚拟地址**，于是 `getaddrinfo` 永不抛异常，`dns_failure` 在这台机器上永远不会触发。死域名连上去只会得到 TLS 握手超时，被记成 `transport_failure`。
 
-补法是拿第二份事实：`downloads.dns_status()` 走 DNS-over-HTTPS（默认 `https://1.1.1.1/dns-query`，`LINKMINING_DOH` 可改），**只认 `Status == 3`（NXDOMAIN）**——那是"域名不存在"的权威结论，和 404 一样算终局证据（`dns_nxdomain`）。其它状态一律不下结论：A 记录为空可能只是 AAAA-only，SERVFAIL 更是临时故障，拿它判死会误杀。
+补法是拿第二份事实：`downloads.dns_status()` 走 DNS-over-HTTPS（`LINKMINING_DOH` 可改），**只认 `Status == 3`（NXDOMAIN）**——那是"域名不存在"的权威结论，和 404 一样算终局证据（`dns_nxdomain`）。其它状态一律不下结论：A 记录为空可能只是 AAAA-only，SERVFAIL 更是临时故障，拿它判死会误杀。
 
 只在地址是虚拟地址时才查（正常网络下零开销），按 hostname 缓存（13915 条资源只对应 11560 个域名）。修完 `dead` 召回回到 0.84、精度 0.955。
+
+**DoH 端点自己也会静默失效。** 全量跑了一千多次之后，`https://1.1.1.1/dns-query` 开始被 RST，`dns_status()` 返回 `None`，`dns_nxdomain` 永不触发——评估集上 `dead` 从 22 条掉到 8 条，**日志里一个异常都没有**（查询失败被 `except` 吞了）。现在默认三个端点轮换（`dns.google` / `cloudflare-dns.com` / `doh.pub`），成功的那个升为当前端点；连续三次全失败就熔断停止查询，并在汇总里报 `dns_unchecked` 计数。只要这个数不是 0，`dead` 的数量就得打折看。
 
 ### 请求头太"裸"，会被 WAF 直接挂起
 
@@ -256,6 +258,14 @@ this-domain-really-does-not-exist-xyz123.com → 198.18.3.168
 1. `_trusted_context()`：同时装系统库和 certifi，取并集（两者互不覆盖——certifi 更新快但缺企业内网根，系统库有内网根但更新慢）。每次新建上下文，不共享：上下文不是线程安全的，14 并发共用一个可能互相踩。
 2. `Download.tls_unverified`：降级后必须留痕。`check-sites` 汇总里多一个 `tls_unverified` 计数，`evidence` 里也多一个标记——结论照给（内容可能是真的），但要知道有多少条是在这个前提下得出的。
 3. 库内实测**没有一条** `tls_verification_failed`，说明这个降级路径从未把站判死，只影响校验强度。存量不需要修。
+
+### 同一次运行里，一个站点只判一次
+
+库里曾有 **57 个 hostname 带着互相矛盾的结论**：`chiark.greenend.org.uk` 既是 `alive` 又是 `dead`，`comp.nus.edu.sg` 的 28 条资源在 `alive` / `blocked` 之间分裂。原因不在判定规则，在调度——`check-sites` 是按**资源**遍历的，一个域名的 26 条资源各抓一次，每次都独立下结论，于是同一个站在同一次运行里能得出 26 个答案。
+
+那测的其实不是"这个站怎么样"，而是"这一次请求顺不顺"。改法很直接：按 hostname 分组，每组只抓一次，结论扇出给该站的全部资源。代表 URL 取该组里**最像根路径**的那个（`check_site` 遇到深路径 404 本来就要回探根，索性一开始就探根）。13915 条资源对应 11560 个域名，省掉 2355 次重复请求——**请求少了，被 WAF 记住的概率也低**，这一点在 7.8 那次测量里变得很重要。
+
+副作用要说清：代表 URL 从"该资源自己的深路径"变成"根路径"。极少数站点首页有 WAF 而内页没有，这种会被判得更严。和"同一站两个结论"相比，这个代价可以接受。
 
 ### 规则切换后的账目对平
 

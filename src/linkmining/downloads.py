@@ -159,9 +159,23 @@ def _request_target(parsed):
 _PROXY_VIRTUAL = ipaddress.ip_network("198.18.0.0/15")
 
 # DNS-over-HTTPS 端点。只在**本机解析器不可信**时才用（见 `dns_status`）。
-# 设为空字符串可关掉。
-DOH_ENDPOINT = os.environ.get("LINKMINING_DOH", "https://1.1.1.1/dns-query")
+#
+# 给一组而不是一个，是因为单个端点会静默失效：实测连续查了一千多次之后
+# `https://1.1.1.1/dns-query` 开始被 RST（`WinError 10054`），而同一时刻
+# `dns.google`、`cloudflare-dns.com`、`doh.pub` 全部正常。DoH 一挂，"域名不存在"
+# 就查不出来，`dead` 会静默退化成 `transient`——118 条评估集上直接从 22 条掉到 8 条，
+# 而日志上看不出任何异常。
+#
+# 用域名而不是裸 IP：`1.1.1.1` 这种直连 IP 更容易被出口策略拦掉。
+DOH_ENDPOINTS = tuple(
+    item.strip() for item in
+    (os.environ.get("LINKMINING_DOH")
+     or "https://dns.google/resolve,https://cloudflare-dns.com/dns-query,https://doh.pub/dns-query").split(",")
+    if item.strip()
+)
 _DNS_STATUS: dict[str, int | None] = {}
+_DOH_STATE = {"active": DOH_ENDPOINTS[0] if DOH_ENDPOINTS else None,
+              "consecutive_failures": 0, "gave_up": False}
 
 
 def is_virtual_address(address):
@@ -170,6 +184,38 @@ def is_virtual_address(address):
         return ipaddress.ip_address(address) in _PROXY_VIRTUAL
     except ValueError:
         return False
+
+
+def doh_stats():
+    """DoH 这一轮的运行状况，给 CLI 汇总用。
+
+    `gave_up` 为真说明这一轮**没有**在查域名存在性——此时 `dead` 只会来自 404/410，
+    NXDOMAIN 那部分全部漏掉。看到它就该知道"dead 变少了"不是站点变好了。
+    """
+    return dict(_DOH_STATE)
+
+
+def _doh_query(host):
+    """按顺序试端点，成功的那个提到最前面。返回 Status，全失败返回 None。"""
+    order = [_DOH_STATE["active"]] + [e for e in DOH_ENDPOINTS if e != _DOH_STATE["active"]]
+    for endpoint in order:
+        if not endpoint:
+            continue
+        try:
+            with httpx.Client(timeout=8, trust_env=False) as client:
+                response = client.get(endpoint, params={"name": host, "type": "A"},
+                                      headers={"accept": "application/dns-json"})
+                if response.status_code == 200:
+                    status = int(response.json().get("Status", -1))
+                    _DOH_STATE.update(active=endpoint, consecutive_failures=0)
+                    return status
+        except (httpx.HTTPError, ValueError, TypeError):
+            continue
+    _DOH_STATE["consecutive_failures"] += 1
+    # 连续三次全端点失败就认为这一轮查不了，别让每条站点都白等 24 秒。
+    if _DOH_STATE["consecutive_failures"] >= 3:
+        _DOH_STATE["gave_up"] = True
+    return None
 
 
 def dns_status(host):
@@ -189,19 +235,11 @@ def dns_status(host):
 
     按 hostname 缓存：一轮全量 13915 条只对应 11560 个域名，重复的不用再查。
     """
-    if not DOH_ENDPOINT or not host:
+    if not DOH_ENDPOINTS or not host or _DOH_STATE["gave_up"]:
         return None
     if host in _DNS_STATUS:
         return _DNS_STATUS[host]
-    status = None
-    try:
-        with httpx.Client(timeout=8, trust_env=False) as client:
-            response = client.get(DOH_ENDPOINT, params={"name": host, "type": "A"},
-                                  headers={"accept": "application/dns-json"})
-            if response.status_code == 200:
-                status = int(response.json().get("Status", -1))
-    except (httpx.HTTPError, ValueError, TypeError):
-        status = None
+    status = _doh_query(host)
     _DNS_STATUS[host] = status
     return status
 
