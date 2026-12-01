@@ -151,9 +151,9 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 
 ## 当前状态
 
-**Phase 1 本地闭环完成**（A1–A8 通过，A9 远端 Cloudflare 未验收），**Phase 2/3/4/5 核心已落地**（站点存活五类、多入口存储与证据链、提交条件判定、链接验证），**Phase 6 有清单与执行记录**（六层分级 + 提交五态流转）。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，**38 组查询（Google 17 + GitHub 21）实测得到 13915 个资源、11560 个独立站点、9 个分类**。
+**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22），**Phase 2/3/4/5 核心已落地**（站点存活五类、多入口存储与证据链、提交条件判定、链接验证），**Phase 6 有清单与执行记录**（六层分级 + 提交五态流转）。本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证，**38 组查询（Google 17 + GitHub 21）实测得到 13915 个资源、11560 个独立站点、9 个分类**。
 
-**未做**：远端验收、垃圾页识别、按类型 P/R 评估集、索引信号、管理界面、价值分。
+**未做**：垃圾页识别、按类型 P/R 评估集、索引信号、管理界面、价值分。**已决定不做**：远端 Cloudflare 部署（本地验收已覆盖同一份代码与迁移，见 [docs/acceptance.md](docs/acceptance.md)）。
 
 查询覆盖从最初的 13 组扩到 38 组后，资源从 7801 涨到 13915（**+78%**）。GitHub 侧已跑满 20 组；**Google 侧只到 17/30——不是代码问题，是搜索引擎自动采集在当前出口 IP 下被全线拦截**（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 结果降级、Brave 429 后转人机验证）。要补齐剩下 13 组需要 SerpAPI key 或住宅 IP。
 
@@ -177,4 +177,4 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 301 自循环、证书校验直接放弃、gzip 正文被判成不支持的编码，这三个都是代码问题不是反爬。
 剩下的 943 条是 Cloudflare Managed Challenge，换 TLS 指纹收益有限，要换住宅 IP。
 
-抽样判读：真入口约 76–85%，把付费投放服务页也算机会则约 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。远端 Cloudflare 部署待验收。核验方法与证据强度分级见 [docs/retrospective.md](docs/retrospective.md)，交接与下一步见 [docs/handoff.md](docs/handoff.md)，入口分析细节见 [docs/entry-discovery.md](docs/entry-discovery.md)。
+抽样判读：真入口约 76–85%，把付费投放服务页也算机会则约 90%。剩余误判是语义问题（卖 guest post 的服务页 vs 收稿页），属 Phase 2。核验方法与证据强度分级见 [docs/retrospective.md](docs/retrospective.md)，交接与下一步见 [docs/handoff.md](docs/handoff.md)，入口分析细节见 [docs/entry-discovery.md](docs/entry-discovery.md)。
