@@ -131,11 +131,11 @@ linkmining check-conditions --due-days 90 --limit 200
 `--due-days N` 传的是"上次判定早于 N 天前"的入口，实际换算成日期交给 Worker：
 
 ```python
-cutoff = (date.today() - timedelta(days=due_days)).isoformat()
+cutoff = (date.fromisoformat(health.utc_today()) - timedelta(days=due_days)).isoformat()
 params = {"conditioned_before": cutoff}
 ```
 
-**传日期而不是天数**，是因为"今天"必须由调用方定。Worker 里取 `now()` 是 UTC，CLI 在本机时区跑，跨时区时两边算出的截止日会差一天，这种偏差在复检里表现为"某条入口今天到期却今天没跑、明天跑了两遍"。
+**传日期而不是天数**，是因为"今天"必须由调用方定。Worker 里取 `now()` 是 UTC，CLI 在本机时区跑，跨时区时两边算出的截止日会差一天，这种偏差在复检里表现为"某条入口今天到期却今天没跑、明天跑了两遍"。所以 CLI 侧也统一用 `health.utc_today()` 而不是 `date.today()`——和 `site_checked_at` 用同一把尺子（这条是 `check-sites` 那次时区 bug 之后一起改的）。
 
 三个边界：
 
@@ -148,6 +148,8 @@ params = {"conditioned_before": cutoff}
 `--due-days` 与 `--retry-cost` 互斥：前者按时间挑，后者按结论挑，同时给谁都说不清该按哪个。这条在 2026-11-30 之前是**按真值判断**的（`if retry_cost and due_days`），于是 `--due-days 0` 被当成"没传"，静默退化成"挑未判定的入口"——实测库里有 4 条未判定入口被它当成到期捞出来，而 628 条判过的全被跳过。改成 `is not None` 判断，并补了 `test_zero_days_means_due_today_not_unset`。
 
 当前库里的状态：628 条入口的 `conditioned_at` 全是 `2026-11-30`（那天全量重跑过），所以 `--due-days 90` 的截止日是 `2026-09-01`，**到期 0 条**。这个机制要等时间真的过去才有数据可看，现在能验的只有"筛选条件选对了哪些入口"。
+
+复检还会顺手写入口页内容指纹（`page_hash`，见 [entry-discovery.md](entry-discovery.md) 5.2.2）：这一页本来就要抓，多算一次 SHA-256 不额外发请求。汇总里的 `hashed` 是这次写进指纹的条数——它比 `written` 小多少，就是有多少入口页这次没抓到（403、超时、编码认不出）。指纹变了不会自动改条件结论，只会在 `page_changed_at` 上留个时间戳，`entries --changed` 能查出来。
 
 ## 7. 局限
 

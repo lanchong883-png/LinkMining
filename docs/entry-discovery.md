@@ -303,7 +303,34 @@ return best, best_score          # 其余候选直接丢弃
 其中 205 条的 `final_url` 和 `entry_url` 字符串不同，但**只有 25 条真的换了 host 或路径**——
 其余是末尾斜杠和 `www.` 规范化。真换了地址的里面最典型的是 `weebly.com/signup` →
 `app.squareup.com/signup`（正好印证它根本不是投稿页）和 `tutsplus.com/write-for-us` → `/teach`。
-`page_hash` 还没做（列不存在），所以仍判断不了"站点改版后入口有没有变"。这是 Phase 5 复检的前提。
+`page_hash` 补上了（迁移 `0012_entry_page_hash.sql`），用来回答状态码回答不了的问题：投稿页从"接收投稿"改成"已停止接收投稿"，`http_status` 一直是 200，从状态码和最终地址上都看不出变化。见 5.2.2。
+
+### 5.2.2 入口页内容指纹（`page_hash`）
+
+只解决"变了没有"，**不解决"变成什么"**——变了就重新跑一次 `confirm_entry`，那才是判断入口还成不成立的地方。所以宁可敏感：误报的代价是多一次确认请求，漏报的代价是拿着一份已经失效的入口去提交。
+
+指纹 = SHA-256(规范化正文 + 表单字段名)：
+
+| 处理 | 为什么 |
+| --- | --- |
+| 去掉 `script`/`style`/`noscript` | 里面常有时间戳、nonce、构建号，每次都不同 |
+| 压掉空白 | 排版改动不该算改版，否则每次改样式都要重判一遍入口 |
+| 附上 `form` 里 `input`/`textarea`/`select` 的 `name`（排序） | 投稿页从"填网址"改成"留邮箱等通知"时，正文可能只改一句话，表单结构却完全不同 |
+
+同时存正文长度 `page_hash_len`，用来区分"改了几个字"和"整页换掉"——它只做解释，不参与判定。
+
+写入有两条路径，改版判定规则必须一致（两边都写了同样的 `CASE`）：
+
+1. **入口发现**（`/resources/analyze`）：确认入口页时顺手算一次，`_attach_page` 里。
+2. **条件复检**（`/entries/conditions`）：`check-conditions` 本来就要抓入口页，多算一次 SHA-256 不额外发请求。**这是日常来源**——入口发现只跑过一轮，靠它才补得满库。
+
+变化时才动 `page_changed_at` 和 `previous_page_hash`；没抓到内容（403、超时、编码认不出）就传 NULL，用 `COALESCE` 保留旧值——**抓取失败不是"页面变了"**。查改版过的入口：
+
+```bash
+linkmining entries --changed --limit 50
+```
+
+实测（2026-12-01）：`check-conditions` 抓到 2 条入口页、2 条都写进了指纹，4 条抓取失败的不写；把一条的旧指纹人为改坏再复检，`page_changed_at` 被置为当时时间、`previous_page_hash` 留下被改坏的值，`entries --changed` 正好选出这一条。
 
 ### 5.3 精度：为什么必须验证入口页
 

@@ -71,6 +71,7 @@ linkmining verify-link --source SRC --target DST         # 已发布链接还在
 linkmining plan --output submission-plan.xlsx            # 六层清单，已提交的自动排除
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
+linkmining entries --changed                             # 入口页改版过的（内容指纹变了）
 linkmining verify-link --from-submissions --target https://mysite.com --due-days 14  # 按记录复检
 
 # 判定质量评估（先抽样，人工填 label，再算指标）

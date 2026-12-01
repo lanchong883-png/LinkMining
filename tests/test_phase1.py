@@ -2271,6 +2271,86 @@ class HostDedupTest(unittest.TestCase):
         self.assertEqual(calls, ["https://x.example/"])
 
 
+class PageFingerprintTest(unittest.TestCase):
+    """入口页内容指纹：回答状态码回答不了的问题。
+
+    投稿页从"接收投稿"改成"已停止接收投稿"，状态码一直是 200，从 `http_status`
+    和 `final_url` 上都看不出任何变化。指纹只解决"变了没有"——变了就重新跑一次
+    `confirm_entry`，所以宁可敏感。
+    """
+
+    def html(self, body, script="", field="url"):
+        return (f"<html><head><title>Submit</title><script>{script}</script></head>"
+                f"<body><h1>Submit your tool</h1><p>{body}</p>"
+                f"<form><input name=\"{field}\"><textarea name=\"desc\"></textarea></form>"
+                f"</body></html>")
+
+    def test_same_content_same_hash(self):
+        first = entries.page_fingerprint(self.html("Tell us about your tool."))
+        second = entries.page_fingerprint(self.html("Tell us about your tool."))
+        self.assertEqual(first, second)
+
+    def test_whitespace_and_tag_changes_are_not_a_rewrite(self):
+        """排版改动不该算改版——否则每次站点改样式都要重判一遍入口。"""
+        plain = entries.page_fingerprint(self.html("Tell us about your tool."))
+        reflowed = entries.page_fingerprint(
+            self.html("Tell us\n\n    about   your tool.").replace("<p>", "<div><p>"))
+        self.assertEqual(plain[0], reflowed[0])
+
+    def test_script_changes_are_ignored(self):
+        """script 里有时间戳、nonce、构建号，每次都不同，不能进指纹。"""
+        first = entries.page_fingerprint(self.html("Tell us about your tool.", "var t=1;"))
+        second = entries.page_fingerprint(self.html("Tell us about your tool.", "var t=2;"))
+        self.assertEqual(first[0], second[0])
+
+    def test_real_text_change_changes_the_hash(self):
+        before = entries.page_fingerprint(self.html("Tell us about your tool."))
+        after = entries.page_fingerprint(self.html("We have stopped accepting submissions."))
+        self.assertNotEqual(before[0], after[0])
+        self.assertGreater(after[1], 0)
+
+    def test_form_change_changes_the_hash(self):
+        """正文只改一句话、表单从"填网址"换成"留邮箱"，这一项更值得看。"""
+        before = entries.page_fingerprint(self.html("Tell us about your tool.", field="url"))
+        after = entries.page_fingerprint(self.html("Tell us about your tool.", field="email"))
+        self.assertNotEqual(before[0], after[0])
+
+    def test_hash_is_sha256_hex_and_length_is_text_length(self):
+        digest, length = entries.page_fingerprint(self.html("abc"))
+        self.assertEqual(len(digest), 64)
+        self.assertTrue(all(char in "0123456789abcdef" for char in digest))
+        self.assertGreater(length, 0)
+
+    def test_empty_page_still_hashes(self):
+        """空页面也要给指纹：返回 None 会被 Worker 当成"这次没抓到"，保留旧值。"""
+        digest, length = entries.page_fingerprint("")
+        self.assertEqual(len(digest), 64)
+        self.assertEqual(length, 0)
+
+    def test_attach_page_adds_the_fingerprint(self):
+        page = Download(body=self.html("Tell us about your tool.").encode(),
+                        url="https://x.example/submit", content_type="text/html")
+        verdict = {"entries": [{"url": "https://x.example/submit"},
+                               {"url": "https://x.example/other"}]}
+        cli._attach_page(verdict, page, "https://x.example/submit")
+        first = verdict["entries"][0]
+        self.assertEqual(first["http_status"], 200)
+        self.assertEqual(len(first["page_hash"]), 64)
+        self.assertIn("page_hash_len", first)
+        # 不是这个 URL 的入口行不该被挂上指纹。
+        self.assertNotIn("page_hash", verdict["entries"][1])
+
+    def test_undecodable_body_leaves_no_fingerprint(self):
+        """编码认不出来就不给指纹——抓取失败不是"页面变了"。"""
+        page = Download(body=b"\xff\xfe\x00bad", url="https://x.example/submit",
+                        content_type="text/html")
+        verdict = {"entries": [{"url": "https://x.example/submit"}]}
+        with patch("linkmining.cli.decode_text", side_effect=UnicodeError("boom")):
+            cli._attach_page(verdict, page, "https://x.example/submit")
+        self.assertNotIn("page_hash", verdict["entries"][0])
+        self.assertEqual(verdict["entries"][0]["http_status"], 200)
+
+
 class ReconcileTest(unittest.TestCase):
     """规则改过之后，旧结论不会自己变成新规则的形状。
 

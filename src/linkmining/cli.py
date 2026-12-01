@@ -379,6 +379,18 @@ def rows(worker, filters):
             break
 
 
+def entry_rows(worker, filters):
+    """分页取入口行。`/entries` 每页 50 条、按 id 排序，游标是上一页最后一条的 id。"""
+    after = None
+    while True:
+        params = {**filters, **({"after": after} if after else {})}
+        result = worker.request("GET", "/entries", params=params)
+        yield from result["items"]
+        after = result["after"]
+        if not after:
+            break
+
+
 def safe_cell(value):
     if not isinstance(value, str):
         return value
@@ -893,26 +905,35 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
     def probe(item):
         target = item.get("entry_url") or ""
         if not target:
-            return item, None
+            return item, None, None
         try:
             page = fetch(target, robots=True, timeout=timeout)
             html = decode_text(page.body)
         except (CollectionError, OSError, UnicodeError, ValueError):
-            return item, None
+            return item, None, None
+        # 顺手取一次内容指纹：条件复检本来就要抓这一页，多算一次 SHA-256 不额外发请求。
+        # 这是 `page_hash` 的日常来源——入口发现只跑过一轮，靠它才补得满库。
         try:
-            return item, conditions.read_conditions(html, target)
+            fingerprint = entry_rules.page_fingerprint(html)
+        except (UnicodeError, ValueError):
+            fingerprint = None
+        try:
+            return item, conditions.read_conditions(html, target), fingerprint
         except Exception:  # noqa: BLE001 - 单页解析异常不该中断整批
-            return item, None
+            return item, None, fingerprint
 
-    summary = {"queued": len(queue), "free": 0, "paid": 0, "unknown": 0, "skipped": 0}
+    summary = {"queued": len(queue), "free": 0, "paid": 0, "unknown": 0, "skipped": 0,
+               "hashed": 0}
     batch = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for index, (item, result) in enumerate(pool.map(probe, queue), start=1):
+        for index, (item, result, fingerprint) in enumerate(pool.map(probe, queue), start=1):
             if result is None:
                 summary["skipped"] += 1
                 print(f"[{index}/{len(queue)}] {(item.get('hostname') or ''):<34} skip", file=sys.stderr)
                 continue
             summary[result.cost] = summary.get(result.cost, 0) + 1
+            if fingerprint:
+                summary["hashed"] += 1
             batch.append({
                 "id": item["id"],
                 "cost": result.cost,
@@ -921,6 +942,8 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
                 "reciprocal": result.reciprocal,
                 "fields": result.fields,
                 "evidence": result.evidence,
+                "page_hash": fingerprint[0] if fingerprint else None,
+                "page_hash_len": fingerprint[1] if fingerprint else None,
             })
             print(
                 f"[{index}/{len(queue)}] {(item.get('hostname') or ''):<34} "
@@ -1318,16 +1341,28 @@ def export_plan(worker, output):
 
 
 def _attach_page(verdict, page, entry_url):
-    """把入口页的状态码和最终地址挂到对应的入口行上。
+    """把入口页的状态码、最终地址和内容指纹挂到对应的入口行上。
 
-    这两列是 Phase 5 复检的前提：下次复检要知道"上次抓到的是 200 还是 301 到别处"，
+    这三样是 Phase 5 复检的前提：下次复检要知道"上次抓到的是 200 还是 301 到别处"，
     否则看到 404 分不清是入口没了还是站点整体挂了。
     状态码取的是**入口页**的，不是首页的——首页 200 而入口页 404 是真实存在的情况。
+
+    `page_hash` 是内容指纹，用来回答状态码回答不了的问题：投稿页从"接收投稿"改成
+    "已停止接收"，状态码一直是 200。指纹变了就重新确认一次，见
+    `entries.page_fingerprint`。
     """
     for item in verdict.get("entries", []):
         if item.get("url") == entry_url:
             item["http_status"] = page.status
             item["final_url"] = page.url
+            try:
+                html = decode_text(page.body) if page.body else ""
+            except (UnicodeError, ValueError):
+                # 编码认不出来就没指纹，Worker 侧 COALESCE 会保留旧值——
+                # 抓取失败不是"页面变了"。
+                html = ""
+            if html:
+                item["page_hash"], item["page_hash_len"] = entry_rules.page_fingerprint(html)
     return verdict
 
 
@@ -1399,6 +1434,11 @@ def parser():
     listing.add_argument("--status", choices=SUBMIT_STATUSES, help="只看指定状态")
     listing.add_argument("--resource-id", help="只看指定资源")
     listing.add_argument("--entry-id", help="只看指定入口")
+    entry_listing = sub.add_parser("entries")
+    entry_listing.add_argument("--changed", action="store_true",
+                               help="只看入口页改版过的（page_hash 与上一次不同）")
+    entry_listing.add_argument("--capability", help="只看指定能力的入口")
+    entry_listing.add_argument("--limit", type=int, default=200, help="最多输出多少条")
     sampling = sub.add_parser("sample-sites")
     sampling.add_argument("--per-verdict", type=int, default=10, help="每个结论抽多少条")
     sampling.add_argument("--seed", default="lm", help="抽样种子（同一 seed 抽到同一批）")
@@ -1537,6 +1577,21 @@ def main():
                 for item in result["items"]:
                     print(pack(item))
                 print(json.dumps({"count": result["count"]}, ensure_ascii=False))
+                return 0
+            elif args.command == "entries":
+                filters = {}
+                if args.changed:
+                    filters["changed"] = "true"
+                if args.capability:
+                    filters["capability"] = args.capability
+                count = 0
+                for item in entry_rows(worker, filters):
+                    print(pack(item))
+                    count += 1
+                    if args.limit and count >= args.limit:
+                        break
+                print(json.dumps({"count": count, "changed": args.changed},
+                                 ensure_ascii=False))
                 return 0
             elif args.command == "check-conditions":
                 response = check_conditions(

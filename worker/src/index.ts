@@ -183,6 +183,9 @@ async function entries(env: Env, params: URLSearchParams) {
     conditions.push("e.conditioned_at IS NOT NULL AND date(e.conditioned_at) <= ?");
     values.push(conditionedBefore);
   }
+  // 入口页改版过的：`page_changed_at` 是"和上一次的指纹不同"的时间戳，
+  // 由 `/resources/analyze` 在写入时算出来，不需要额外扫一遍。
+  if (params.get("changed") === "true") conditions.push("e.page_changed_at IS NOT NULL");
   for (const [name, column] of [["capability", "capability"], ["cost", "cost"]]) {
     const value = params.get(name);
     if (value) { conditions.push(`e.${column} = ?`); values.push(value); }
@@ -210,10 +213,25 @@ async function recordConditions(env: Env, request: Request) {
     if (!item || typeof item.id !== "string" || !item.id) throw new ApiError(400, "invalid_conditions");
     const entryId: string = item.id;
     const pick = (key: string) => (typeof item[key] === "string" ? (item[key] as string).slice(0, 40) : null);
+    // 条件复检本来就要抓入口页，顺手把内容指纹一起写回来——这是 page_hash 的日常
+    // 来源（入口发现只跑过一轮，靠它才补得满库）。改版判定规则与 `/resources/analyze`
+    // 里那条 INSERT 必须一致：只有"这次取到指纹"且"和旧指纹不同"才算改版。
+    const pageHash = typeof item.page_hash === "string" ? item.page_hash.slice(0, 64) : null;
+    const pageHashLen = typeof item.page_hash_len === "number" ? Math.trunc(item.page_hash_len) : null;
     statements.push(env.DB.prepare(
       `UPDATE resource_entries
           SET cost=?, price_hint=?, registration=?, reciprocal=?, fields_json=?,
-              condition_evidence=?, conditioned_at=datetime('now')
+              condition_evidence=?, conditioned_at=datetime('now'),
+              page_changed_at = CASE
+                WHEN ? IS NOT NULL AND page_hash IS NOT NULL AND ? <> page_hash
+                THEN datetime('now') ELSE page_changed_at END,
+              previous_page_hash = CASE
+                WHEN ? IS NOT NULL AND page_hash IS NOT NULL AND ? <> page_hash
+                THEN page_hash ELSE previous_page_hash END,
+              page_hash=COALESCE(?, page_hash),
+              page_hash_len=COALESCE(?, page_hash_len),
+              page_hashed_at = CASE WHEN ? IS NULL THEN page_hashed_at
+                                    ELSE datetime('now') END
         WHERE id=?`,
     ).bind(
       pick("cost"),
@@ -222,6 +240,13 @@ async function recordConditions(env: Env, request: Request) {
       pick("reciprocal"),
       Array.isArray(item.fields) ? JSON.stringify(item.fields).slice(0, 500) : null,
       item.evidence ? JSON.stringify(item.evidence).slice(0, 4000) : null,
+      pageHash,
+      pageHash,
+      pageHash,
+      pageHash,
+      pageHash,
+      pageHashLen,
+      pageHash,
       entryId,
     ));
   }
@@ -408,8 +433,9 @@ async function analyzeResources(env: Env, request: Request) {
       statements.push(env.DB.prepare(
         `INSERT INTO resource_entries
           (id, resource_id, entry_url, capability, method, score, evidence, is_primary,
-           http_status, final_url, verified_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+           http_status, final_url, verified_at, page_hash, page_hash_len, page_hashed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?,
+                 CASE WHEN ? IS NULL THEN NULL ELSE datetime('now') END)
          ON CONFLICT(id) DO UPDATE SET
            entry_url=excluded.entry_url,
            method=excluded.method,
@@ -418,7 +444,22 @@ async function analyzeResources(env: Env, request: Request) {
            is_primary=excluded.is_primary,
            http_status=excluded.http_status,
            final_url=excluded.final_url,
-           verified_at=excluded.verified_at`
+           verified_at=excluded.verified_at,
+           -- 只有"这一轮取到了新指纹"且"和旧指纹不同"才算改版。没取到内容时传 NULL，
+           -- 抓取失败不是页面变了；COALESCE 保留旧值。
+           page_changed_at = CASE
+             WHEN excluded.page_hash IS NOT NULL
+              AND resource_entries.page_hash IS NOT NULL
+              AND excluded.page_hash <> resource_entries.page_hash
+             THEN datetime('now') ELSE resource_entries.page_changed_at END,
+           previous_page_hash = CASE
+             WHEN excluded.page_hash IS NOT NULL
+              AND resource_entries.page_hash IS NOT NULL
+              AND excluded.page_hash <> resource_entries.page_hash
+             THEN resource_entries.page_hash ELSE resource_entries.previous_page_hash END,
+           page_hash=COALESCE(excluded.page_hash, resource_entries.page_hash),
+           page_hash_len=COALESCE(excluded.page_hash_len, resource_entries.page_hash_len),
+           page_hashed_at=COALESCE(excluded.page_hashed_at, resource_entries.page_hashed_at)`
       ).bind(
         entryId,
         resourceId,
@@ -430,6 +471,9 @@ async function analyzeResources(env: Env, request: Request) {
         index === 0 ? 1 : 0,
         typeof entry.http_status === "number" ? entry.http_status : null,
         typeof entry.final_url === "string" ? entry.final_url.slice(0, 2000) : null,
+        typeof entry.page_hash === "string" ? entry.page_hash.slice(0, 64) : null,
+        typeof entry.page_hash_len === "number" ? Math.trunc(entry.page_hash_len) : null,
+        typeof entry.page_hash === "string" ? entry.page_hash.slice(0, 64) : null,
       ));
     });
     statements.push(keep.length

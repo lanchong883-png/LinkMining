@@ -29,6 +29,7 @@
 系统"，所以标记能力但不算找到入口。
 """
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -747,6 +748,33 @@ def confirm_entry(html, url=""):
     if soup.select("form textarea, form input:not([type=hidden]):not([type=password])"):
         return True, "表单确认"
     return False, "无表单也无提交语义"
+
+
+def page_fingerprint(html):
+    """入口页内容指纹，返回 (sha256 十六进制, 正文字符数)。
+
+    只解决"变了没有"，不解决"变成什么"——变了就重新跑一次 `confirm_entry`，
+    那才是判断入口还成不成立的地方。所以宁可敏感：误报的代价是多一次确认请求，
+    漏报的代价是拿着一份已经失效的入口去提交。
+
+    取"规范化正文 + 表单字段名"：
+    - 去掉 script/style/noscript——里面常有时间戳、nonce、构建号，每次都不同；
+    - 压掉空白和零宽字符——排版改动不该算改版；
+    - 附上 form 里 input/textarea/select 的 name（排序）——投稿页从"写文章"改成
+      "留邮箱等通知"时，正文可能只改一句话，表单结构却完全不同，那一项更值得看。
+
+    返回长度是为了区分"改了几个字"和"整页换掉"，不是用来判定的。
+    """
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+    text = " ".join(soup.get_text(" ", strip=True).split())[:200_000]
+    fields = sorted({
+        element.get("name") or ""
+        for element in soup.select("form input, form textarea, form select")
+    } - {""})
+    payload = text + "\n" + "|".join(fields)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest(), len(text)
 
 
 def unconfirmed(verdict, reason):
