@@ -113,6 +113,15 @@ class Entry:
         return bool(self.evidence.get("login_entry"))
 
     @property
+    def login_checked(self):
+        """登录入口这一项**查过没有**。
+
+        和 `login_entry` 要分开：那一版 `check-conditions` 只重判了"没有投稿表单"的
+        入口，有表单的那批没查过。把"没查"写成"没有"，等于凭空下一个结论。
+        """
+        return "login_entry" in self.evidence
+
+    @property
     def form_kind(self):
         """入口页的表单是干什么的：submission / subscribe / login / none / unknown。
 

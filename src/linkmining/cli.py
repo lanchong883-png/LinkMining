@@ -1431,6 +1431,61 @@ TIER_FILL = {
     "excluded": "EDEDED",   # 只在 --include-dropped 时出现
 }
 
+# 清单里给证据字段配中文名。导出的是给人看的表，`form_kind=submission` 这种
+# 值直接摆上去没人认，反而要回头查文档。
+FORM_KIND_LABELS = {
+    "submission": "投稿表单",
+    "subscribe": "邮箱订阅框",
+    "search": "搜索框",
+    "login": "登录表单",
+    "none": "无表单",
+    "unknown": "性质不明",
+}
+SITE_KIND_LABELS = {
+    "directory": "目录站",
+    "editorial": "内容站",
+    "forum": "论坛",
+    "profile_site": "个人站",
+    "platform": "平台",
+    "docs": "文档站",
+    "corporate": "公司站",
+    "unknown": "未知",
+}
+
+
+def _label(mapping, value):
+    if not value:
+        return "未判"
+    return mapping.get(value, value)
+
+
+def _login_label(entry):
+    """"有/无/未判"三态。查过才能说"无"，没查过写"未判"。"""
+    if not entry.login_checked:
+        return "未判"
+    return "有" if entry.login_entry else "无"
+
+
+def _paint(sheet, tier_column=0):
+    """表头加粗 + 按层上色 + 全部自动换行。"""
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E79")
+    sheet.freeze_panes = "A2"
+    for row in sheet.iter_rows(min_row=2):
+        tier = next((key for key in (*plan.TIERS, *plan.OTHER_TIER_NAMES)
+                     if plan.tier_name(key) == row[tier_column].value), None)
+        fill = PatternFill("solid", fgColor=TIER_FILL[tier]) if tier else None
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if fill:
+                cell.fill = fill
+
+
+def _widths(sheet, widths):
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+
 
 def export_plan(worker, output, one_per_site=False, include_dropped=False):
     """把全部入口按可执行性分层，导出 xlsx。
@@ -1439,8 +1494,13 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
     不是新一轮判定。已有提交记录的入口会被排除：清单是待办，不是全量。
 
     `one_per_site` 按站点收敛：同一个站的同一个入口只留一条（见 `plan.one_per_site`）。
-    `include_dropped` 把「没有投稿表单又没有登录入口」「站点性质不收」这两类也写进去，
-    默认不写——它们在清单里没有下一步动作，只会让人一行行翻。
+    `include_dropped` 把「没有投稿表单又没有登录入口」「站点性质不收」这两类也写进
+    第一张表，默认不写——它们在清单里没有下一步动作，只会让人一行行翻。不管写不写，
+    它们都会在「已排除」那张表里列出来，理由和证据齐全。
+
+    三张表：可执行清单（待办）、已排除（为什么不待办）、汇总（各层条数）。
+    结论全在库里，xlsx 只是把同一份结论换个形状——两张表加起来就是全部 1485 条，
+    不会有一行既不在待办里也不在排除里。
     """
     entries = [plan.from_row(item) for item in entry_rows(worker, {})]
     done = {item["entry_id"] for item in list_submissions(worker, {}).get("items", [])}
@@ -1448,30 +1508,38 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
     # 记录里可能有已失效的入口（站点改版后入口被重建），它们不会出现在 entries 里，
     # 所以按实际排除的行数报，而不是记录总数。
     excluded = sum(1 for entry in entries if entry.entry_id in done)
-    dropped = {}
-    if not include_dropped:
-        items, dropped = plan.executable(items)
+    kept, dropped = plan.executable(items)
+    dropped_items = [item for item in items if item[1] in plan.DROPPED_TIERS]
     collapsed = 0
+    shown = items if include_dropped else kept
     if one_per_site:
-        before = len(items)
-        items = plan.one_per_site(items)
-        collapsed = before - len(items)
+        before = len(shown)
+        shown = plan.one_per_site(shown)
+        collapsed = before - len(shown)
+        # 「已排除」也跟着收敛，否则两张表一个按站一个按行，加起来对不上。
+        dropped_items = plan.one_per_site(dropped_items)
+
     book = Workbook()
     sheet = book.active
     sheet.title = "可执行清单"
-    sheet.append(["下一步", "站点", "能力", "入口 URL", "费用", "价格", "注册", "互链",
-                  "表单字段", "要网址", "主入口", "理由", "入口 ID"])
+    sheet.append(["下一步", "站点", "站点性质", "能力", "入口 URL", "费用", "价格", "注册",
+                  "互链", "表单性质", "登录入口", "内嵌表单", "表单字段", "要网址",
+                  "主入口", "理由", "入口 ID"])
 
-    for entry, tier, reason in items:
+    for entry, tier, reason in shown:
         sheet.append([
             plan.tier_name(tier),
             entry.hostname,
+            _label(SITE_KIND_LABELS, entry.site_kind),
             entry.capability,
             entry.entry_url,
             entry.cost or "unknown",
             entry.price_hint or "",
             entry.registration or "unknown",
             entry.reciprocal or "unknown",
+            _label(FORM_KIND_LABELS, entry.form_kind),
+            _login_label(entry),
+            entry.evidence.get("embedded_form") or "",
             ", ".join(entry.fields),
             "是" if entry.asks_for_url else "",
             "是" if entry.is_primary else "",
@@ -1479,26 +1547,53 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
             # 入口 ID 放在最后一列：填完表要拿它跑 submit-record，否则得回库里查。
             entry.entry_id,
         ])
+    _widths(sheet, [16, 30, 10, 12, 58, 10, 10, 10, 10, 12, 10, 24, 24, 8, 8, 40, 50])
+    _paint(sheet)
 
-    for cell in sheet[1]:
+    rejected = book.create_sheet("已排除")
+    rejected.append(["排除原因", "站点", "站点性质", "能力", "入口 URL", "表单性质",
+                     "登录入口", "注册", "费用", "理由", "入口 ID"])
+    for entry, tier, reason in dropped_items:
+        rejected.append([
+            plan.tier_name(tier),
+            entry.hostname,
+            _label(SITE_KIND_LABELS, entry.site_kind),
+            entry.capability,
+            entry.entry_url,
+            _label(FORM_KIND_LABELS, entry.form_kind),
+            _login_label(entry),
+            entry.registration or "unknown",
+            entry.cost or "unknown",
+            reason,
+            entry.entry_id,
+        ])
+    _widths(rejected, [22, 30, 10, 12, 58, 12, 10, 10, 10, 40, 50])
+    _paint(rejected)
+
+    summary = book.create_sheet("汇总")
+    summary.append(["项目", "条数"])
+    summary.append(["库内入口总数", len(entries)])
+    summary.append(["已提交，不列入清单", excluded])
+    for tier, count in plan.summarize(kept).items():
+        summary.append([plan.TIERS[tier][0], count])
+    summary.append(["进清单合计", len(kept)])
+    for tier, count in dropped.items():
+        summary.append([f"已排除：{plan.tier_name(tier)}", count])
+    summary.append(["已排除合计", sum(dropped.values())])
+    if one_per_site:
+        name = "清单表（含已排除，按站点收敛后）" if include_dropped else "可执行清单（按站点收敛后）"
+        summary.append([name, len(shown)])
+        summary.append(["已排除（按站点收敛后）", len(dropped_items)])
+        summary.append(["收敛掉的行数", collapsed])
+    _widths(summary, [40, 12])
+    for cell in summary[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E79")
-    for index, width in enumerate([16, 30, 12, 62, 10, 10, 10, 10, 26, 8, 8, 34, 50], start=1):
-        sheet.column_dimensions[get_column_letter(index)].width = width
-    sheet.freeze_panes = "A2"
-    for row in sheet.iter_rows(min_row=2):
-        tier = next((key for key in (*plan.TIERS, *plan.OTHER_TIER_NAMES)
-                     if plan.tier_name(key) == row[0].value), None)
-        fill = PatternFill("solid", fgColor=TIER_FILL[tier]) if tier else None
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
-            if fill:
-                cell.fill = fill
 
     book.save(output)
-    return {"entries": len(items), "already_submitted": excluded,
+    return {"entries": len(shown), "already_submitted": excluded,
             "collapsed": collapsed, "dropped": dropped,
-            "tiers": plan.summarize(items), "file": str(output)}
+            "tiers": plan.summarize(shown), "file": str(output)}
 
 
 def _attach_page(verdict, page, entry_url):
