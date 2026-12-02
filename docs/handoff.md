@@ -188,7 +188,8 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - **`blocked` 剩 943 条（12.1%），瓶颈是出口 IP 不是工具**：响应高度一致——`server: cloudflare`、带 `cf-ray`、正文固定 ~5900 字节、标题 `Just a moment...`，即 Cloudflare Managed Challenge。实测 `curl_cffi` 换 TLS 指纹 20 条只救回 4 条，`patchright`（Playwright 隐身补丁）5 条过 2 条且 10–17 秒/站。在拿到住宅代理前，这批不该反复重试。
 - **`profile` 只剩 16 条**：改成"锚文本必须点名 profile/member directory"后召回大幅下降。这是有意的取舍——第一版靠路径判定，33 条命中里几乎全是 SaaS 开户。要提升召回得看 footer/子页，而不是放宽首页规则。
 - **设计文档与实现仍有轻微漂移**：`system-design.md` 已加"实现对照"说明，但 `runs` 的统计列、`domains` 的首次/最近出现时间仍未落地。
-- **声明粒度偏粗**：`resource_sources.claims` 是一整块 JSON，冲突声明的时间只能通过 `assets.observed_at` 间接推导，不能直接按声明查询。
+- **声明粒度偏粗，但改它没有收益**：`resource_sources.claims` 是一整块 JSON（`{"dr": "91", "link_type": "DoFollow"}`）。实测全库 23012 条 source 行里只有 **808 条带声明**（3.5%），共 **986 个声明对**，只涉及 4 个字段：`dr` 605、`da` 178、`link_type` 121、`pricing` 82。同一资源同一字段出现**不同值**的只有 **1 例**（`vocal.media` 的 `link_type`：一个来源写 `DoFollow`，另一个写 `Unknown`）。拆成独立声明行的唯一好处是"冲突能按时间排"，而冲突一共就一条，为此加表、加写入路径、回填 808 行不划算。按声明查询也不需要新表——`json_extract(claims,'$.dr')` 全表扫 23k 行 4.7ms，例：
+  `select r.hostname from resource_sources rs join resources r on r.id=rs.resource_id where cast(json_extract(rs.claims,'$.dr') as integer) >= 80`。
 - **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 12 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
 - **GitHub 网页路径只扫仓库根目录**：`repository_web` 只看仓库首页列出的文件，不递归子目录。深层 `data/xxx.csv` 依赖 README 里的链接被 markdown 链接规则带到。
 - **`examples.md` 这类值会被 `.md` TLD 规则拦掉**：代价是真实的摩尔多瓦 `.md` 站点也会被拒。外链场景里可忽略，但如果以后要支持，得改成"仅当值不带 scheme 且形如文件名时才拦"。
@@ -279,7 +280,13 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
    收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 1426 条需要住宅 IP，
    换 TLS 指纹只救回 4/20，也先放着。
-14. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
+14. ~~声明粒度改造（`claims` 拆成独立声明行）~~ **已否掉（2026-12-01，有数据）**：动机是
+    "冲突声明的时间只能靠 `assets.observed_at` 间接推导"。查了一遍：986 个声明对里
+    **只有 1 例冲突**（`vocal.media` 的 `link_type`），另外"不能直接按声明查询"这条也不成立
+    ——`json_extract` 全表扫 4.7ms 就出结果，示例写在上面第 6 节局限里。
+    什么时候该重开：某个来源开始批量报 `dr`/`da`/`pricing`（现在 `dr` 一家占 605/986），
+    或者需要"同一个站三个月前说 dofollow、现在说 nofollow"这种**声明历史**——
+    那是审计需求，不是现在的查询需求。
 15. ~~GitHub 子目录扫描~~ **已否掉（2026-12-01，有数据）**：问题问错了——不是"要不要加功能"，
     而是**两条采集路径覆盖面不同**。`repository_api` 走 `git/trees?recursive=1`，
     **本来就递归整棵树**；`repository_web` 只解析仓库首页的 blob 链接（根目录）。
@@ -298,6 +305,19 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
     `conditions.py` 里"if 里搜一次、取 group 再搜一次"（改成每个模式只搜一次，11 处）、
     `configuration()` 三个循环复用同一个 `value` 变量（拆名）、`ENTRY_RULES` 裸 dict
     （改成 TypedDict）。剩下真正查不动的只有"函数没有注解所以全是 Any"，那是下一步。
+17. ~~JS 渲染页的链接兜底~~ **已否掉（2026-12-01，有数据）**：先量了"壳页"到底有多少
+    （壳 = `<a href>` < 10 且正文 < 500 字且 `<script>` ≥ 2）。**`no_entry` 40 条抽样里壳页
+    2 条（5%）**，但那批根本不该看链接——`no_entry` 是**按站点性质**判的（`docs` 1503 +
+    `corporate` 483，占 2012 条的 98.6%），判定在"找入口"之前就发生了，渲染与否无关。
+    **`not_found` 40 条抽样里壳页 5 条（12%）**，这才是可能被漏掉的；把这 5 条的脚本
+    bundle 抓下来 grep 入口路径（`ENTRY_RULES` 的 path 正则）：
+    `3cols.com` 0 命中、`aiagentsbase.com` 域名已过期（正文就是 Namecheap 的续费提示），
+    另外 3 条只命中 `/signup`、`/register`、`/start`、`/new`、`/build`——**全是注册页和
+    "新建内容"的路径，没有一条是投稿入口**。而"`/register` 当入口"正是上一轮删掉的误判
+    （profile 精度 0% 的根因，见 [entry-evaluation.md](entry-evaluation.md) 4.5）。
+    所以兜底不但救不回真入口，还会把已经删掉的误判重新引进来。什么时候该重开：
+    真装浏览器渲染一遍 40 条 `not_found`，看**渲染后的 DOM 里**有没有 `article`/`directory`
+    类入口——那是另一笔成本（10–17 秒/站，见 `blocked` 那批的实测），不是 grep 能替代的。
 
 ## 8. 踩过的坑
 
