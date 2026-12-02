@@ -1,7 +1,10 @@
 type Scalar = string | number | null;
 type Statement = { bind(...args: Scalar[]): Statement; first<T>(): Promise<T | null>; all<T>(): Promise<{ results: T[] }>; run(): Promise<unknown> };
+// batch 的返回值里只有 `meta.changes` 有用：它告诉我们这条 `INSERT OR IGNORE` 到底
+// 插进去了（1）还是撞上已有主键被忽略（0）。类型只声明这一项，别的一概不碰。
+type BatchResult = { meta?: { changes?: number } };
 type Env = {
-  DB: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown> };
+  DB: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<BatchResult[]> };
   RAW: { put(key: string, content: ArrayBuffer): Promise<unknown>; head(key: string): Promise<{ size: number } | null>; get(key: string): Promise<{ body: ReadableStream } | null> };
   LINKMINING_TOKEN?: string;
   LINKMINING_READ_TOKEN?: string;
@@ -105,10 +108,16 @@ async function applyBatch(env: Env, run: string, request: Request) {
   const existing = await previous();
   if (existing) {
     if (existing.fingerprint !== fingerprint) throw new ApiError(409, "batch_conflict");
-    return response({ applied: true });
+    // 重放同一批：什么都没写，新增数就是 0。这不是"未知"，是确定没有新增。
+    return response({ applied: true, replayed: true, created: 0, linked: 0 });
   }
   const statements = [env.DB.prepare("INSERT INTO applied_batches VALUES (?, ?, ?, ?, ?, ?)")
     .bind(run, body.job_id, body.batch_id, fingerprint, body.cursor, body.attempts)];
+  // 记住 resource / relation 两条写在 statements 里的下标，跑完按 `meta.changes` 数出
+  // 真正插进去几行。这两条都是 `INSERT OR IGNORE`：命中已有主键时 changes 为 0。
+  // 重跑同一个查询时，"这次采到 40 条"和"这次新增 3 条"是两件事，只有后者值得看。
+  const resourceIndexes: number[] = [];
+  const relationIndexes: number[] = [];
   for (const write of body.writes) {
     if (!Array.isArray(write) || !Object.hasOwn(writes, write[0])) throw new ApiError(400, "invalid_write");
     const [name, ...fields] = write;
@@ -120,21 +129,30 @@ async function applyBatch(env: Env, run: string, request: Request) {
       const object = await env.RAW.head(fields[0]);
       if (object?.size !== fields[1]) throw new ApiError(409, "missing_blob");
     }
+    if (name === "resource") resourceIndexes.push(statements.length);
+    if (name === "relation") relationIndexes.push(statements.length);
     statements.push(env.DB.prepare(sql).bind(...fields));
   }
   statements.push(...enqueue(env, run, body.jobs));
   statements.push(env.DB.prepare("UPDATE jobs SET state=?, cursor=?, attempts=?, retry_at=?, error=?, payload=COALESCE(?,payload) WHERE run_id=? AND id=?")
     .bind(body.state, body.next_cursor, body.attempts + Number(["retry", "failed"].includes(body.state)),
       body.retry_at, body.error ?? null, body.next_payload ? JSON.stringify(body.next_payload) : null, run, body.job_id));
+  const inserted = (indexes: number[], results: BatchResult[]) =>
+    indexes.filter((index) => Number(results[index]?.meta?.changes ?? 0) > 0).length;
+  let results: BatchResult[];
   try {
-    await env.DB.batch(statements);
+    results = await env.DB.batch(statements);
   } catch (error) {
     const committed = await previous();
-    if (committed?.fingerprint === fingerprint) return response({ applied: true });
+    if (committed?.fingerprint === fingerprint) return response({ applied: true, replayed: true, created: 0, linked: 0 });
     if (committed || String(error).includes("job checkpoint changed")) throw new ApiError(409, "batch_conflict");
     throw error;
   }
-  return response({ applied: true });
+  return response({
+    applied: true,
+    created: inserted(resourceIndexes, results),
+    linked: inserted(relationIndexes, results),
+  });
 }
 
 async function resources(env: Env, params: URLSearchParams) {

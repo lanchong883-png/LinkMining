@@ -174,7 +174,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 类型检查 + �
 
 可执行清单按站点收敛后 **716 个站**：免费可直接填 96 / 已确认表单未标价 314 / 要先注册 205 / 表单性质不明 7 / 要花钱或互链 90 / 站点不可达 4。分层规则见 [docs/submission-plan.md](docs/submission-plan.md)。
 
-**未做**：条件覆盖率（费用 72% 是 `unknown`）、索引信号、自动重评分、价值分、管理界面、增量发现。**已决定不做**：远端 Cloudflare 部署——本地验收已覆盖同一份代码与同一套迁移，见 [docs/acceptance.md](docs/acceptance.md)。
+**未做**：条件覆盖率（费用 72% 是 `unknown`）、索引信号、自动重评分、价值分、管理界面。**已决定不做**：远端 Cloudflare 部署——本地验收已覆盖同一份代码与同一套迁移，见 [docs/acceptance.md](docs/acceptance.md)。
 
 **最大的空档不在工具，在动作**：`submissions` 0 条、`link_checks` 0 条——清单里有 716 个可执行站，一个都还没投。管线是通的，剩下的是有人真的去填表。
 

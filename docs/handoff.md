@@ -9,9 +9,9 @@
 
 ## 1. 一页速览
 
-**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出可执行清单（层名只写事实，见 [可执行清单](submission-plan.md) 第 1 节）→ 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（15168 条资源 → 12813 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证。
+**已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出可执行清单（层名只写事实，见 [可执行清单](submission-plan.md) 第 1 节）→ 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（15168 条资源 → 12813 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证；重跑时报告给出的是**本次新增**（资源 / 来源关联），不是"又采到多少条"。
 
-**还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、JS 渲染页里的链接、增量发现与自动重评分、价值分与置信度、管理界面、外部数据源导入。远端 Cloudflare 部署**已决定不做**（见 [验收](acceptance.md)），`wrangler.jsonc` 的 `database_id` 保持全零占位，本地跑不受影响。
+**还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、自动重评分、价值分与置信度、管理界面、外部数据源导入。远端 Cloudflare 部署**已决定不做**（见 [验收](acceptance.md)），`wrangler.jsonc` 的 `database_id` 保持全零占位，本地跑不受影响。
 
 **已用数据否掉、明确不做的**：垃圾页的结构特征识别（118 个入口页内联隐藏内容 0 命中，见 [evaluation.md](evaluation.md) 第 6 节）、多语言条件词（非英文站只占 unknown 的 2%，加词后实测 0 精度）、入口页"价格 + fee"顺序规则（3 条命中 2 条是假）。这三条都留了证据，不要重做。
 
@@ -243,7 +243,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `site_verdict`，alive 11839、blocked 1082、transient 579、dead 402、parked 13。
    464 个有入口的站里 463 个 alive。`dead` 每条都有硬证据（NXDOMAIN 285 / 404 112 / 410 5）。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
-7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 分层（1485 条入口 → 1205 条进清单：165/488/380/0/13/155/4，其中「要先养号」当前为空；另 280 条因为「没有投稿表单也没有登录入口」不进清单）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：增量发现、自动重评分、价值分与置信度、管理界面。
+7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 分层（1485 条入口 → 1205 条进清单：165/488/380/0/13/155/4，其中「要先养号」当前为空；另 280 条因为「没有投稿表单也没有登录入口」不进清单）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：自动重评分、价值分与置信度、管理界面。
 8. ~~等本机出口恢复后重跑评估集~~ **已做（2026-12-01），而且"网络坏了"这个前提本身是错的**：
    `198.18.0.0/15` 不是解析器故障，是本机 TUN 代理的正常 fake-IP 模式，直连虚拟地址能拿到真
    内容（证书是真的）。真正的问题是 `is_global` 对这一段返回 False，我们把它当成"URL 写了内网
@@ -318,6 +318,19 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
     所以兜底不但救不回真入口，还会把已经删掉的误判重新引进来。什么时候该重开：
     真装浏览器渲染一遍 40 条 `not_found`，看**渲染后的 DOM 里**有没有 `article`/`directory`
     类入口——那是另一笔成本（10–17 秒/站，见 `blocked` 那批的实测），不是 grep 能替代的。
+
+18. ~~增量发现~~ **已做（2026-12-01）**：数据层本来就是增量的——资源身份
+    `stable(hostname, 入口或站点, 来源页, 目标)` 不含资产版本，写入是 `INSERT OR IGNORE`，
+    `entry_status` 默认 `pending`，所以重跑既不重复建资源，也不会把分析过的结论打回队列
+    （`A3`/`A5` 早就验过计数稳定）。缺的是**这个数没地方看**：报告里只有"采到几条"，
+    重跑一次和第一次跑长得一模一样。现在 `applyBatch` 按每条 `INSERT OR IGNORE` 的
+    `meta.changes` 数出真正插进去的行，返回 `{created, linked}`；`work()` 汇总后写进
+    报告的 `ingest`。实测（`test_rerun_reports_only_what_is_new`）：首次 `{created:1, linked:1}`
+    → 同样内容重跑 `{created:0, linked:0}` → 同一批 URL 换了新资产 `{created:0, linked:1}`
+    （资源还是那一个，"这个来源也提到过它"是新的）→ 分析成 `found` 后再采一次仍是
+    `{created:0, linked:0}` 且结论保持 `found`。顺手修了一个测试的时区口径错误：
+    `test_entries_filter_by_conditioned_before` 用 `date.today()`（本地）比
+    `conditioned_at`（UTC），PST 下午 4 点以后必然失败，改用 `health.utc_today()`。
 
 ## 8. 踩过的坑
 

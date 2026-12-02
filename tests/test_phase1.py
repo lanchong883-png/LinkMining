@@ -1312,6 +1312,66 @@ class CloudIntegrationTest(unittest.TestCase):
                              {hashlib.sha256(body).hexdigest() for body in (v1, v2)})
             self.assertEqual({entry["claims"]["pricing"] for entry in resource["sources"]}, {"free", "paid"})
 
+    def test_rerun_reports_only_what_is_new(self):
+        """增量发现：重跑同一批 URL 时新增数必须是 0，而不是"又采到一条"。
+
+        资源身份是 `stable(hostname, 入口或站点, 来源页, 目标)`，跟资产版本无关。
+        所以同一份清单再采一次，`INSERT OR IGNORE` 会忽略掉已经有的行——
+        "这次采到 1 条"和"这次新增 0 条"是两件事，报告里分开报。
+        """
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            worker = cli.Worker(client, os.environ["LINKMINING_TEST_URL"], os.environ["LINKMINING_TOKEN"])
+            _, config = cli.configuration(Path("config/queries.toml"))
+            unique = uuid.uuid4().hex
+            host = f"{unique}.com"
+            url = f"https://index.example/{unique}.csv"
+            body = f"Website,Price\nhttps://{host},free\n".encode()
+            queued = [cli.job("import", {"channel": "google", "query": "example",
+                                         "results": [{"link": url}]})]
+            providers = SearchProviders(client)
+
+            first = cli.start(worker, "import", config, queued)
+            with patch("linkmining.cli.fetch", return_value=Download(body, url, "text/csv", etag='"v1"')):
+                report = cli.work(worker, providers, first)
+            self.assertEqual(report["ingest"], {"created": 1, "linked": 1})
+            self.assertEqual(report["metrics"]["resources"], 1)
+
+            # 同一份内容再采一次：资源、记录、来源关联的主键全都没变，三条都是忽略。
+            again = cli.start(worker, "import", config, queued)
+            with patch("linkmining.cli.fetch", return_value=Download(body, url, "text/csv", etag='"v1"')):
+                rerun = cli.work(worker, providers, again)
+            self.assertEqual(rerun["ingest"], {"created": 0, "linked": 0})
+            self.assertEqual(rerun["metrics"]["resources"], 1)
+
+            # 内容改了：资产是新的、记录是新的、来源关联也是新的，但资源还是同一个。
+            changed = f"Website,Price\nhttps://{host},paid\n".encode()
+            third = cli.start(worker, "import", config, queued)
+            with patch("linkmining.cli.fetch", return_value=Download(changed, url, "text/csv", etag='"v2"')):
+                updated = cli.work(worker, providers, third)
+            self.assertEqual(updated["ingest"], {"created": 0, "linked": 1})
+            self.assertEqual(updated["metrics"]["resources"], 1)
+
+            # 新增的资源默认就是 pending（进分析队列）。
+            resource, = list(cli.rows(worker, {"domain": host}))
+            self.assertEqual(resource["entry_status"], "pending")
+
+            # 分析过之后再采一次，结论不能被重置回 pending——否则每重跑一次查询，
+            # 已经花过请求的站都要重抓一遍。`INSERT OR IGNORE` 命中已有行时整行不动，
+            # 这里把这个性质钉住。
+            base = os.environ["LINKMINING_TEST_URL"]
+            headers = {"Authorization": f"Bearer {os.environ['LINKMINING_TOKEN']}"}
+            analysed = client.post(base + "/v1/resources/analysis", headers=headers, json={"items": [{
+                "id": resource["id"], "entry_status": "found",
+                "entries": [{"url": f"https://{host}/submit", "capability": "directory"}],
+            }]})
+            self.assertEqual(analysed.status_code, 200)
+            fourth = cli.start(worker, "import", config, queued)
+            with patch("linkmining.cli.fetch", return_value=Download(changed, url, "text/csv", etag='"v2"')):
+                again_report = cli.work(worker, providers, fourth)
+            self.assertEqual(again_report["ingest"], {"created": 0, "linked": 0})
+            resource, = list(cli.rows(worker, {"domain": host}))
+            self.assertEqual(resource["entry_status"], "found")
+
     def test_retry_state(self):
         with httpx.Client(timeout=15, trust_env=False) as client:
             worker = cli.Worker(client, os.environ["LINKMINING_TEST_URL"], os.environ["LINKMINING_TOKEN"])
@@ -1484,8 +1544,11 @@ class CloudIntegrationTest(unittest.TestCase):
                     if not after:
                         return ids
 
-            today = date.today().isoformat()
-            yesterday = (date.today() - timedelta(days=1)).isoformat()
+            # 必须用 UTC 日期：`conditioned_at` 是 `datetime('now')` 写的 UTC，而
+            # `date.today()` 是本地日期。PST 下午 4 点以后本地还是 1 号、UTC 已经是 2 号，
+            # 刚写进去的行会落在"今天之前"的范围之外，这条断言就凭空失败。
+            today = health.utc_today()
+            yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
             self.assertIn(target, all_entries({"conditioned_before": today}))
             # 没判过条件的入口不算"到期"——否则每轮复检都会把它们捞出来重跑一遍
             self.assertNotIn(unchecked, all_entries({"conditioned_before": today}))

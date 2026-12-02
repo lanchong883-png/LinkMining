@@ -90,7 +90,9 @@ def batch(worker, run, current, *, writes=(), jobs=(), advance=0, state="done", 
         "next_payload": payload,
     }
     body["batch_id"] = stable(body)
-    worker.request("POST", f"/runs/{run}/batches", json=body)
+    # 返回体里有 `created` / `linked`：这一批真正插进去几条资源、几条来源关联。
+    # 重跑同一个查询时它们都是 0——"采到 40 条"和"新增 3 条"是两件事。
+    return worker.request("POST", f"/runs/{run}/batches", json=body)
 
 
 def source_result(run, channel, query, position, entry):
@@ -179,7 +181,7 @@ def page_relevant(kind, prepared, config):
     return len(hosts) >= minimum and len(hosts) / links >= ratio
 
 
-def asset(worker, run, current, config):
+def asset(worker, run, current, config, stats=None):
     payload = current["payload"]
     snapshot = payload.get("snapshot")
     if snapshot is None:
@@ -247,7 +249,10 @@ def asset(worker, run, current, config):
                     ["resource", identifier, host, candidate_category, website, submission, source_page, target],
                     ["relation", identifier, rid, pack(claims)],
                 ])
-        batch(worker, run, current, writes=writes, advance=end - offset, state="pending")
+        applied = batch(worker, run, current, writes=writes, advance=end - offset, state="pending")
+        if stats is not None:
+            stats["created"] += applied.get("created", 0)
+            stats["linked"] += applied.get("linked", 0)
         current = {**current, "cursor": end + 1}
         offset = end
     children = []
@@ -269,6 +274,11 @@ def asset(worker, run, current, config):
 def work(worker, providers, run):
     report = worker.request("GET", f"/runs/{run}")
     config = report["config"]
+    # 增量发现：这次跑下来真正新增了多少。重跑同一个查询时 `created` 会是 0，
+    # 因为资源的身份（`stable(hostname, submission or site, source_page, target)`）
+    # 没变，`INSERT OR IGNORE` 直接忽略。新资源的 `entry_status` 默认就是 `pending`，
+    # 所以"只有没见过的才进分析队列"不需要额外判断——已经分析过的资源保留原结论。
+    stats = {"created": 0, "linked": 0}
     set_request_delay(config.get("request_delay", 1.0))
     while current := worker.request("GET", f"/runs/{run}/jobs")["job"]:
         try:
@@ -279,7 +289,7 @@ def work(worker, providers, run):
                     repository(worker, providers, run, current, config)
                 case "asset":
                     try:
-                        asset(worker, run, current, config)
+                        asset(worker, run, current, config, stats)
                     except CollectionError:
                         current = worker.request("GET", f"/runs/{run}/jobs/{current['id']}")
                         raise
@@ -288,7 +298,9 @@ def work(worker, providers, run):
             wait = max(error.delay, 2 ** current["attempts"] * 10)
             batch(worker, run, current, state="retry" if retry else "failed", error=error.code,
                   retry_at=int(time.time()) + wait if retry else 0)
-    return worker.request("GET", f"/runs/{run}")
+    report = worker.request("GET", f"/runs/{run}")
+    report["ingest"] = dict(stats)
+    return report
 
 
 def configuration(path):
