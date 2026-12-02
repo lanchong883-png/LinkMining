@@ -280,7 +280,16 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    收益已低于成本，继续做只是给对端站点制造无意义请求。`blocked` 1426 条需要住宅 IP，
    换 TLS 指纹只救回 4/20，也先放着。
 14. **声明粒度改造**：把 `claims` 拆成独立声明行（来源、时间、原值），支撑冲突查询。
-15. **GitHub 子目录扫描**（如果真实样本显示深层数据文件占比高）。
+15. ~~GitHub 子目录扫描~~ **已否掉（2026-12-01，有数据）**：问题问错了——不是"要不要加功能"，
+    而是**两条采集路径覆盖面不同**。`repository_api` 走 `git/trees?recursive=1`，
+    **本来就递归整棵树**；`repository_web` 只解析仓库首页的 blob 链接（根目录）。
+    我们因为没 token 走的是 web 路径。实测三条：① `github.com/tree/` 被 robots.txt 拒绝
+    （`robots_disallowed`），网页侧列目录不合规；② 用 API 抽 12 个仓库，子目录 .md 有
+    3698 个，但抽 28 个深度 2 的文件打开数外链，**22 个一个外链都没有**（skill 定义、
+    changelog、PR 模板），只有 21% 是清单；③ 有清单的集中在少数"清单型仓库"
+    （`wotakumoe/wotaku` 的 `docs/games.md` 190 条、`bregman-arie/devops-resources` 的
+    `resources/*.md`）。**结论**：不做无差别的子目录扫描；真要提高召回，只对名字/描述含
+    awesome/list/links/directory 的仓库走 API 递归树并限量，那是另一件事。
 16. **加 mypy**，把类型检查补到 Python 侧。
 
 ## 8. 踩过的坑
