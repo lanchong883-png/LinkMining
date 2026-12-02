@@ -296,22 +296,25 @@ def configuration(path):
         settings = tomllib.load(stream)
     defaults = {"pages": (1, 10), "results_per_page": (10, 10), "files_per_repo": (12, 24),
                 "asset_depth": (1, 3), "linked_assets": (4, 12), "min_page_hosts": (8, 200)}
-    options = {}
-    for key, (default, maximum) in defaults.items():
-        value = settings.get(key, default)
-        if type(value) is not int or not 1 <= value <= maximum:
+    # 值有 int / float / str / bool / dict 五种，不标出来 mypy 会按第一次赋值定成 int。
+    options: dict[str, object] = {}
+    # 三个循环各用各的变量名：复用同一个 `value` 时，第一个循环把它定成 int，
+    # 后两个往里塞 float / str 就成了类型冲突——那不是配置写错了，是名字借用了。
+    for key, (fallback, maximum) in defaults.items():
+        count = settings.get(key, fallback)
+        if type(count) is not int or not 1 <= count <= maximum:
             raise ValueError(f"配置 {key} 应在 1 到 {maximum} 之间")
-        options[key] = value
-    for key, default, ceiling in (("min_page_host_ratio", 0.25, 1.0), ("request_delay", 1.0, 60.0)):
-        value = settings.get(key, default)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= ceiling:
+        options[key] = count
+    for key, default_ratio, ceiling in (("min_page_host_ratio", 0.25, 1.0), ("request_delay", 1.0, 60.0)):
+        ratio = settings.get(key, default_ratio)
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not 0 <= ratio <= ceiling:
             raise ValueError(f"配置 {key} 应在 0 到 {ceiling} 之间")
-        options[key] = float(value)
-    for key, default in (("country", "us"), ("language", "en")):
-        value = settings.get(key, default)
-        if not isinstance(value, str) or not value:
+        options[key] = float(ratio)
+    for key, default_label in (("country", "us"), ("language", "en")):
+        label = settings.get(key, default_label)
+        if not isinstance(label, str) or not label:
             raise ValueError(f"配置 {key} 无效")
-        options[key] = value
+        options[key] = label
     json_path = settings.get("json_record_path")
     field_paths = settings.get("field_paths", {})
     api = settings.get("github_api", False)
@@ -342,14 +345,14 @@ def start(worker, source, config, jobs):
 def imported(path, channel="google"):
     if path.suffix.lower() == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            rows = list(csv.DictReader(stream))
+            rows: object = list(csv.DictReader(stream))
     else:
-        rows = json.loads(path.read_text(encoding="utf-8-sig"))
-        if isinstance(rows, dict):
-            rows = rows.get("organic_results")
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
+        # 导出文件可能是裸数组，也可能是带 `organic_results` 的整个响应。
+        rows = document.get("organic_results") if isinstance(document, dict) else document
     if not isinstance(rows, list) or not rows or len(rows) > 800:
         raise ValueError("搜索导入需要 1–800 条 CSV 或 JSON 结果")
-    grouped = {}
+    grouped: dict[str, list[dict]] = {}
     for index, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             row = {}
@@ -1030,10 +1033,11 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
         raise ValueError("--due-days 不能是负数")
     set_request_delay(delay)
     # 同样用 UTC 日期：`conditioned_at` 也是 UTC 写的（`datetime('now')`）。
-    cutoff = (date.fromisoformat(health.utc_today()) - timedelta(days=due_days)).isoformat() \
-        if due_days is not None else None
+    cutoff = ""
+    if due_days is not None:
+        cutoff = (date.fromisoformat(health.utc_today()) - timedelta(days=due_days)).isoformat()
     wanted = set(only_ids) if only_ids is not None else None
-    queue = []
+    queue: list[dict] = []
     after = None
     while len(queue) < limit:
         if retry_cost == "all":
@@ -1118,11 +1122,14 @@ def check_conditions(worker, limit=100, workers=8, timeout=10, dry_run=False, de
                 batch = []
     if batch and not dry_run:
         worker.request("POST", "/entries/conditions", json={"items": batch})
-    summary["written"] = 0 if dry_run else len(queue) - summary["skipped"]
+    # 计数留在 `summary` 里（全是 int，`+= 1` 才查得住），要带出去的字符串在出口处
+    # 另开一个 dict——混在同一个 dict 里，`summary["skipped"] += 1` 就变成"object + 1"。
+    report: dict[str, object] = dict(summary)
+    report["written"] = 0 if dry_run else len(queue) - summary["skipped"]
     if due_days is not None:
-        summary["cutoff"] = cutoff
-        summary["due_days"] = due_days
-    return summary
+        report["cutoff"] = cutoff
+        report["due_days"] = due_days
+    return report
 
 
 def read_link_pairs(path):
@@ -1265,7 +1272,7 @@ def submit_record(worker, records, dry_run=False):
     if not dry_run:
         for offset in range(0, len(payload), 50):
             worker.request("POST", "/submissions", json={"items": payload[offset:offset + 50]})
-    counts = {}
+    counts: dict[str, int] = {}
     for item in payload:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
     return {"recorded": 0 if dry_run else len(payload), "by_status": counts,
@@ -1348,7 +1355,7 @@ def reconcile_sites(worker, dry_run=False, limit=None):
     重判要等网络恢复后走 `check-sites --reason ...`，那是另一件事。
     """
     plan = []
-    counts = {}
+    counts: dict[tuple, int] = {}
     for row in rows(worker, {}):
         verdict = row.get("site_verdict")
         if not verdict:
@@ -1385,7 +1392,7 @@ def sample_sites(worker, per_verdict=10, seed="lm", output=None, entry_status=No
     filters = {"entry_status": entry_status} if entry_status else {}
     population = list(rows(worker, filters))
     picked = evaluation.stratified_sample(population, per_verdict, seed)
-    counts = {}
+    counts: dict[str, int] = {}
     for row in picked:
         verdict = row.get("site_verdict") or evaluation.UNLABELED
         counts[verdict] = counts.get(verdict, 0) + 1
@@ -1530,6 +1537,9 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
 
     book = Workbook()
     sheet = book.active
+    if sheet is None:
+        # 新建的 Workbook 一定有活动表；这里只是挡掉 openpyxl 类型上的"可能为空"。
+        raise RuntimeError("工作簿没有活动表")
     sheet.title = "可执行清单"
     sheet.append(["下一步", "站点", "站点性质", "能力", "入口 URL", "费用", "价格", "注册",
                   "互链", "表单性质", "登录入口", "内嵌表单", "表单字段", "要网址",

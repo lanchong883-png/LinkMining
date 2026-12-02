@@ -5,6 +5,7 @@ import json
 import re
 import unicodedata
 import zipfile
+from collections.abc import Iterable, Sequence
 from itertools import chain, islice
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
@@ -205,8 +206,11 @@ def xlsx_records(data):
             if not headers:
                 continue
             names = {slug(str(cell)) for cell in headers if cell is not None}
+            # `rows` 有四种来源（生成器、chain、切片后的 chain），类型只保证是"能迭代的行"。
+            # 不标出来 mypy 会按第一条分支定成 Generator，后面每次 `chain(...)` 都算错。
+            rows: Iterable[Sequence[object]] = cells
             if names & url_columns:
-                start, rows = 2, cells
+                start = 2
             elif any(isinstance(cell, str) and URL.search(cell) for cell in headers):
                 start, rows = 1, chain([headers], cells)
             else:
@@ -320,7 +324,7 @@ def parse(data, kind, url, json_path=None):
             rows = xlsx_records(data)
         else:
             raise CollectionError(f"unsupported_format_{kind}")
-        records = []
+        records: list[tuple] = []
         for row in rows:
             if len(records) >= 25_000:
                 raise CollectionError("record_limit")
@@ -367,7 +371,7 @@ def normalize_url(value, base=None):
 
 def map_record(original, asset_url, category="unknown", field_paths=None):
     hint = category
-    mapped = {}
+    mapped: dict[str, object] = {}
     for name, value in original.items():
         normalized = slug(name)
         for key, aliases in ALIASES.items():

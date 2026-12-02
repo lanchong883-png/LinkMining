@@ -34,6 +34,7 @@ import json
 import re
 from collections import Counter
 from html import unescape
+from typing import TypedDict
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -76,7 +77,15 @@ ARTICLE_STRONG = re.compile(
 REGISTER_QUERY = re.compile(r"(mode|action)=(register|signup)", re.I)
 FORUM_SCRIPT = re.compile(r"/(ucp|member)\.php$", re.I)
 
-ENTRY_RULES = {
+class EntryRule(TypedDict):
+    """一条能力规则。三个键类型不同（两个正则 + 一个开关），裸 dict 里取不出 `.search`。"""
+
+    path: re.Pattern[str]
+    anchor: re.Pattern[str]
+    self_serve: bool
+
+
+ENTRY_RULES: dict[str, EntryRule] = {
     "article": {
         "path": re.compile(
             r"/(write-for-us|write_for_us|writeforus|write-for-me|guest-post|guest-posts|guestpost|"
@@ -326,7 +335,7 @@ def _paths(soup, base_url):
 
 
 def _segments(paths):
-    counts = Counter()
+    counts: Counter[str] = Counter()
     for path in paths:
         parts = [p for p in path.split("/") if p]
         if parts:
@@ -548,7 +557,7 @@ def crawl_targets(html, base_url, limit=4):
                 picked.append(target)
         return picked
 
-    footer = soup.find_all("footer") + soup.find_all(attrs={"role": "contentinfo"})
+    footer = soup.find_all("footer") + soup.find_all(name=None, attrs={"role": "contentinfo"})
     targets = []
     for target in collect(footer) + collect([soup]):
         if target not in targets:
@@ -794,10 +803,12 @@ def page_fingerprint(html):
     text = " ".join(soup.get_text(" ", strip=True).split())[:200_000]
     for pattern, replacement in _VOLATILE:
         text = pattern.sub(replacement, text)
+    # 属性值在 bs4 的类型里可能是多值列表；`name` 实际永远是单个字符串，显式窄化一下。
     fields = sorted({
-        element.get("name") or ""
+        name
         for element in soup.select("form input, form textarea, form select")
-    } - {""})
+        if isinstance(name := element.get("name"), str) and name
+    })
     payload = text + "\n" + "|".join(fields)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest(), len(text)
 

@@ -8,6 +8,7 @@ import time
 import zlib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import TypedDict
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import certifi
@@ -174,8 +175,16 @@ DOH_ENDPOINTS = tuple(
     if item.strip()
 )
 _DNS_STATUS: dict[str, int | None] = {}
-_DOH_STATE = {"active": DOH_ENDPOINTS[0] if DOH_ENDPOINTS else None,
-              "consecutive_failures": 0, "gave_up": False}
+class _DohState(TypedDict):
+    """DoH 熔断状态。三个值的类型不同，混在一个裸 dict 里 `+= 1` 就没法检查了。"""
+
+    active: str | None
+    consecutive_failures: int
+    gave_up: bool
+
+
+_DOH_STATE: _DohState = {"active": DOH_ENDPOINTS[0] if DOH_ENDPOINTS else None,
+                         "consecutive_failures": 0, "gave_up": False}
 
 
 def is_virtual_address(address):
@@ -207,7 +216,8 @@ def _doh_query(host):
                                       headers={"accept": "application/dns-json"})
                 if response.status_code == 200:
                     status = int(response.json().get("Status", -1))
-                    _DOH_STATE.update(active=endpoint, consecutive_failures=0)
+                    _DOH_STATE["active"] = endpoint
+                    _DOH_STATE["consecutive_failures"] = 0
                     return status
         except (httpx.HTTPError, ValueError, TypeError):
             continue

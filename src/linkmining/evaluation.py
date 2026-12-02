@@ -35,7 +35,7 @@ def stratified_sample(rows, per_verdict=10, seed="lm"):
     分层是必须的：库里 82.9% 是 `alive`，均匀抽样抽到的几乎全是 `alive`，
     `parked`（17 条）、`transient` 这些少数类根本进不了样本，而它们恰恰最容易判错。
     """
-    groups = {}
+    groups: dict[str, list[dict]] = {}
     for row in rows:
         verdict = row.get("site_verdict") or UNLABELED
         groups.setdefault(verdict, []).append(row)
@@ -63,11 +63,11 @@ def metrics(pairs):
     """
     usable = [(item[0], item[1]) for item in pairs if item[1] in VERDICTS]
     skipped = [item[1] for item in pairs if item[1] not in VERDICTS]
-    matrix = {}
+    matrix: dict[str, dict[str, int]] = {}
     for predicted, label in usable:
         matrix.setdefault(label, {}).setdefault(predicted, 0)
         matrix[label][predicted] += 1
-    per_class = {}
+    per_class: dict[str, dict] = {}
     for verdict in VERDICTS:
         tp = sum(1 for predicted, label in usable if predicted == verdict and label == verdict)
         predicted_count = sum(1 for predicted, _label in usable if predicted == verdict)

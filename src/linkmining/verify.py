@@ -126,7 +126,10 @@ def find_links(html, base_url, target_url):
     soup = BeautifulSoup(html, "html.parser")
     matches = []
     for anchor in soup.find_all("a", href=True):
-        href = anchor["href"].strip()
+        # bs4 的类型里属性值可能是多值列表（`class`/`rel` 那类），`href` 实际永远是单个
+        # 字符串；这里显式窄化，免得 `.strip()` 被当成"列表没有 strip"。
+        raw_href = anchor["href"]
+        href = (raw_href if isinstance(raw_href, str) else " ".join(raw_href)).strip()
         resolved = normalize_url(urljoin(base_url, href))
         if not resolved or _identity(resolved) != target_identity:
             continue

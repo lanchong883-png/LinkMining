@@ -35,7 +35,7 @@ def plan_merge(rows):
     `rows` 要包含 `merged_into`（当前值），这样才能同时算出"该合并的"和
     "已经合并错/该撤销的"——只算前一半，代表行换了之后旧指针会一直留着。
     """
-    groups = {}
+    groups: dict[str, list[dict]] = {}
     for row in rows:
         host = row.get("hostname") or ""
         if not host:

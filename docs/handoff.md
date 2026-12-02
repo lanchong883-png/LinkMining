@@ -192,7 +192,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - **阈值仍有硬编码**：单文件 8MB、单记录 40KB、单文件 25000 条、重试 3 次、重定向 12 跳仍在代码里；分页、页面相关性、请求间隔已进配置。
 - **GitHub 网页路径只扫仓库根目录**：`repository_web` 只看仓库首页列出的文件，不递归子目录。深层 `data/xxx.csv` 依赖 README 里的链接被 markdown 链接规则带到。
 - **`examples.md` 这类值会被 `.md` TLD 规则拦掉**：代价是真实的摩尔多瓦 `.md` 站点也会被拒。外链场景里可忽略，但如果以后要支持，得改成"仅当值不带 scheme 且形如文件名时才拦"。
-- **静态检查覆盖有限**：已加 ruff（E/F/W/I/UP）与 `tsc --noEmit`，CI 会跑 lint、类型检查、构建校验和集成测试；但没有 mypy，也没有 eslint（暂无前端代码）。
+- **Python 类型检查只到"能查出错"这一层**：mypy 已接入（2026-12-01，`[tool.mypy]` 开 `check_untyped_defs`，46 个错误清零），CI 现在跑 lint → mypy → 离线测试。但**没有开 `disallow_untyped_defs`**——项目里大多数函数仍然没写返回注解，`def probe(item):` 的参数和返回值都是 Any，函数体内部查得住，函数之间传错类型查不住。要做到真正有保证，得逐个补注解，那是另一件事。前端暂无代码，所以没有 eslint。
 - **测试集中在一个文件**：`tests/test_phase1.py`，HTML 分页、编码识别、Worker 参数校验的错误分支覆盖不足。
 - **本地数据迁移脚本在 `tmp/`**：`tmp/rebuild_resources.py` 是这次修复用的重放脚本，未进仓库。云端如需重建，应走 `/v1/runs/{id}/batches` 重放而不是直接改 D1。
 
@@ -290,7 +290,14 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
     （`wotakumoe/wotaku` 的 `docs/games.md` 190 条、`bregman-arie/devops-resources` 的
     `resources/*.md`）。**结论**：不做无差别的子目录扫描；真要提高召回，只对名字/描述含
     awesome/list/links/directory 的仓库走 API 递归树并限量，那是另一件事。
-16. **加 mypy**，把类型检查补到 Python 侧。
+16. ~~加 mypy~~ **已做（2026-12-01）**：`pyproject.toml` 加 `[tool.mypy]`（`files = ["src"]`、
+    `check_untyped_defs = true`），dev extras 加 `mypy` + `types-openpyxl`，CI 在 Lint 与 Test
+    之间插一步 `mypy`。默认模式只查**带注解的函数**，而这个项目几乎没写返回值注解，只开默认
+    等于只查了 import；打开 `check_untyped_defs` 后一次扫出 46 个错误，全部修完。
+    修的是真问题不是加 `type: ignore`：`_DOH_STATE` 里 int 和 str 混放（改成 TypedDict）、
+    `conditions.py` 里"if 里搜一次、取 group 再搜一次"（改成每个模式只搜一次，11 处）、
+    `configuration()` 三个循环复用同一个 `value` 变量（拆名）、`ENTRY_RULES` 裸 dict
+    （改成 TypedDict）。剩下真正查不动的只有"函数没有注解所以全是 Any"，那是下一步。
 
 ## 8. 踩过的坑
 

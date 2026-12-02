@@ -294,7 +294,7 @@ def one_per_site(items):
 
 
 def summarize(items):
-    counts = {}
+    counts: dict[str, int] = {}
     for _entry, tier, _reason in items:
         counts[tier] = counts.get(tier, 0) + 1
     return {tier: counts.get(tier, 0) for tier in TIERS}
@@ -308,7 +308,7 @@ def executable(items):
     库里，`dropped` 把每层去掉了多少条报出来，要查随时查得到。
     """
     kept = []
-    dropped = {}
+    dropped: dict[str, int] = {}
     for item in items:
         if item[1] in DROPPED_TIERS:
             dropped[item[1]] = dropped.get(item[1], 0) + 1

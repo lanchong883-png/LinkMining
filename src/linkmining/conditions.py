@@ -395,50 +395,62 @@ def read_conditions(html, url=""):
             if weak and _near_submission(page_only, weak):
                 free_match = weak
 
+    # 每个模式只搜一次并留住 Match 对象。原来是"if 里搜一次、取 group 时再搜一次"，
+    # 同一段文本搜两遍既浪费，也让"这里一定命中"这件事只存在于人的脑子里——
+    # 第二次调用的返回值在类型上是 `Match | None`，取 `.group()` 没有任何保证。
+    not_free = NOT_FREE.search(haystack)
+    suspended = SUSPENDED.search(haystack)
+    paid_option = PAID_OPTION.search(haystack)
+    paid_signals = PAID_SIGNALS.search(haystack)
+
     # 费用：先看否定，再看暂停，再看免费，最后看付费。顺序错了 "not free" 会被判成 free。
-    if NOT_FREE.search(haystack):
+    if not_free:
         conditions.cost = "paid"
-        evidence["cost_match"] = NOT_FREE.search(haystack).group(0)[:60]
-    elif SUSPENDED.search(haystack):
+        evidence["cost_match"] = not_free.group(0)[:60]
+    elif suspended:
         # 免费档存在但当前关着，等于现在做不了。标 unknown 而不是 free。
         conditions.cost = "unknown"
-        evidence["cost_match"] = SUSPENDED.search(haystack).group(0)[:60]
+        evidence["cost_match"] = suspended.group(0)[:60]
         evidence["suspended"] = True
     elif free_match:
         conditions.cost = "free"
         evidence["cost_match"] = free_match.group(0)[:60]
         # 免费档存在，但页面上还有付费档的说明——记下来，清单里要能看到。
-        if PAID_OPTION.search(haystack) or PAID_SIGNALS.search(haystack):
+        option = paid_option or paid_signals
+        if option:
             evidence["paid_option"] = True
-            option = PAID_OPTION.search(haystack) or PAID_SIGNALS.search(haystack)
             evidence["paid_option_match"] = option.group(0)[:60]
-    elif PAID_OPTION.search(haystack):
+    elif paid_option:
         # 只有"免费和付费都有"的说法，没有明确的免费提交短语。
         # 免费档确实存在（"free and paid submissions"），判 paid 会让人直接放弃。
         conditions.cost = "free"
-        evidence["cost_match"] = PAID_OPTION.search(haystack).group(0)[:60]
+        evidence["cost_match"] = paid_option.group(0)[:60]
         evidence["paid_option"] = True
-        evidence["paid_option_match"] = PAID_OPTION.search(haystack).group(0)[:60]
-    elif PAID_SIGNALS.search(haystack) and submission_context:
+        evidence["paid_option_match"] = paid_option.group(0)[:60]
+    elif paid_signals and submission_context:
         # 有价格 + 有提交上下文才判付费。否则页脚的 "$99/mo" 会把免费目录判成付费。
         conditions.cost = "paid"
         conditions.price_hint = _price_hint(haystack)
-        evidence["cost_match"] = PAID_SIGNALS.search(haystack).group(0)[:60]
+        evidence["cost_match"] = paid_signals.group(0)[:60]
         evidence["price_hint"] = conditions.price_hint
 
-    if REGISTRATION_NONE.search(haystack):
+    registration_none = REGISTRATION_NONE.search(haystack)
+    registration_required = REGISTRATION_REQUIRED.search(haystack)
+    if registration_none:
         conditions.registration = "none"
-        evidence["registration_match"] = REGISTRATION_NONE.search(haystack).group(0)[:60]
-    elif REGISTRATION_REQUIRED.search(haystack):
+        evidence["registration_match"] = registration_none.group(0)[:60]
+    elif registration_required:
         conditions.registration = "required"
-        evidence["registration_match"] = REGISTRATION_REQUIRED.search(haystack).group(0)[:60]
+        evidence["registration_match"] = registration_required.group(0)[:60]
 
-    if RECIPROCAL_NONE.search(haystack):
+    reciprocal_none = RECIPROCAL_NONE.search(haystack)
+    reciprocal_required = RECIPROCAL_REQUIRED.search(haystack)
+    if reciprocal_none:
         conditions.reciprocal = "none"
-        evidence["reciprocal_match"] = RECIPROCAL_NONE.search(haystack).group(0)[:60]
-    elif RECIPROCAL_REQUIRED.search(haystack):
+        evidence["reciprocal_match"] = reciprocal_none.group(0)[:60]
+    elif reciprocal_required:
         conditions.reciprocal = "required"
-        evidence["reciprocal_match"] = RECIPROCAL_REQUIRED.search(haystack).group(0)[:60]
+        evidence["reciprocal_match"] = reciprocal_required.group(0)[:60]
 
     evidence["submission_context"] = submission_context
     conditions.evidence = evidence

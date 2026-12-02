@@ -124,11 +124,14 @@ LINKMINING_TEST_URL=http://127.0.0.1:8788 LINKMINING_TOKEN=<token> \
 # 静态检查
 python -m pip install -e ".[dev]"
 ruff check src tests
+mypy                                  # 配置在 pyproject.toml 的 [tool.mypy]
 npm --prefix worker run typecheck      # tsc --noEmit
 npm --prefix worker run check          # wrangler 构建校验
 ```
 
-CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、Worker 类型检查与构建、以及启动本地 Wrangler 后的集成测试。
+`mypy` 只查 `src`，并且开着 `check_untyped_defs`。默认模式只检查**带注解的函数**，而这个项目的函数大多没写返回值注解——只开默认模式等于只查了 import，函数体里 `None + int` 这种错一个都看不见。
+
+CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 类型检查 + 离线测试、Worker 类型检查与构建、以及启动本地 Wrangler 后的集成测试。
 
 ## 文档
 

@@ -16,7 +16,7 @@ dependencies = [
 linkmining = "linkmining.cli:main"
 
 [project.optional-dependencies]
-dev = ["ruff>=0.6,<1"]
+dev = ["ruff>=0.6,<1", "mypy>=1.11,<2", "types-openpyxl>=3.1,<4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -31,3 +31,15 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+# 默认模式只查**带注解的函数**。这个项目几乎没写返回值注解，只开默认模式等于只查了
+# import 语句，函数体里那些 `None + int`、`dict[int, int]` 存字符串一个都看不见。
+# 打开 check_untyped_defs 之后才真正开始查函数体，2026-12-01 一次扫出 46 个。
+check_untyped_defs = true
+# 反过来：不要求每个函数都写注解。现在只修"能查出来是错的"，不追求 100% 覆盖率——
+# disallow_untyped_defs 会逼着给几百个函数补 `-> None`，那是另一种噪音。
+warn_unused_ignores = true
+no_implicit_optional = true

@@ -84,6 +84,31 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 
 ## 5. 验证记录
 
+### 2026-12-01 · Python 侧接 mypy
+
+| 项 | 命令 / 方式 | 结果 |
+| --- | --- | --- |
+| 离线用例 | `python -m unittest discover -s tests -q` | 411 项通过（11 项集成跳过） |
+| 静态检查 | `ruff check src eval tests` | 通过 |
+| 类型检查 | `mypy`（`check_untyped_defs`） | 12 个源文件 0 错误（接入前 46 个） |
+| Worker 类型检查 | `npm --prefix worker run typecheck` | 通过 |
+
+`mypy` 的默认模式**只检查带注解的函数**。这个项目的函数大多没写返回值注解，只开默认模式等于只检查了 import 语句，函数体里的 `None + int`、往 `dict[int, int]` 里塞字符串一个都看不见。所以 `[tool.mypy]` 开了 `check_untyped_defs`，一次扫出 46 个错误。
+
+修的是真问题，没有加 `type: ignore`：
+
+| 文件 | 错误 | 怎么修的 |
+| --- | --- | --- |
+| `downloads.py` | DoH 熔断状态里 int 和 str 混放，`+= 1` 查不出类型 | 改成 `TypedDict`（`_DohState`） |
+| `parsers.py` | `rows` 按第一条分支定成 Generator，后面赋 `chain(...)` 全错；`records`/`mapped` 缺注解 | `rows: Iterable[Sequence[object]]`，补两处注解 |
+| `conditions.py` | 11 处 "if 里搜一次、取 `.group()` 时再搜一次"，第二次的返回值类型上是 `Match \| None` | 每个模式只搜一次并留住 `Match`，顺带省掉一半正则调用 |
+| `entries.py` | `ENTRY_RULES` 是裸 dict，取不出 `.search`；`find_all(attrs=...)` 缺 `name=None`；bs4 属性值可能是列表 | `EntryRule` TypedDict、补参数、显式窄化 `href`/`name` |
+| `verify.py` | `anchor["href"]` 类型是 `str \| AttributeValueList` | 显式窄化 |
+| `plan.py` | tier 计数注解成 `dict[int, int]`，实际键是 `"free"` 这类字符串 | 改 `dict[str, int]` |
+| `cli.py` | `options`/`summary`/`counts`/`queue` 缺注解；`configuration()` 三个循环复用同一个 `value`；`cutoff` 是 `str \| None` 却塞进 int 字典 | 逐个标注、拆变量名、把要带出的字符串在出口另开 `report` |
+
+剩下**查不动的是"函数没有注解所以参数和返回值都是 Any"**——`disallow_untyped_defs` 会逼着给几百个函数补 `-> None`，收益主要是形式上的，暂不开。要再往前走，得先给核心模块（`entries`/`conditions`/`plan`）补返回值注解。
+
 ### 2026-11-29 · 入口发现全量 + 抓取修复
 
 | 项 | 命令 / 方式 | 结果 |
