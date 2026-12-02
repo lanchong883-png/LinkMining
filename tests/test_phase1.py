@@ -737,12 +737,13 @@ class EntryDiscoveryTest(unittest.TestCase):
         kind, _, _, _, _ = entries.discover(html, "https://buffer.com/")
         self.assertNotEqual(kind, "forum")
 
-    def test_classified_site_signup_counts_as_a_directory_entry(self):
-        """分类广告站的注册页是「挂条目」的入口，但记 directory 而不是 profile。
+    def test_classified_site_signup_is_not_an_entry_by_itself(self):
+        """分类广告站的 `/register` 光凭路径不算入口，锚文本要点名"挂条目"才行。
 
-        2026-12-01 抽样 81 条 profile，只有 4 条真的是"建资料"，25 条是这种注册页——
-        记成 profile 会让该类精度归零。同一批 URL 记到 directory 才对：到那儿要做的是
-        提交一个条目。见 docs/entry-evaluation.md。
+        2026-12-01 第一版把这类注册页记成 directory（而不是 profile），抽 40 条一量：
+        9 条是注册页，**没有一条是入口**——锚文本全是 `Register`、`Sign up`、
+        `No account? Sign up!`。放宽只是把 profile 的误命中搬到了 directory。
+        现在要求锚文本（`List your company`、`Add your business`）才认。
         """
         html = """
         <html><body>
@@ -753,9 +754,28 @@ class EntryDiscoveryTest(unittest.TestCase):
           <p>Post an ad for free and reach local buyers.</p>
         </body></html>
         """
-        kind, capability, entry, _, _ = entries.discover(html, "https://freeadstime.org/")
-        self.assertEqual(kind, "directory")
-        self.assertEqual(capability, "directory")
+        _, capability, entry, _, _ = entries.discover(html, "https://freeadstime.org/")
+        self.assertEqual(capability, "none")
+        self.assertIsNone(entry)
+
+    def test_classified_site_signup_with_a_listing_anchor_is_a_profile_entry(self):
+        """路径是 `/register` 但锚文本写着 `List your company`，这算入口——归 profile。
+
+        删掉分类广告站那个分支之后，这类锚文本靠 profile 自己的规则收（路径命中
+        `/register`、锚文本命中 `List your company`，得 3 分），比 directory 只靠
+        锚文本的 2 分高。同一批 URL 记一次就够，问「这站几个入口」不该算成两个。
+        """
+        html = """
+        <html><body>
+          <a href="/register">List your company</a>
+          <a href="/ads/electronics">Electronics</a>
+          <a href="/ads/furniture">Furniture</a>
+          <a href="/ads/jobs">Jobs</a>
+          <p>Post an ad for free and reach local buyers.</p>
+        </body></html>
+        """
+        _, capability, entry, _, _ = entries.discover(html, "https://freeadstime.org/")
+        self.assertEqual(capability, "profile")
         self.assertEqual(entry, "https://freeadstime.org/register")
 
     def test_saas_signup_is_not_a_profile_opportunity(self):
@@ -1044,10 +1064,11 @@ class EntryDiscoveryTest(unittest.TestCase):
           <a href="/signup">Sign up</a>
         </body></html>
         """
-        # 列表站上注册页仍是入口，但能力记 directory（不是 profile）。
+        # 列表站的正文写着 "List your agency" 也不行：正文不是锚文本，注册页本身
+        # 也没说自己是提交入口。2026-12-01 第二轮测量就是这么判的（9 条注册页 0 条入口）。
         _, capability, entry, _, _ = entries.discover(listing, "https://agency-directory.example.net/")
-        self.assertEqual(capability, "directory")
-        self.assertEqual(entry, "https://agency-directory.example.net/signup")
+        self.assertEqual(capability, "none")
+        self.assertIsNone(entry)
 
     def test_forum_suggestions_thread_is_not_a_directory_entry(self):
         html = """

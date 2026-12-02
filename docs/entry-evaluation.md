@@ -51,31 +51,50 @@ Recall = TP / (TP + FN)
   这不是错标。
 - **分类广告站的注册页算 `directory` 不算 `profile`**。到那儿要做的事是提交一个条目。
 
-## 3. 结果（2026-12-01）
+## 3. 结果（2026-12-01，规则修完之后的最终一版）
+
+这一版是**改完 4.1 与 4.5 两处规则、并把结论写回库之后**重新抽的样。三轮测量的关系：
+
+| 轮次 | 总体 | 用来回答 |
+| --- | --- | --- |
+| v1 | 1448 行（未去重） | 首次量 P/R，发现 profile 精度 0% |
+| v2 | 190 行 directory（去重后） | 发现 `directory` 掉到 57.6%，定位到"注册页当条目" |
+| **v3** | **165 行 directory（删掉注册页分支后）** | **下面这张表** |
+
+`product` / `article` / `profile` / `forum` 四行的样本沿用 v2（这几类的规则这一轮没动，
+总体分别只差 0–3 行），`directory` 一行是重抽重标的。
 
 | 能力 | 样本 | 已标 | 精度 | 95% 区间 | 未知率 | 漏检率 | 召回 | 95% 区间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `directory` | 40 | 40 | **84.2%** | [70%, 93%] | 5% | 0.7% | **87.8%** | [52%, 98%] |
-| `product` | 40 | 40 | **83.8%** | [69%, 92%] | 8% | 0.7% | **87.0%** | [50%, 98%] |
-| `article` | 40 | 40 | **78.8%** | [62%, 89%] | 18% | 0.0% | **100%** | [41%, 100%] |
-| `profile` | 40 | 40 | **0.0%** | [0%, 11%] | 22% | 0.0% | **0.0%** | [0%, 100%] |
-| `forum` | 30 | 30 | **100%** | [88%, 100%] | 10% | 0.7% | **32.2%** | [7%, 73%] |
+| `directory` | 40 | 40 | **67.6%** | [51%, 80%] | 8% | 0.7% | **63.8%** | [20%, 92%] |
+| `product` | 40 | 40 | **87.9%** | [73%, 95%] | 18% | 0.7% | **86.8%** | [50%, 98%] |
+| `article` | 40 | 40 | **77.1%** | [61%, 88%] | 12% | 0.0% | **100%** | [40%, 100%] |
+| `profile` | 10 | 10 | **62.5%** | [31%, 86%] | 20% | 0.0% | **100%** | [2%, 100%] |
+| `forum` | 30 | 30 | **100%** | [89%, 100%] | 0% | 0.7% | **32.1%** | [7%, 73%] |
 
 读这张表的几条注意事项：
 
-- **这张表测的是去重前的总体**。`directory` 那一行的召回分母还是当时的 583 行；2026-12-01
-  按 URL 去重后 `directory` 只剩 190 行，**这一行要重测才能引用**（见 4.2 节）。
+- **`directory` 的 67.6% 是这轮真正修完之后的数**。12 条错判可以分成五堆：
+  4 条是错页（`shadcnexamples.com/add-product-forms` 是组件示例、`peerspot.com/contact`
+  是联系页、`toolsfine.com/success` 是付款验证页、`payoncealternatives.com/submit`
+  是域名停放广告），3 条是建议表单（Figma 论坛功能建议、Mixmax 功能建议、data.gov.ie
+  数据集建议），2 条是注册/登录页，2 条是"目录页但不是提交页"（`aimaker.dev/directory`、
+  `toolsify.ai/es`），1 条是厂商后台。
+  **注册页这条线基本收干净了**（剩 2 条），剩下的是零散错页——再往下压得按页面内容判定，
+  不是继续改词表。
+- **`profile` 只有 10 条，全取了**，所以精度那一格的区间宽到 [31%, 86%]。
+  62.5% 的意思是：`Add your business`、`Add your company` 这类页面确实能挂资料，
+  但 `Create Profile` 落到通用注册页的那几条（`hackerx.org/vip/`、`peerlist.io/signup`）不是。
 - **`article` 的 100% 召回不是好消息**。漏检样本 146 个站里 0 个有投稿页，所以点估计是
-  100%；但样本只够把漏检率的上界压到 2.5% 左右，区间下界只有 41%。**「没抽到」不等于
+  100%；但样本只够把漏检率的上界压到 2.5% 左右，区间下界只有 40%。**「没抽到」不等于
   「没有」**，要收窄得扩样本。
 - **`forum` 召回只有 32%**。精度满分、召回三分之一，说明论坛这类**判得准但漏得多**：
   论坛站没被 `_is_forum` 认出来的，它的注册页也不会被当成入口。漏检样本里
   `webhelpforums.net` 就是这种。
-- **`profile` 精度 0%**，见下节。
-- 置信区间用 95% Wilson，不用正态近似——`profile` 的 0/31 和 `forum` 的 27/27 都贴近边界，
+- 置信区间用 95% Wilson，不用正态近似——`profile` 的 5/8 和 `forum` 的 30/30 都贴近边界，
   正态近似会给出超过 [0,1] 的区间。
 
-## 4. 四个发现，和据此做的修改
+## 4. 五个发现，和据此做的修改
 
 ### 4.1 `profile` 精度 0%：81 条里只有 4 条真的是「建资料」
 
@@ -107,7 +126,9 @@ Recall = TP / (TP + FN)
 防止临时抽风改结论），用 `--allow-downgrade` 点名重跑后 23 条降成 `not_found`、1 条
 `no_entry`、1 条改判 `directory`。还有 7 条挂在已归并资源上（`analyze-entries` 不碰这类），
 确认 `submissions` 为 0 条、无引用风险后直接删行。**最终 profile 10 条**（删前 81 条；
-其中 6 条是 4.2 节按 URL 去重时合并掉的，不是规则判错）。
+其中 6 条是 4.2 节按 URL 去重时合并掉的，不是规则判错）。4.5 删掉注册页分支之后，
+`businessfirms.co` 与 `requstory.com` 这两个锚文本写着 `List your company` 的站又被
+profile 自己的规则收回来，**现在是 12 条**。
 清单侧的直接后果：33 条"先去注册"的假动作消失，2 个站改指向更准的 URL
 （`getlatka.com` `/auth/signup` → `/add`，`thesaasdirectory.com` `/register-here/` →
 `/create-listing/`）。
@@ -135,10 +156,9 @@ Recall = TP / (TP + FN)
 去重后：**1017 行 / 959 个资源 / 963 个不同 URL**，能力分布 product 496 / article 287 /
 directory 190 / forum 32 / profile 10 / blog 1 / page 1。
 
-**这张表要重测**。上面第 3 节的 P/R 是在去重前的总体里抽的样，`directory` 的样本里混着
-product 那批的影子，召回公式的分母（判有该能力的站数）也还是 583。去重后 `directory`
-只剩 190 行，样本要重新分层重抽、重新标注才能报数。**在那之前，`directory` 那一行的
-召回不要引用。** 精度受影响小一些（标的是"这页是不是该类入口"，页面本身没变）。
+**已重测**。去重后 `directory` 只剩 190 行，重抽 40 条标出来的精度是 57.6%——比去重前的
+84.2% 低得多，但那不是"去重把好的删了"，而是**剩下的桶里混着一批注册页**，见 4.5 节。
+4.5 把那批注册页清掉之后 `directory` 是 165 行，第 3 节的表用的是这一版的数。
 
 ### 4.3 `article` 未知率 18%：`write-for-us` 页常常没有表单
 
@@ -159,31 +179,69 @@ product 那批的影子，召回公式的分母（判有该能力的站数）也
 召回低不代表错，只说明**论坛这条线的召回受制于站点性质判定**。要提高得先提高 `_is_forum`
 的召回，那是另一件事。
 
+### 4.5 把 profile 的误命中"搬"到 directory，等于没修
+
+4.1 里为了保住分类广告站的召回，留了一个分支：这类站上 `/signup`、`/register` 也算入口，
+只是记到 `directory` 而不是 `profile`。听上去是把标签归位，实际是**把误差换了个桶**。
+
+按 URL 去重之后重抽 40 条 `directory`（v2 那一轮），精度从 84.2% 掉到 **57.6%**。
+看样本就明白了：9 条是这种注册页，**没有一条是入口**——
+
+| 锚文本 | 站点 |
+| --- | --- |
+| `Register` | `devdome.com`、`thesaasdirectory.com` |
+| `Sign up` | `optimistfi.com`、`aifly.tools`、`beamtools.com` |
+| `No account? Sign up!` | `newsnow.co.uk` |
+| `Sign Up` | `showmysites.com` |
+
+剩下的是"目录页但不是提交页"（`aimaker.dev/directory` 是资源清单文章、
+`aixuanfeng.com/links/` 是友情链接交换）、论坛建议帖、厂商后台。
+
+**根因不是标签选错，是"注册页等于提交页"这个假设本身不成立。** 所以那个分支整个删掉了
+（连带 `LISTING_SIGNAL` 与 `_has_listing_signals` 一起，它们只为这个分支存在）。删掉之后：
+
+- 纯注册页不再产生入口，那 25 个站变成 `not_found`——**这是诚实的结论**，
+  我们确实没在那站上找到提交入口；
+- 锚文本真写着 `List your company` 的（`businessfirms.co`、`requstory.com`）仍会被收，
+  由 profile 自己的规则收（路径 `/user/register` 加锚文本命中得 3 分），
+  所以那个分支留着也只是重复一遍；
+- `directory` 从 190 行降到 165 行，重抽重标后精度 **67.6%**（v3）。
+
+对那 25 个站按新规则重跑了一遍（`--retry-found --allow-downgrade`）：14 个 `not_found`、
+3 个 `blocked`、7 个仍有入口（其中 2 个改判 `profile`、5 个是别的能力）。
+
 ## 5. 局限（别把上面的数字当定论）
 
 1. **标注不是独立第三方**。标的人（和写规则的人）是同一个，读的是同一批页面。这能测出
    「存的标签和页面实际是不是一回事」，测不出「另一个懂行的人会不会同意」。真正的盲标要
    第二个人，这里没有。
-2. **召回的分母混了 `no_entry`**。`N_none` = `not_found` 7454 + `no_entry` 2011 = 9465。
-   `no_entry` 是我们判定「结构上没有机会」的站（文档站、公司站），它们本来就不该有入口。
-   把它们算进分母会让漏检率偏低、召回偏高。要更严，得按 `no_entry` 单独算一遍。
+2. **召回的分母混了 `no_entry`**。`N_none` = `not_found` 7491 + `no_entry` 2012 = 9503
+   （2026-12-01 去重与规则修正后的数）。`no_entry` 是我们判定「结构上没有机会」的站
+   （文档站、公司站），它们本来就不该有入口。把它们算进分母会让漏检率偏低、召回偏高。
+   要更严，得按 `no_entry` 单独算一遍。
 3. **样本量只够给方向**。每类 30–40 条，区间半宽 10–20pp。`article` 召回 100% 这种点估计
    不能引用成结论。
 4. **同一天重抓有噪声**。评估期间同一批页面重抓，约 1.4% 的结论会变（JS 渲染、A/B 变体）。
    见 [可执行清单](submission-plan.md) 第 2 节。
 5. **`comment` 和 `community` 没有样本**。需求 R3-01 点名八类，库里 `comment` 0 条、
    `community` 0 条、`page` 1 条。这三类无法评估，不是评估漏了。
+6. **五个能力不是同一次抽样的**。`directory` 是删掉注册页分支之后重抽的（v3），
+   `product` / `article` / `profile` / `forum` 沿用 v2——这四类的规则这一轮没动，总体分别
+   只差 0–3 行，但没有跟着重抽。跨能力比较精度时记着这一点。
+7. **抓取失败算 `unclear`，不算 `no`**。这一轮外网抖动明显：`directory` 40 条里最初有
+   20 条拿不到页面，分批重试 4 轮后剩 4 条（未知率 8%）。失败率高的时候未知率会跟着涨，
+   数字看起来"更保守"，实际是噪声。
 
 ## 6. 复现
 
 ```bash
 # 1. 抽两份样本（固定种子，同样的库得到同一份）
-python eval/entries_sample.py --mode found  --output eval/entries-found-2026-12-01.csv
+python eval/entries_sample.py --mode found  --output eval/entries-found-2026-12-01-v3.csv
 python eval/entries_sample.py --mode missed --size 150 --output eval/entries-missed-2026-12-01.csv
 
 # 2. 抓证据（会访问外站，robots.txt 与节流都走 linkmining 的抓取层）
-python eval/entries_label.py --mode found  --input eval/entries-found-2026-12-01.csv \
-    --output eval/entries-found-2026-12-01.evidence.csv
+python eval/entries_label.py --mode found  --input eval/entries-found-2026-12-01-v3.csv \
+    --output eval/entries-found-2026-12-01-v3.evidence.csv
 python eval/entries_label.py --mode missed --input eval/entries-missed-2026-12-01.csv \
     --output eval/entries-missed-2026-12-01.evidence.csv
 
@@ -191,9 +249,13 @@ python eval/entries_label.py --mode missed --input eval/entries-missed-2026-12-0
 
 # 4. 出报告
 python eval/entries_report.py \
-    --found  eval/entries-found-2026-12-01.labelled.csv \
+    --found  eval/entries-found-2026-12-01-v3.labelled.csv \
     --missed eval/entries-missed-2026-12-01.labelled.csv
 ```
+
+第 3 节的表用的是 `-v3` 那份 found 样本：`directory` 是重抽重标的，其余四类是从 `-v2`
+并过来的（口径相同，规则没动）。v1、v2 的 CSV 留在 `eval/` 里是为了留下"改了什么、
+数字怎么动"的痕迹，不要删。
 
 `entries_label.py` 会顺手给一个 `suggested` 建议标签，**那只是起点**。第一版建议把
 `write-for-us` 页因为页脚有登录框判成 `no`、把注册页因为正文提到 forum 判成 `yes`，

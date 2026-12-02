@@ -77,7 +77,7 @@ python delivery/restore.py --persist tmp/restore-test
 | 表 | 恢复后 | 期望 |
 | --- | --- | --- |
 | `resources` | 15168 | 15168 |
-| `resource_entries` | 1017 | 1017 |
+| `resource_entries` | 992 | 992 |
 | `records` | 53480 | 53480 |
 | `assets` | 751 | 751 |
 | `sources` | 271 | 271 |

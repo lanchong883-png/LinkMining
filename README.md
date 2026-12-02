@@ -69,7 +69,7 @@ linkmining check-conditions --limit 100                  # 入口要不要钱/�
 linkmining check-conditions --due-days 90                # 复检：只重判 90 天前判过的入口
 linkmining verify-link --source SRC --target DST         # 已发布链接还在不在、是否 dofollow
 linkmining plan --output submission-plan.xlsx            # 分层清单，已提交的自动排除
-linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（1017 条 → 729 个站）
+linkmining plan --output plan.xlsx --one-per-site        # 同一个站只留一条（992 条 → 716 个站）
 linkmining submit-record --entry-id ID --status submitted   # 记一笔提交
 linkmining submissions --status no_reply                 # 看哪些该催
 linkmining entries --changed                             # 入口页改版过的（内容指纹变了）
@@ -153,7 +153,7 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 
 ## 当前状态
 
-**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22）。**Phase 2 过了验收门槛**（站点存活五类，118 条评估集准确率 0.907，最近一次有效测量 0.873）。**Phase 3 过了验收门槛**（按类型 P/R 已测：directory 84.2% / product 83.8% / article 78.8% / forum 100%，profile 量出 0% 并已修规则；**`directory` 的召回是在按 URL 去重前测的，去重后这一格要重测**，见 [入口能力评估](docs/entry-evaluation.md)）。**Phase 4/5/6 核心已落地但没过门槛**：分别缺条件覆盖率、索引信号、自动重评分。
+**Phase 1 本地闭环完成**（A1–A9 通过；A9 自 2026-12-01 起只做本地验收，22/22）。**Phase 2 过了验收门槛**（站点存活五类，118 条评估集准确率 0.907，最近一次有效测量 0.873）。**Phase 3 过了验收门槛**（按类型 P/R 已测：directory 67.6% / product 87.9% / article 77.1% / profile 62.5% / forum 100%，召回 63.8% / 86.8% / 100% / 100% / 32.1%；三轮测量与两次规则修正的经过见 [入口能力评估](docs/entry-evaluation.md)）。**Phase 4/5/6 核心已落地但没过门槛**：分别缺条件覆盖率、索引信号、自动重评分。
 
 本地 D1/R2 与两条真实链路（Google 导入、GitHub 网页采集）已验证。当前库：
 
@@ -161,18 +161,18 @@ CI 在 `.github/workflows/ci.yml`：三个 job 分别跑 lint + 离线测试、W
 | --- | --- |
 | 资源 | **15168**（可见 12813，已归并 2355） |
 | 独立域名 | **12813**（待归并的重复组 0） |
-| 提交入口 | **1017** 条，覆盖 959 个资源 / 905 个域名（963 个不同 URL，58 个站有多入口） |
+| 提交入口 | **992** 条，覆盖 942 个资源 / 889 个域名（938 个不同 URL，50 个站有多入口） |
 | 站点检测记录 | **16405** 次 |
 | 采集来源 | 271 个查询（Google 141 + GitHub 130） |
 | 原始资料 | 751 份，53480 条记录 |
 
 站点结论（每站最新）：`alive` 12870 / `blocked` 1193 / `transient` 652 / `dead` 433 / `parked` 20。
-入口结论：`not_found` 8736 / `no_entry` 2704 / `blocked` 1626 / **`found` 892** / `dead` 832 / `disallowed` 378，**`pending` 已清零**。
+入口结论：`not_found` 8750 / `no_entry` 2704 / `blocked` 1629 / **`found` 875** / `dead` 832 / `disallowed` 378，**`pending` 已清零**。
 
-可执行清单按站点收敛后 **729 个站**：免费可直接填 96 / 已确认表单未标价 314 / 要先注册 221 / 表单性质不明 7 / 要花钱或互链 87 / 站点不可达 4。分层规则见 [docs/submission-plan.md](docs/submission-plan.md)。
+可执行清单按站点收敛后 **716 个站**：免费可直接填 96 / 已确认表单未标价 314 / 要先注册 205 / 表单性质不明 7 / 要花钱或互链 90 / 站点不可达 4。分层规则见 [docs/submission-plan.md](docs/submission-plan.md)。
 
-**未做**：入口 P/R 按去重后的总体重测（`directory` 一格）、条件覆盖率（费用 72% 是 `unknown`）、索引信号、自动重评分、价值分、管理界面、增量发现。**已决定不做**：远端 Cloudflare 部署——本地验收已覆盖同一份代码与同一套迁移，见 [docs/acceptance.md](docs/acceptance.md)。
+**未做**：条件覆盖率（费用 72% 是 `unknown`）、索引信号、自动重评分、价值分、管理界面、增量发现。**已决定不做**：远端 Cloudflare 部署——本地验收已覆盖同一份代码与同一套迁移，见 [docs/acceptance.md](docs/acceptance.md)。
 
-**最大的空档不在工具，在动作**：`submissions` 0 条、`link_checks` 0 条——清单里有 729 个可执行站，一个都还没投。管线是通的，剩下的是有人真的去填表。
+**最大的空档不在工具，在动作**：`submissions` 0 条、`link_checks` 0 条——清单里有 716 个可执行站，一个都还没投。管线是通的，剩下的是有人真的去填表。
 
 Google 侧只到 17/30——不是代码问题，是搜索引擎自动采集在当前出口 IP 下被全线拦截（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 结果降级、Brave 429 后转人机验证）。要补齐剩下 13 组需要 SerpAPI key 或住宅 IP。GitHub 侧已跑满 20 组。

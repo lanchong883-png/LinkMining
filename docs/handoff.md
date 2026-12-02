@@ -4,7 +4,7 @@
 | --- | --- |
 | 更新日期 | 2026-11-30 |
 | 基线提交 | `cf4b4e2`（Measure verdict accuracy on 118 labelled sites） |
-| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链 + 按类型 P/R）；Phase 2 存活检测全量跑完（15168 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（1017 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（分层清单 + 五态流转）。查询覆盖 38 组，资源 15168（可见 12813），入口分析全量跑完无 pending |
+| 当前阶段 | Phase 1 本地闭环完成（A1–A9 通过；A9 自 2026-12-01 起只做本地验收）；Phase 3 完成（多入口 + 证据链 + 按类型 P/R）；Phase 2 存活检测全量跑完（15168 条）并接入连续失败升级、结论按"服务器有没有应答"划界、118 条评估集（0.907，第三次测量撞上环境事故不可比）；Phase 4 条件识别已落地（992 条入口）并接入到期复检（`--due-days`）；Phase 5 链接验证已落地（存在性 / rel / 落点）并支持按提交记录复检；Phase 6 可执行清单 + 提交执行记录已落地（分层清单 + 五态流转）。查询覆盖 38 组，资源 15168（可见 12813），入口分析全量跑完无 pending |
 | 配套文档 | [需求](requirements.md) · [设计](system-design.md) · [实施计划](implementation-plan.md) · [复盘](retrospective.md) · [站点健康](site-health.md) · [入口条件](entry-conditions.md) · [链接验证](link-verification.md) · [可执行清单](submission-plan.md) · [提交记录](submission-tracking.md) · [质量评估](evaluation.md) · [验收](acceptance.md) |
 
 ## 1. 一页速览
@@ -19,11 +19,11 @@
 
 **当前最大风险**：入口分析已全量跑完，**15168 条资源全部有结论，pending 清零**，但**命中率在长尾衰减**。最后这 5711 条先抽 300 条验算，found 8 条（2.7%）；全量实跑 found 140 条（2.45%），低于前 8104 条的 4.0%。也就是说继续扩查询的边际收益已经很薄——**下一步应该往 Phase 2 走，而不是继续堆资源**。
 
-**当前最大的空档不在工具，在动作**：清单里有 729 个可执行入口（免费可直接填 96 / 已确认表单未标价 314 / 要先注册 221 / 表单性质不明 7 / 要花钱 87 / 不可达 4，按站点收敛后），`submissions` 表 **0 条记录**，`link_checks` 也 **0 条**——一个站都还没投。管线是通的，验证过的部分也够用；剩下的是有人真的去填表。
+**当前最大的空档不在工具，在动作**：清单里有 716 个可执行入口（免费可直接填 96 / 已确认表单未标价 314 / 要先注册 205 / 表单性质不明 7 / 要花钱 90 / 不可达 4，按站点收敛后），`submissions` 表 **0 条记录**，`link_checks` 也 **0 条**——一个站都还没投。管线是通的，验证过的部分也够用；剩下的是有人真的去填表。
 
 **2026-12-01 导入了一批外部清单**：Google Sheets 1612 行 → 去重 1566 个域名 → 与库内重叠 312、表单工具 5、占位 1 → 新增 1253、复活 20。全量核实后 alive 1031 / blocked 115 / transient 82 / dead 36 / parked 9；对 1029 个活站跑入口分析，**358 个找到提交入口**（34.8%，远高于长尾的 2.45%——这批是人筛过的外链站），产出 767 条新入口，条件判定后 free 190 / paid 47 / unknown 510。清单从 628 条涨到 1395 条。踩到的坑：入口分析写回时把 `submission_url` 无条件置空，洗掉 818 条人工填的地址（已改 `COALESCE` 并从源表恢复 276 条）。**候选地址验证**：另有 335 个资源有清单地址但没入口行，用 `analyze-entries --from-submission` 逐个验证——只有 **90 条（27%）确认是入口页**，60 条页面根本不是投稿页、16 条指到登录页、23 条地址已失效、109 条抓不到、36 条 robots 拒绝。这 90 条按 `method=candidate` 入库，清单因此涨到 1485 条。
 
-七态分布（合计 15168）：`not_found` 8736 / `no_entry` 2704 / `blocked` 1626 / `dead` 832 / `found` 892 / `disallowed` 378，`pending` 0。入口表 **1017 行**覆盖 959 个资源、905 个不同域名，963 个不同 URL（58 个站有多个入口，如 `aiagentslisting.com` 同时有 `/write-for-us` 和 `/submit`），平均 1.06 条。**2026-12-01 起同一 URL 只记一条**：以前 `/submit` 会同时算 product 和 directory，1448 行里 431 行是这种重复，去重后 `directory` 从 583 降到 190（见 [入口能力评估](entry-evaluation.md) 4.2 节）。
+七态分布（合计 15168）：`not_found` 8750 / `no_entry` 2704 / `blocked` 1629 / `dead` 832 / `found` 875 / `disallowed` 378，`pending` 0。入口表 **992 行**覆盖 942 个资源、889 个不同域名，938 个不同 URL（50 个站有多个入口，如 `aiagentslisting.com` 同时有 `/write-for-us` 和 `/submit`），平均 1.05 条。**2026-12-01 起同一 URL 只记一条**：以前 `/submit` 会同时算 product 和 directory，1448 行里 431 行是这种重复。同一天还删掉了「分类广告站注册页算条目」那个分支——它只是把 profile 的误命中搬到 directory。两件事之后 `directory` 从 583 降到 166（见 [入口能力评估](entry-evaluation.md) 4.2、4.5 节）。
 
 **Google 侧只到 17/30——搜索引擎自动采集在当前出口 IP 下被全线拦截**（Google `/sorry`、DDG 与 Mojeek 挑战页、Bing 降级、Brave 429 转人机验证），补剩下 13 组需要 SerpAPI key 或住宅 IP，不是代码问题。A9 已改成只做本地验收并通过（22/22，见 [验收](acceptance.md)），远端部署不再作为待办。`not_found` 8153 条已用三种手段验证过，这批站大多真没有投稿入口，不要再挖。核验方法与证据强度分级见 [retrospective.md](retrospective.md)，入口分析细节见 [entry-discovery.md](entry-discovery.md)。
 
@@ -273,7 +273,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
     被归并的行照旧在库里，默认查询隐藏它们，`include_merged=true` 看全量，`--undo` 清空即撤销。
     实测 15168 → **12813 条可见**（正好等于域名数），重跑 `changing: 0` 幂等。
     **入口行没跟着搬**：`submissions.entry_id` 引用 `<resource_id>:<capability>`，改挂会让已记录的
-    提交指向不存在的入口，所以入口层的去重由 `plan --one-per-site` 负责（817 → 729 个站）。
+    提交指向不存在的入口，所以入口层的去重由 `plan --one-per-site` 负责（797 → 716 个站）。
     两层的分工见 [submission-plan.md](submission-plan.md) 5.1。
 13. **`not_found` 8153 条不要再挖**：页脚下探 120 条 0 命中、sitemap 120 条 1 命中、
    常见路径探测 10 个全 404。这批站大多真没有投稿入口（`inc42.com` 的「Contribute」指向 `/contact/`）。
