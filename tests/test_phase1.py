@@ -3588,6 +3588,64 @@ class PlanTierTest(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertEqual(len(plan.one_per_site(items)), 1)
 
+    def outcomes(self, *rows):
+        return plan.site_outcomes([{"hostname": host, "status": status} for host, status in rows])
+
+    def test_approved_site_moves_ahead_within_the_same_tier(self):
+        """同一个站收过，这个站的其它入口先做——不是"分高"，是这件事已被证明可行。
+
+        两个站都是 free 层、条件一模一样，只有提交记录不同。没有记录时按 hostname
+        排（a 在前），有记录时收过的那站在前。
+        """
+        rows = [self.entry(hostname="a.example", entry_url="https://a.example/submit"),
+                self.entry(hostname="z.example", entry_url="https://z.example/submit")]
+        self.assertEqual([item[0].hostname for item in plan.build(rows)], ["a.example", "z.example"])
+        ordered = plan.build(rows, outcomes=self.outcomes(("z.example", "approved")))
+        self.assertEqual([item[0].hostname for item in ordered], ["z.example", "a.example"])
+
+    def test_refused_site_sinks_but_stays_in_the_list(self):
+        """拒过只降序，不剔除：拒的可能是那个入口（比如分类不对），不是整个站。"""
+        rows = [self.entry(hostname="a.example", entry_url="https://a.example/submit"),
+                self.entry(hostname="z.example", entry_url="https://z.example/submit")]
+        ordered = plan.build(rows, outcomes=self.outcomes(("a.example", "rejected")))
+        self.assertEqual([item[0].hostname for item in ordered], ["z.example", "a.example"])
+        self.assertEqual(len(ordered), 2)
+
+    def test_removed_counts_as_refused(self):
+        """收录后又被删，比"从没投过"更值得往后放——同一个站已经明确不要了。"""
+        rows = [self.entry(hostname="a.example"), self.entry(hostname="z.example")]
+        ordered = plan.build(rows, outcomes=self.outcomes(("a.example", "removed")))
+        self.assertEqual(ordered[-1][0].hostname, "a.example")
+
+    def test_no_reply_does_not_move_anything(self):
+        """投了没回既不能证明收，也不能证明不收——排序不该动。"""
+        rows = [self.entry(hostname="a.example"), self.entry(hostname="z.example")]
+        for status in ("submitted", "no_reply"):
+            with self.subTest(status=status):
+                ordered = plan.build(rows, outcomes=self.outcomes(("z.example", status)))
+                self.assertEqual([item[0].hostname for item in ordered], ["a.example", "z.example"])
+
+    def test_approved_wins_over_removed_on_the_same_site(self):
+        """同一个站既有收录又有删除：说明它收，只是某一条被删了。按收录算。"""
+        rows = [self.entry(hostname="a.example"), self.entry(hostname="z.example")]
+        ordered = plan.build(rows, outcomes=self.outcomes(("z.example", "approved"),
+                                                          ("z.example", "removed")))
+        self.assertEqual(ordered[0][0].hostname, "z.example")
+
+    def test_outcomes_never_change_the_tier(self):
+        """回灌只动同层内的顺序。收过的站如果没有投稿表单，仍然不进清单。"""
+        rows = [self.entry(hostname="a.example", evidence={"has_form": False, "form_kind": "none"})]
+        ordered = plan.build(rows, outcomes=self.outcomes(("a.example", "approved")))
+        self.assertEqual(ordered[0][1], "noform")
+
+    def test_outcome_note_writes_counts_not_judgements(self):
+        """「站点记录」列只写状态和条数，不写"值不值得"。"""
+        entry = self.entry(hostname="a.example")
+        outcomes = self.outcomes(("a.example", "approved"), ("a.example", "approved"),
+                                 ("a.example", "no_reply"))
+        self.assertEqual(plan.outcome_note(entry, outcomes), "已收录 2 条，未回复 1 条")
+        self.assertEqual(plan.outcome_note(entry, {}), "")
+
 
 class SubmissionCsvTest(unittest.TestCase):
     """submit-record --input 的输入格式：认表头，也认固定列序。"""
@@ -3917,6 +3975,84 @@ class PlanExportTest(unittest.TestCase):
         self.assertEqual(rows[0][-1], "入口 ID")
         self.assertEqual([row[1] for row in rows[1:]], ["todo.example"])
         self.assertEqual(rows[1][-1], "r2:directory")
+
+    def test_outcomes_reorder_within_a_tier_and_are_reported(self):
+        """同一个站收过，它的**其它**入口往前排；层不变，理由写进「站点记录」列。
+
+        已提交的那条本身不进清单（清单是待办），所以回灌只对同站的其它入口起作用——
+        这也是它唯一能起作用的地方。
+        """
+        worker = FakeWorker(
+            [self.row("a1:directory", "a.example", "https://a.example/submit"),
+             self.row("z1:directory", "z.example", "https://z.example/submit"),
+             self.row("z2:product", "z.example", "https://z.example/submit-tool")],
+            submissions=[{"entry_id": "z1:directory", "hostname": "z.example", "status": "approved"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "plan.xlsx"
+            summary = cli.export_plan(worker, output)
+            book = load_workbook(output)
+            rows = list(book["可执行清单"].iter_rows(values_only=True))
+            totals = dict(book["汇总"].iter_rows(min_row=2, values_only=True))
+        self.assertEqual([row[1] for row in rows[1:]], ["z.example", "a.example"])
+        self.assertEqual(rows[1][-2], "已收录 1 条")
+        self.assertEqual(summary["sites_with_records"], 1)
+        self.assertEqual(summary["proven_sites"], 1)
+        self.assertEqual(totals["有提交记录的站"], 1)
+
+    def test_a_removed_link_demotes_the_site_even_though_the_record_says_approved(self):
+        """收录后又被删：提交记录还停在 approved，只有链接复检看得见。
+
+        这条不能只靠提交状态判断——`approved` 是当时的结论，链接没了是后来发生的事。
+        """
+        worker = FakeWorker(
+            [self.row("a1:directory", "a.example", "https://a.example/submit"),
+             self.row("z1:directory", "z.example", "https://z.example/submit"),
+             self.row("z2:product", "z.example", "https://z.example/submit-tool")],
+            submissions=[{"entry_id": "z1:directory", "hostname": "z.example", "status": "approved",
+                          "published_url": "https://z.example/blog/links"}],
+            latest=[{"source_url": "https://z.example/blog/links",
+                     "target_url": "https://oursite.example/", "verdict": "missing"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "plan.xlsx"
+            cli.export_plan(worker, output)
+            book = load_workbook(output)
+            rows = list(book["可执行清单"].iter_rows(values_only=True))
+            totals = dict(book["汇总"].iter_rows(min_row=2, values_only=True))
+        # 原来按 hostname 是 a 在前；链接没了之后 z 沉到后面，而不是"收录过"往前。
+        self.assertEqual([row[1] for row in rows[1:]], ["a.example", "z.example"])
+        self.assertEqual(rows[2][-2], "已收录 1 条，链接已失效 1 条")
+        self.assertEqual(totals["其中拒过或删过（同站入口排后）"], 1)
+        self.assertEqual(totals["其中收录过（同站入口排前）"], 0)
+
+    def test_a_live_link_keeps_the_site_ahead(self):
+        """链接还在（dofollow/nofollow 都算在）：这个站确实收录，排前。"""
+        worker = FakeWorker(
+            [self.row("a1:directory", "a.example", "https://a.example/submit"),
+             self.row("z1:directory", "z.example", "https://z.example/submit"),
+             self.row("z2:product", "z.example", "https://z.example/submit-tool")],
+            submissions=[{"entry_id": "z1:directory", "hostname": "z.example", "status": "approved",
+                          "published_url": "https://z.example/blog/links"}],
+            latest=[{"source_url": "https://z.example/blog/links",
+                     "target_url": "https://oursite.example/", "verdict": "dofollow"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "plan.xlsx"
+            cli.export_plan(worker, output)
+            rows = list(load_workbook(output)["可执行清单"].iter_rows(values_only=True))
+        self.assertEqual([row[1] for row in rows[1:]], ["z.example", "a.example"])
+        self.assertEqual(rows[1][-2], "已收录 1 条")
+
+    def test_no_records_is_reported_as_zero_not_as_success(self):
+        """一条提交记录都没有时，汇总里要如实写 0——不是"没有站收过"这种结论。"""
+        worker = FakeWorker([self.row("a1:directory", "a.example", "https://a.example/submit")])
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "plan.xlsx"
+            summary = cli.export_plan(worker, output)
+        self.assertEqual(summary["sites_with_records"], 0)
+        self.assertEqual(summary["proven_sites"], 0)
+        self.assertEqual(summary["refused_sites"], 0)
 
 
 class SubmissionDueTest(unittest.TestCase):

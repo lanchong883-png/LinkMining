@@ -68,7 +68,7 @@
 - [x] **Phase 3** 入口识别已落地并完成验收：8 类站点性质、9 种能力、七态结论、入口页验证、`analyze-entries` 批量命令、迁移 0003/0004/0005（见 [entry-discovery.md](entry-discovery.md)）。**多入口已可独立存储**：`resource_entries` 按 (资源, URL, 能力) 存行，`discover_entries` 保留全部候选，628 行入口 627 行带锚文本证据，`submission_url` 降级为主入口投影。**证据列**：`http_status` 与 `final_url` 已接通写入路径并回填（574/628；其中 205 条最终地址字符串不同，但只有 25 条真的换了 host 或路径）；`page_hash` 已落地（迁移 0012：规范化正文 + 表单字段名的 SHA-256，改版时记 `page_changed_at` 与 `previous_page_hash`，`entries --changed` 可查）。**按类型 P/R 已测（2026-12-01，R3-01）**：`eval/entries_sample.py` 分层抽两份样本（found 190 条按能力分层 + missed 150 个判定没入口的站），`entries_label.py` 抓证据、`entries_report.py` 算指标。**精度** directory 84.2% / product 83.8% / article 78.8% / profile **0%** / forum 100%；**召回** directory 87.8% / product 87.0% / article 100%（区间 [41%, 100%]，样本不足以收窄）/ profile 0% / forum **32.2%**。据此修掉 profile 的三个误命中口子（锚文本不带动词、社区页当资料页、目录站只凭 `/signup` 路径），**新规则已于 2026-12-01 重跑写回（81 → 10 条）**。同一轮还修掉两个更基础的问题：一是 `directory` 和 `product` 词表重叠，同一 URL 被按两个能力各存一行（1448 行里 431 行重复），按 URL 去重后主入口 0 个改变；二是「分类广告站的注册页算条目」那个分支本身是错的——它只是把 profile 的误命中搬到了 directory，重抽 40 条量出 0/9 是入口，分支整个删掉，25 个站改判 `not_found`。**最终一版（v3）按修完的规则重抽重标**：精度 directory 67.6% [51,80] / product 87.9% / article 77.1% / profile 62.5% / forum 100%；召回 63.8% / 86.8% / 100% / 100% / 32.1%。入口 **992 行 / 942 个资源 / 938 个不同 URL**。三轮测量的关系、错判分类与局限见 [入口能力评估](entry-evaluation.md)。
 - [~] **Phase 4** 条件识别已落地（R4-01）：`conditions.read_conditions` 判费用（free/paid/unknown）、注册、互链、表单字段，迁移 0007、`check-conditions` 命令。**628 条入口全判定**：free 85、paid 49、unknown 490、抓取失败 4，可直接执行 80 条（见 [entry-conditions.md](entry-conditions.md)）。**条件变化复检已接（2026-11-30）**：`check-conditions --due-days N` 挑"上次判定早于 N 天前"的入口，Worker 侧 `conditioned_before` 按日期筛（不按天数，避免时区差一天），与 `--retry-cost` 互斥。**未完成**：邮箱验证识别。多语言方向已用数据否掉——非英文站只占 unknown 的 2%，加词后实测 0 精度。
 - [~] **Phase 5** 链接验证核心已落地（R5-01）：`verify.verify_link` 判存在性（按 host+path 匹配，忽略跟踪参数）、`rel` 标记（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留而不是只取第一条。迁移 0008 的 `link_checks` 每次验证存一行保留历史，`verify-link` 支持单条与 CSV 批量。**`verdict`（链接在不在、算不算数）与 `destination`（落点能不能打开）分开记**——合成一个字段会把「目标站 403」误报成「链接没了」。抓取层补 `status` 与 `redirects`；Phase 3 遗留的 `http_status` / `final_url` 另起一轮接通写入并回填（见 [link-verification.md](link-verification.md)）。**未完成**：索引信号观测（Google 在当前出口全线拦截，需付费通道）、JS 渲染页的链接、复检调度。
-- [~] **Phase 6** 最终筛选已落地：`plan.py` 把 992 条入口分层（进清单 797 条：免费可直接填 97 / 已确认投稿表单未标价 349 / 要先注册 233 / 要先养号 0 / 表单性质不明 8 / 要花钱或互链 106 / 站点不可达 4；另 195 条「没有投稿表单也没有登录入口」不进清单；按站点收敛后 716 条），`plan` 命令导出 xlsx。**用规则分层而不是打分**——分数需要权重，权重需要标注样本，现在没有（见 [submission-plan.md](submission-plan.md)）。**执行记录已落地**：迁移 0009 的 `submissions` 表（五态流转）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口，`verify-link --from-submissions` 按记录复检（见 [submission-tracking.md](submission-tracking.md)）。**未完成**：自动重评分、价值分与置信度、管理界面、外部数据源导入。
+- [~] **Phase 6** 最终筛选已落地：`plan.py` 把 992 条入口分层（进清单 797 条：免费可直接填 97 / 已确认投稿表单未标价 349 / 要先注册 233 / 要先养号 0 / 表单性质不明 8 / 要花钱或互链 106 / 站点不可达 4；另 195 条「没有投稿表单也没有登录入口」不进清单；按站点收敛后 716 条），`plan` 命令导出 xlsx。**用规则分层而不是打分**——分数需要权重，权重需要标注样本，现在没有（见 [submission-plan.md](submission-plan.md)）。**执行记录已落地**：迁移 0009 的 `submissions` 表（五态流转）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口，`verify-link --from-submissions` 按记录复检（见 [submission-tracking.md](submission-tracking.md)）。**未完成**：价值分与置信度、管理界面、外部数据源导入。
 
 Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布需保留历史结果和原始数据，数据库迁移前完成备份与恢复验证。
 
@@ -83,6 +83,29 @@ Phase 4 和 Phase 5 在各自前置证据可用时可并行。每次阶段发布
 | 阈值、运行规模及复检频率 | 使用首批运行报告与分阶段质量基线设定 | 影响后续资源和排期估算 |
 
 ## 5. 验证记录
+
+### 2026-12-01 · 提交结果回灌排序
+
+| 项 | 命令 / 方式 | 结果 |
+| --- | --- | --- |
+| 离线用例 | `python -m unittest discover -s tests -q` | 423 项通过（12 项集成跳过） |
+| 真实数据导出 | `linkmining plan --output tmp/plan-outcome.xlsx --one-per-site` | 716 条，各层 96/314/205/0/7/90/4，与加功能前**完全一致** |
+| 生效条数 | 汇总表「有提交记录的站」 | **0**（`submissions` 与 `link_checks` 都是 0 条） |
+| 静态检查 | `ruff check src eval tests` / `mypy` | 通过 |
+
+规则只有三条，全部来自库里的事实，没有权重：
+
+| 站点的记录 | 同层内的位置 | 依据 |
+| --- | --- | --- |
+| `approved` 且收录链接复检仍在 | 最前 | 这个站确实收，且我们已经摸清流程 |
+| `rejected` / `removed`，或 `approved` 但复检判 `missing` | 最后 | 站方明确拒绝，或者收过又删了 |
+| `submitted` / `no_reply` / 无记录 | 不变 | 投了没回既不能证明收，也不能证明不收 |
+
+**层不变**：层说的是"下一步做什么"，记录说的是"这个站以前怎么回应"。混成一个分数就又变成拍脑袋排序——那正是 `plan.py` 当初拒绝打分的理由。
+
+`approved` + `missing` 这一档是写的时候才想清楚的：提交记录还停在 `approved`，站方已经把链接删了，只有链接复检看得见。最初排序按 refused 处理、汇总却按 `approved` 数进 proven，同一个站两边结论相反；改成排序和汇总共用一个 `plan.outcome_kind()` 之后才对上。
+
+**价值分没做**：需要标注样本，现在一条提交记录都没有。
 
 ### 2026-12-01 · 增量发现：重跑时报告新增数
 

@@ -1531,8 +1531,22 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
     不会有一行既不在待办里也不在排除里。
     """
     entries = [plan.from_row(item) for item in entry_rows(worker, {})]
-    done = {item["entry_id"] for item in list_submissions(worker, {}).get("items", [])}
-    items = plan.build(entries, done)
+    records = list_submissions(worker, {}).get("items", [])
+    done = {item["entry_id"] for item in records}
+    # 提交结果回灌：同层内，收过的站往前、拒过的站往后。层不变——层说的是
+    # "下一步做什么"，记录说的是"这个站以前怎么回应"，两件事不能混成一个分。
+    #
+    # 光看提交状态不够：`approved` 之后站方可能悄悄把链接删了，记录还停在 approved。
+    # 链接复检才看得见这件事，所以把复检结论按收录页地址挂回记录上。
+    verdicts = {item.get("source_url"): item.get("verdict")
+                for item in worker.request("GET", "/link-checks/latest").get("items", [])
+                if item.get("source_url")}
+    for record in records:
+        published = record.get("published_url")
+        if published and published in verdicts:
+            record["link_verdict"] = verdicts[published]
+    outcomes = plan.site_outcomes(records)
+    items = plan.build(entries, done, outcomes)
     # 记录里可能有已失效的入口（站点改版后入口被重建），它们不会出现在 entries 里，
     # 所以按实际排除的行数报，而不是记录总数。
     excluded = sum(1 for entry in entries if entry.entry_id in done)
@@ -1555,7 +1569,7 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
     sheet.title = "可执行清单"
     sheet.append(["下一步", "站点", "站点性质", "能力", "入口 URL", "费用", "价格", "注册",
                   "互链", "表单性质", "登录入口", "内嵌表单", "表单字段", "要网址",
-                  "主入口", "理由", "入口 ID"])
+                  "主入口", "理由", "站点记录", "入口 ID"])
 
     for entry, tier, reason in shown:
         sheet.append([
@@ -1575,10 +1589,11 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
             "是" if entry.asks_for_url else "",
             "是" if entry.is_primary else "",
             reason,
+            plan.outcome_note(entry, outcomes),
             # 入口 ID 放在最后一列：填完表要拿它跑 submit-record，否则得回库里查。
             entry.entry_id,
         ])
-    _widths(sheet, [16, 30, 10, 12, 58, 10, 10, 10, 10, 12, 10, 24, 24, 8, 8, 40, 50])
+    _widths(sheet, [16, 30, 10, 12, 58, 10, 10, 10, 10, 12, 10, 24, 24, 8, 8, 40, 22, 50])
     _paint(sheet)
 
     rejected = book.create_sheet("已排除")
@@ -1611,6 +1626,13 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
     for tier, count in dropped.items():
         summary.append([f"已排除：{plan.tier_name(tier)}", count])
     summary.append(["已排除合计", sum(dropped.values())])
+    # 回灌的覆盖情况：0 说明这条机制还没开始工作，不是"没有站收过"。
+    # 档位判断和排序共用 `plan.outcome_kind`，不在这里重写一遍。
+    kinds = [plan.outcome_kind(record) for record in outcomes.values()]
+    proven, refused = kinds.count("proven"), kinds.count("refused")
+    summary.append(["有提交记录的站", len(outcomes)])
+    summary.append(["其中收录过（同站入口排前）", proven])
+    summary.append(["其中拒过或删过（同站入口排后）", refused])
     if one_per_site:
         name = "清单表（含已排除，按站点收敛后）" if include_dropped else "可执行清单（按站点收敛后）"
         summary.append([name, len(shown)])
@@ -1624,6 +1646,8 @@ def export_plan(worker, output, one_per_site=False, include_dropped=False):
     book.save(output)
     return {"entries": len(shown), "already_submitted": excluded,
             "collapsed": collapsed, "dropped": dropped,
+            "sites_with_records": len(outcomes), "proven_sites": proven,
+            "refused_sites": refused,
             "tiers": plan.summarize(shown), "file": str(output)}
 
 

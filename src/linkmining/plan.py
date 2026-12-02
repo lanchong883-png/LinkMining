@@ -236,15 +236,106 @@ def classify(entry):
     return "unpriced", "已确认投稿表单，页面没写价格"
 
 
-def sort_key(item):
+# ── 提交结果回灌 ──────────────────────────────────────────────
+# 层是按"下一步做什么"分的，层内原来只按 hostname 排（纯粹为了稳定）。
+# 有了提交记录之后，层内顺序可以带一条**事实**：这个站以前收过，还是拒过。
+#
+# 刻意**不做**的是给站点打分。分数需要权重，权重需要标注样本——现在一条提交记录
+# 都没有，拍出来的权重只会让清单看起来精确、实际无法解释。这里只做同层内的
+# "往前挪 / 往后挪"，而且只在真有记录时生效，理由写在导出的「站点记录」列里。
+PROVEN_STATUSES = frozenset({"approved"})
+REFUSED_STATUSES = frozenset({"rejected", "removed"})
+# 收录了但复检时页面上找不到链接，等于"收过又拿掉了"——和 removed 同等对待。
+# 这类只能靠链接复检发现：提交记录还是 approved，站点那边已经悄悄删了。
+LOST_LINK_VERDICTS = frozenset({"missing"})
+# 只用于「站点记录」列的文字，不参与排序。
+OUTCOME_LABELS = (
+    ("approved", "已收录"),
+    ("rejected", "被拒"),
+    ("removed", "收录后删除"),
+    ("no_reply", "未回复"),
+    ("submitted", "已提交待回"),
+)
+
+
+def site_outcomes(records):
+    """把提交记录按站点汇总：`{hostname: {"approved": 1, "removed": 1, "link_missing": 1}}`。
+
+    `submitted` / `no_reply` 也照实记下来，但**不参与排序**——"投了还没回"
+    既不能证明这个站收，也不能证明它不收。记下来是为了让人在清单里看得到"投过"。
+
+    `link_missing` 由调用方从链接复检结果里填（`record["link_verdict"]`）：
+    提交记录写着 `approved`、但复检时收录页上找不到那条链接，说明站方悄悄拿掉了。
+    只看提交状态是看不见这件事的。
+    """
+    outcomes: dict[str, dict[str, int]] = {}
+    for record in records:
+        host = (record.get("hostname") or "").strip().lower()
+        status = record.get("status")
+        if not host or not status:
+            continue
+        bucket = outcomes.setdefault(host, {})
+        bucket[status] = bucket.get(status, 0) + 1
+        if record.get("link_verdict") in LOST_LINK_VERDICTS:
+            bucket["link_missing"] = bucket.get("link_missing", 0) + 1
+    return outcomes
+
+
+# 三档，和排序一一对应。判断只写一遍：`outcome_kind` 决定档位，`outcome_rank`
+# 只是把档位翻成排序数字，CLI 的汇总也调 `outcome_kind` 数条数——
+# 两处各写一遍判断，迟早会在某个边界（比如"收录了但链接被删"）上对不上。
+OUTCOME_KINDS = {"proven": 0, "neutral": 1, "refused": 2}
+
+
+def outcome_kind(record):
+    """一个站点的记录归成 proven / refused / neutral。
+
+    "收过"要求**至少一条收录链接还活着**：`approved` 两条、复检发现两条都没了，
+    那是"收过又删了"，不能算数。反过来，两条里还有一条在，就算这个站仍然收。
+    """
+    if not record:
+        return "neutral"
+    approved = sum(record.get(status, 0) for status in PROVEN_STATUSES)
+    lost = record.get("link_missing", 0)
+    if approved > lost:
+        return "proven"
+    if any(record.get(status) for status in REFUSED_STATUSES) or lost:
+        return "refused"
+    return "neutral"
+
+
+def outcome_rank(entry, outcomes):
+    """同层内的位置：收过的站排最前（0），拒过的排最后（2），其余不动（1）。"""
+    record = outcomes.get((entry.hostname or "").strip().lower()) if outcomes else None
+    return OUTCOME_KINDS[outcome_kind(record)]
+
+
+def outcome_note(entry, outcomes):
+    """「站点记录」列：只写状态和条数，不写"值不值得"。"""
+    record = outcomes.get((entry.hostname or "").strip().lower()) if outcomes else None
+    if not record:
+        return ""
+    parts = [f"{label} {record[status]} 条"
+             for status, label in OUTCOME_LABELS if record.get(status)]
+    if record.get("link_missing"):
+        parts.append(f"链接已失效 {record['link_missing']} 条")
+    return "，".join(parts)
+
+
+def sort_key(item, outcomes=None):
     """同层内先排「表单要网址」的——那是能直接提交的最强证据。
 
     字段名归一不出来不等于没有表单：`topai.tools/submit` 的字段读不出来，
     但它确实是个投稿表单。所以 url 字段只用来排序，不用来分层。
+
+    `outcomes` 是提交记录的按站汇总（见 `site_outcomes`）。它插在层之后、
+    其它条件之前：同一个站已经收过，这个站的其它入口就该先做——不是因为
+    "分高"，是因为这件事已经被证明可行。
     """
     entry, tier, _reason = item
     return (
         TIERS[tier][1],
+        outcome_rank(entry, outcomes),
         0 if entry.asks_for_url else 1,
         0 if entry.is_primary else 1,
         entry.hostname,
@@ -252,12 +343,16 @@ def sort_key(item):
     )
 
 
-def build(rows, done=()):
+def build(rows, done=(), outcomes=None):
     """把入口行分成 (entry, tier, reason) 列表，已按执行顺序排好。
 
     `done` 是已经有提交记录的入口 id。清单是待办，动过的不再出现在里面——
     混在一起时 621 行里那几十行已提交的会一直被当成"还没做"，越往后越失真。
     要看已提交的去 `linkmining submissions`，那里带状态和时间。
+
+    `outcomes` 是提交记录按站点的汇总（`site_outcomes` 的返回值）。它只影响
+    **同层内的顺序**：这个站收过的，其它入口往前；拒过/删过的，往后。层不变——
+    "能不能做"和"做过的结果"是两件事，混在一层里就又变成打分排序了。
     """
     done = set(done)
     items = []
@@ -266,7 +361,7 @@ def build(rows, done=()):
             continue
         tier, reason = classify(entry)
         items.append((entry, tier, reason))
-    return sorted(items, key=sort_key)
+    return sorted(items, key=lambda item: sort_key(item, outcomes))
 
 
 def one_per_site(items):

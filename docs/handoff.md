@@ -11,7 +11,7 @@
 
 **已经能做的事**：配置好查询 → 采集/导入 → 下载原始文件 → 解析五种格式 → 字段映射与分类 → URL 归一化去重 → 写入 D1 初始库 → 查询、CSV/XLSX 导出、运行报告 → 按站点性质发现提交入口并给出七态结论 → 一个站存多个入口并保留判定证据 → 判断站点是否还活着（五类结论 + 复检间隔 + 连续失败升级）→ 判断入口要不要钱、要不要注册、要不要互链（并按到期时间重判）→ 导出可执行清单（层名只写事实，见 [可执行清单](submission-plan.md) 第 1 节）→ 记录提交结果、让清单自动排除已提交的、按记录复检已发布链接 → 用 118 条分层样本算出判定准确率（最近一次有效测量 0.873，第一次 0.907，上限约 0.87–0.91）→ 把目录详情页归并成站点（15168 条资源 → 12813 个站，可撤销）。断点续跑、重复运行幂等、资料版本变化、限流重试都已验证；重跑时报告给出的是**本次新增**（资源 / 来源关联），不是"又采到多少条"。
 
-**还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、自动重评分、价值分与置信度、管理界面、外部数据源导入。远端 Cloudflare 部署**已决定不做**（见 [验收](acceptance.md)），`wrangler.jsonc` 的 `database_id` 保持全零占位，本地跑不受影响。
+**还不能做的事**：观测索引信号（Google 在当前出口全线拦截，需付费通道）、价值分与置信度、管理界面、外部数据源导入。远端 Cloudflare 部署**已决定不做**（见 [验收](acceptance.md)），`wrangler.jsonc` 的 `database_id` 保持全零占位，本地跑不受影响。
 
 **已用数据否掉、明确不做的**：垃圾页的结构特征识别（118 个入口页内联隐藏内容 0 命中，见 [evaluation.md](evaluation.md) 第 6 节）、多语言条件词（非英文站只占 unknown 的 2%，加词后实测 0 精度）、入口页"价格 + fee"顺序规则（3 条命中 2 条是假）。这三条都留了证据，不要重做。
 
@@ -243,7 +243,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
    `site_verdict`，alive 11839、blocked 1082、transient 579、dead 402、parked 13。
    464 个有入口的站里 463 个 alive。`dead` 每条都有硬证据（NXDOMAIN 285 / 404 112 / 410 5）。
 6. ~~Phase 5 链接验证~~ **核心已做（2026-11-30）**：`verify.py` + `verify-link` + 迁移 0008，判存在性、rel（nofollow/sponsored/ugc）、落点与跳转链；同页多链全部保留。抓取层补了 `status` 与 `redirects` 两个字段；Phase 3 遗留的 `http_status` / `final_url` 是**另一轮**才接通的（第一轮只加了字段没接写入，见 [link-verification.md](link-verification.md) 的自我纠错记录）。**还剩**：索引信号（Google 被拦，需付费通道）、JS 渲染页的链接抓不到。
-7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 分层（1485 条入口 → 1205 条进清单：165/488/380/0/13/155/4，其中「要先养号」当前为空；另 280 条因为「没有投稿表单也没有登录入口」不进清单）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：自动重评分、价值分与置信度、管理界面。
+7. ~~Phase 6 可执行清单 + 执行记录~~ **已做（2026-11-30）**：`plan.py` 分层（1485 条入口 → 1205 条进清单：165/488/380/0/13/155/4，其中「要先养号」当前为空；另 280 条因为「没有投稿表单也没有登录入口」不进清单）；迁移 0009 的 `submissions` 表（五态）+ `submit-record` / `submissions` 命令，`plan` 自动排除已提交的入口；`verify-link --from-submissions --due-days N` 按记录复检，到期判断取 `/v1/link-checks/latest`。见 [submission-plan.md](submission-plan.md)、[submission-tracking.md](submission-tracking.md)。**还剩**：价值分与置信度、管理界面。
 8. ~~等本机出口恢复后重跑评估集~~ **已做（2026-12-01），而且"网络坏了"这个前提本身是错的**：
    `198.18.0.0/15` 不是解析器故障，是本机 TUN 代理的正常 fake-IP 模式，直连虚拟地址能拿到真
    内容（证书是真的）。真正的问题是 `is_global` 对这一段返回 False，我们把它当成"URL 写了内网
@@ -332,6 +332,22 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
     `test_entries_filter_by_conditioned_before` 用 `date.today()`（本地）比
     `conditioned_at`（UTC），PST 下午 4 点以后必然失败，改用 `health.utc_today()`。
 
+19. ~~自动重评分~~ **已做（2026-12-01）**：提交记录回灌排序，但**只动同层内的顺序，
+    不动层**。规则三条，全部是事实：同站有 `approved` 且收录链接还在 → 这个站的其它入口
+    排同层最前；同站有 `rejected`/`removed`，或 `approved` 但链接复检判 `missing`
+    （站方悄悄删了）→ 排最后；`submitted`/`no_reply` 不动。判断写在一个函数
+    `plan.outcome_kind` 里，排序和汇总都调它，避免两处各写一遍在边界上对不上
+    （"收录了但链接被删"就是这么发现的：排序已经按 refused 走，汇总还数在 proven 里）。
+    清单加一列「站点记录」写状态和条数（"已收录 1 条，链接已失效 1 条"），汇总表加三行
+    覆盖情况。**实测当前生效 0 条**：716 条清单、各层条数与加这个功能之前完全一致
+    （96/314/205/0/7/90/4），因为 `submissions` 和 `link_checks` 都是 0 条。
+    这不是失败——是"机制装好了但还没有输入"，汇总表里如实写 0，不会让人误以为
+    "没有站收过"。
+    ~~价值分~~ **不做，理由和当初拒绝打分一样**：分数需要权重，权重需要标注样本，
+    现在一条提交记录都没有。硬凑出来的权重只会让清单看起来精确、实际无法解释——
+    有人问"为什么这条 78 分那条 72 分"时答不上来。这个功能要重开，先得有几十条
+    真实提交结果，而且得先想清楚用什么当标签。
+
 ## 8. 踩过的坑
 
 - `python -m linkmining.cli` 曾经静默空转（缺 `if __name__ == "__main__"`），已修复；建议统一用 `linkmining` 入口命令。
@@ -339,6 +355,7 @@ npm --prefix worker run dev:test        # 用 tmp/test-state 启动，不碰开�
 - `repository_web` 要排除 `package.json` / `package-lock.json`，否则会把 `registry.npmjs.org` 当成资源入库。
 - `filetype:xlsx` 这类查询会命中政府招标目录、商品编码表等超大无关表格（见过单表 11711 行、全部无 URL）。解析器的工作表门槛就是为这个加的，别去掉。
 - 本地 D1 状态在 `worker/.wrangler/state`，做对比实验前删掉它再 `migrate:local`，否则旧数据会污染统计。
+- **8787 端口被上次会话遗留的 `workerd` 占着时，新的 `wrangler dev` 照样打印 "Ready on http://127.0.0.1:8787"，但请求打到的是旧进程**。表现是 token 突然 401，而且换成 `.dev.vars` 里的值也没用——因为旧进程读的是它启动时的那个 token。排查方法：`Get-NetTCPConnection -LocalPort 8787` 看 OwningProcess 的启动时间，不是刚才那个就 `Stop-Process` 掉所有 `workerd` 再起。
 - **跑集成测试必须用 `dev:test`（`--persist-to ../tmp/test-state`）**。用 `npm run dev` 跑测试会把 `example` 查询和假资源写进开发库，本轮就是这么混进去 4 条 `example2.com` / `listing.example` 的。
 - **环境有 `HTTP_PROXY` 时，httpx 会把 `127.0.0.1` 也发给代理**，表现为集成测试 `worker_transport_failure`。Worker 调用要单独用 `trust_env=False` 的 client，外部抓取才走代理。
 - **`.example` 不能当测试里的"真实站点"**：加了占位域名拦截后，所有用 `*.example` 当 website 的用例全部失败。测试数据要用 `listing-site.com` 这类非保留域名。
